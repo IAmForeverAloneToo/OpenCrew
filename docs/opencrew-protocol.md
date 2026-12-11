@@ -12,7 +12,7 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   payload for the same key is an error. `retry_of` is an explicit new attempt on
   an existing assignment; it never interrupts work or rewrites a prior attempt.
 - `opencrew_assign({worker,text,handoff_of,handoff_reason})`: explicitly
-  move a current blocked or changes-requested generic attempt to a **different**
+  move a current blocked, stalled or changes-requested generic attempt to a **different**
   active worker owned by the same manager and in the same project. Use the
   replacement's full session ID and the original's exact attempt ID. The reason
   records why it is safe to repeat this work, not human authorization. Do not
@@ -44,12 +44,35 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   the manager. Use `handoff_of` for a current blocked or changes-requested
   generic attempt. For other unfinished work, check whether it can safely be
   repeated before closing it and creating a separate assignment.
-- `opencrew_report({attempt_id,state,text?})`: only the assigned worker
-  identity can acknowledge or report its attempt. `picked_up`, `blocked` and
-  `submitted` are worker assertions, not host evidence. A worker must obtain an
-  acknowledgement for the exact current attempt before starting its work. Late
-  reports stay associated with their original attempt; a superseded attempt
-  does not advance the current assignment or cause a notification.
+- `opencrew_report({attempt_id,state,text?,idempotency_key?})`: only the
+  assigned worker identity can acknowledge or report its attempt. `picked_up`,
+  `blocked` and `submitted` are worker assertions, not host evidence.
+  `picked_up` is an optional acknowledgement that wakes nobody; a first
+  `blocked` or `submitted` report also counts as receipt. `submitted` requires
+  text, because that text is what wakes the manager. Late reports stay
+  associated with their original attempt; a superseded attempt does not advance
+  the current assignment or cause a notification.
+- Stall watch: an attempt can only end with a worker report, so a worker whose
+  turn ends without one would otherwise leave its manager waiting forever. The
+  delivery poller checks open, non-run attempts of active workers. When the
+  task was admitted and the worker has been idle for `stallAfterMs` since the
+  admission or its last report, the worker gets one reminder
+  (`[opencrew] REMINDER`). If it is idle for `stallAfterMs` again, or the task
+  or reminder failed delivery for good, or the worker session is archived or
+  has been missing for a whole window, the manager is woken once with
+  `[opencrew] STALLED ASSIGNMENT`. A running worker is never reminded, nor one
+  waiting on requests it dispatched (for up to three windows) or on tracked
+  work it manages. The attempt stays open: a later report still wakes the
+  manager, and the manager may `retry_of` or `handoff_of` a stalled attempt
+  like a blocked one, or close it. Both steps are outbox rows (`nudge`,
+  `stall`) written with their mail in one transaction, so restarts and several
+  OpenCode windows on one mailbox never repeat them; no schema change.
+- Loop options (plugin options in `opencode.json`): `stallAfterMs` (default
+  600000, 10 minutes; `0` turns the stall watch off) and `pollIntervalMs`
+  (default 2000). Retry backoff scales with the poll interval: the first retry
+  after five intervals, at most thirty times that apart. A native delivery that
+  does not answer within 60 s is retried with the same message ID, which the
+  native inbox reconciles instead of duplicating.
 - Distinguish outbox pending, native admitted, acknowledgement, blocked,
   submitted, generic manager review, superseded, and delivery failure. An idle
   session cannot prove any of those states. Terminal attempts and receipts are

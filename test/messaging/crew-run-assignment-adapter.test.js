@@ -514,7 +514,8 @@ test('missing, empty, unapplied, non-current and non-submitted bodies fail close
   const h = harness(t);
   const empty = await h.submit(AUTHOR1, 'run_empty_body');
   await h.report({ attempt_id: empty.attemptID, state: 'picked_up' }, AUTHOR1);
-  await h.report({ attempt_id: empty.attemptID, state: 'submitted' }, AUTHOR1);
+  // An empty submission is refused at the tool, so it can never become proof.
+  await assert.rejects(h.report({ attempt_id: empty.attemptID, state: 'submitted' }, AUTHOR1), /"text" is required for submitted/);
   assert.equal(h.lookup(AUTHOR1, 'run_empty_body', true).submission, null);
 
   const unapplied = await h.submit(AUTHOR2, 'run_unapplied');

@@ -1,0 +1,303 @@
+// A simulated OpenCode 2 host for end-to-end tests of the hire -> assign ->
+// work -> result loop. Synthetic sessions only; no provider is ever called.
+//
+// The host models the parts of OpenCode that the loop depends on:
+// - sessions with busy/idle timestamps and archiving,
+// - an inbox per session that reconciles a repeated message ID instead of
+//   adding a second copy (as the native SessionInbox does),
+// - turns: an admitted message with resume:true wakes an idle session, and a
+//   "brain" function plays the model by calling OpenCrew tools,
+// - faults: refused admission, a lost receipt after admission, a delivery that
+//   never returns (process crash), a session that never runs (lost wake).
+//
+// The plugin is loaded as a fresh module for every start(), so a restart drops
+// all in-memory state exactly like a new OpenCode process would.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { TMP_ROOT } from '../helpers.js';
+
+let moduleCopy = 0;
+
+export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallAfterMs = 400 } = {}) {
+  mkdirSync(TMP_ROOT, { recursive: true });
+  const dataDir = mkdtempSync(join(TMP_ROOT, `${label}-`));
+  const projectDir = join(dataDir, 'project');
+  mkdirSync(projectDir, { recursive: true });
+  const host = new SimHost({ dataDir, projectDir, options: { pollIntervalMs, stallAfterMs } });
+  t.after(async () => {
+    await host.stopAll();
+    host.closeDb();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  return host;
+}
+
+class SimHost {
+  constructor({ dataDir, projectDir, options }) {
+    this.dataDir = dataDir;
+    this.projectDir = projectDir;
+    this.options = options;
+    this.projectID = 'prj_e2e';
+    this.sessions = new Map();
+    this.instances = [];
+    this.nextWorker = 0;
+    this.callSeq = 0;
+    this.syntheticCalls = [];   // every synthetic() call, including refused ones
+    this.faults = [];           // [{ match(input) -> bool, mode, times }]
+    this.hung = [];             // deliveries that never return (crash mid-call)
+    this.toolErrors = [];
+    this.brainFor = () => null; // brain chosen for sessions created by hire
+    this.db = null;
+  }
+
+  // ---- sessions ----
+
+  addSession(id, { title = id, brain = null } = {}) {
+    const now = Date.now();
+    this.sessions.set(id, {
+      info: {
+        id, title, projectID: this.projectID, agent: 'general', directory: this.projectDir,
+        location: { directory: this.projectDir }, time: { created: now, idle: now },
+      },
+      inbox: [], seen: new Set(), queue: [], brain, turns: 0, running: false, disabled: false,
+    });
+    return id;
+  }
+
+  session(id) {
+    const s = this.sessions.get(id);
+    if (!s) throw new Error(`no simulated session ${id}`);
+    return s;
+  }
+
+  inbox(id, kind) {
+    return this.session(id).inbox.filter(m => kind === undefined || m.kind === kind);
+  }
+
+  archive(id) { this.session(id).info.time.archived = Date.now(); }
+  remove(id) { this.sessions.delete(id); }
+
+  // ---- faults ----
+
+  // mode: 'refuse' (throw before admission), 'lose-receipt' (admit, then
+  // throw), 'hang' (admit, never return). times: how many matching calls.
+  fault(match, mode, times = 1) { this.faults.push({ match, mode, times }); }
+
+  takeFault(input) {
+    const fault = this.faults.find(f => f.times > 0 && f.match(input));
+    if (!fault) return null;
+    fault.times -= 1;
+    return fault.mode;
+  }
+
+  // ---- OpenCode 2 context ----
+
+  context(directory = this.projectDir) {
+    const host = this;
+    const location = { directory };
+    const tools = new Map();
+    const sessionApi = {
+      hook() {},
+      async get({ sessionID }) {
+        const s = host.sessions.get(sessionID);
+        return s ? structuredClone(s.info) : undefined;
+      },
+      async create(input) {
+        const id = `ses_worker${++host.nextWorker}`;
+        host.addSession(id, { title: input.title, brain: host.brainFor(input.title) });
+        const s = host.session(id);
+        Object.assign(s.info, { agent: input.agent ?? 'general' });
+        if (input.model) s.info.model = input.model;
+        if (input.permissions) s.info.permissions = input.permissions;
+        return structuredClone(s.info);
+      },
+      async update({ sessionID, archived }) {
+        if (archived) host.archive(sessionID);
+        return structuredClone(host.session(sessionID).info);
+      },
+      async synthetic(input) {
+        host.syntheticCalls.push(input);
+        const mode = host.takeFault(input);
+        if (mode === 'refuse') throw new Error('simulated host refusal before admission');
+        const s = host.sessions.get(input.sessionID);
+        if (!s) throw new Error(`session ${input.sessionID} not found`);
+        if (s.info.time.archived) throw new Error(`session ${input.sessionID} is archived`);
+        host.admit(s, input);
+        if (mode === 'lose-receipt') throw new Error('simulated receipt lost after admission');
+        if (mode === 'hang') return new Promise(resolve => host.hung.push(resolve));
+        return { id: input.id };
+      },
+    };
+    return {
+      tools,
+      context: {
+        location,
+        options: { ...host.options },
+        model: { async list() { return { location, data: [] }; } },
+        agent: { async get({ agentID }) { return { location, data: { id: agentID, permissions: [{ action: '*', resource: '*', effect: 'allow' }] } }; } },
+        session: sessionApi,
+        tool: { transform(edit) { edit({ add: def => tools.set(def.name, def) }); } },
+      },
+    };
+  }
+
+  // Native inbox admission: a repeated message ID is reconciled, not re-added.
+  admit(s, input) {
+    if (s.seen.has(input.id)) return;
+    s.seen.add(input.id);
+    const message = { id: input.id, text: input.text, kind: input.metadata?.kind, mailId: input.metadata?.mailId, at: Date.now() };
+    s.inbox.push(message);
+    s.queue.push(message);
+    if (input.resume !== false) this.wake(s);
+  }
+
+  wake(s) {
+    if (s.running || !s.brain || s.disabled) return;
+    s.running = true;
+    setImmediate(() => this.runTurns(s));
+  }
+
+  async runTurns(s) {
+    try {
+      while (s.queue.length && !s.disabled && this.sessions.get(s.info.id) === s) {
+        const batch = s.queue.splice(0);
+        s.info.time.busy = Date.now();
+        s.turns += 1;
+        const turn = s.turns;
+        try {
+          await s.brain(this.brainContext(s, turn), batch);
+        } catch (error) {
+          this.toolErrors.push({ session: s.info.id, error });
+        }
+        // Idle strictly after busy so sessionState() reads idle.
+        s.info.time.idle = Math.max(Date.now(), s.info.time.busy + 1);
+      }
+    } finally {
+      s.running = false;
+    }
+  }
+
+  brainContext(s, turn) {
+    const host = this;
+    return {
+      sessionID: s.info.id,
+      turn,
+      async call(name, input, { instance = 0, callID, messageID } = {}) {
+        const id = callID ?? `call_${++host.callSeq}`;
+        return host.call(name, input, { sessionID: s.info.id, id, messageID: messageID ?? `msg_${s.info.id}_${turn}`, instance });
+      },
+    };
+  }
+
+  // ---- plugin instances ----
+
+  async start({ directory = this.projectDir } = {}) {
+    const previous = process.env.OPENCREW_DATA_DIR;
+    process.env.OPENCREW_DATA_DIR = this.dataDir;
+    let setup;
+    try { ({ setup } = await import(`../../src/messaging/server.js?e2e_${++moduleCopy}`)); }
+    finally {
+      if (previous === undefined) delete process.env.OPENCREW_DATA_DIR;
+      else process.env.OPENCREW_DATA_DIR = previous;
+    }
+    const { tools, context } = this.context(directory);
+    const dispose = await setup(context);
+    if (!tools.size) throw new Error('OpenCrew registered no tools');
+    const instance = { tools, dispose, stopped: false };
+    this.instances.push(instance);
+    return instance;
+  }
+
+  // A crash: the instance stops without any chance to finish in-flight work.
+  async stop(instance = this.instances[0]) {
+    if (!instance || instance.stopped) return;
+    instance.stopped = true;
+    this.instances = this.instances.filter(i => i !== instance);
+    await instance.dispose();
+  }
+
+  async stopAll() {
+    for (const instance of [...this.instances]) await this.stop(instance);
+  }
+
+  async restart() {
+    await this.stopAll();
+    return this.start();
+  }
+
+  async call(name, input, { sessionID, id, messageID, instance = 0 }) {
+    const live = this.instances[instance];
+    if (!live) throw new Error('OpenCrew is not running');
+    const tool = live.tools.get(name);
+    if (!tool) throw new Error(`unknown tool ${name}`);
+    const result = await tool.execute(input, { agent: 'general', sessionID, id: id ?? `call_${++this.callSeq}`, messageID: messageID ?? `msg_${this.callSeq}` });
+    return result.content;
+  }
+
+  // ---- mailbox inspection (a separate read connection, like a panel) ----
+
+  get mailbox() {
+    if (!this.db) {
+      this.db = new DatabaseSync(join(this.dataDir, 'mailbox.db'));
+      this.db.exec('PRAGMA busy_timeout = 5000');
+    }
+    return this.db;
+  }
+
+  closeDb() { try { this.db?.close(); } catch {} this.db = null; }
+
+  rows(sql, ...args) { return this.mailbox.prepare(sql).all(...args); }
+  row(sql, ...args) { return this.mailbox.prepare(sql).get(...args); }
+
+  // Simulate the passage of the delivery lease after a crash.
+  expireLeases() { this.mailbox.prepare(`UPDATE mail SET lease_until=0 WHERE status='delivering'`).run(); }
+  // Simulate the retry backoff elapsing.
+  skipBackoff() { this.mailbox.prepare(`UPDATE mail SET next_retry_at=0 WHERE status='pending'`).run(); }
+
+  async until(predicate, { timeout = 5000, what = 'condition' } = {}) {
+    const deadline = performance.now() + timeout;
+    while (performance.now() < deadline) {
+      if (await predicate()) return;
+      await delay(10);
+    }
+    throw new Error(`timed out waiting for ${what}`);
+  }
+
+  // Wait until nothing is pending or delivering and no session is mid-turn.
+  async settle({ timeout = 5000 } = {}) {
+    await this.until(() => {
+      const open = this.row(`SELECT COUNT(*) n FROM mail WHERE status IN ('pending','delivering')`).n;
+      const busy = [...this.sessions.values()].some(s => s.running);
+      return open === 0 && !busy;
+    }, { timeout, what: 'the mailbox to settle' });
+  }
+}
+
+// ---- reusable brains ----
+
+export const ATTEMPT = /Attempt: (att_[A-Za-z0-9_-]+)/;
+export const ASSIGNMENT = /TRACKED (?:ASSIGNMENT|REPORT for assignment) (asg_[A-Za-z0-9_-]+)/;
+
+// Plays a worker that acknowledges, does the work and submits a result.
+export function diligentWorker({ result = task => `DONE: ${task}`, log = [] } = {}) {
+  return async (ctx, messages) => {
+    for (const message of messages) {
+      if (message.kind !== 'task' && message.kind !== 'assignment_nudge') continue;
+      const attempt = ATTEMPT.exec(message.text)?.[1];
+      if (!attempt) continue;
+      const task = /\nManager: \S+\n\n([\s\S]*?)\n\nBefore starting work/.exec(message.text)?.[1]?.trim() ?? '';
+      log.push({ session: ctx.sessionID, attempt });
+      await ctx.call('opencrew_report', { attempt_id: attempt, state: 'picked_up' });
+      await ctx.call('opencrew_report', { attempt_id: attempt, state: 'submitted', text: result(task, attempt) });
+    }
+  };
+}
+
+// Records every report it is woken with, keyed by attempt.
+export function recordingManager(received = []) {
+  return async (_ctx, messages) => {
+    for (const message of messages) received.push(message);
+  };
+}

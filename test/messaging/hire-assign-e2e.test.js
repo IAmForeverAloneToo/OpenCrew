@@ -1,0 +1,441 @@
+// End-to-end tests of the core OpenCrew loop: a manager hires a worker,
+// assigns a task, the worker does it and the result comes back to the
+// manager. Each test drives the real plugin against a simulated OpenCode host
+// (test/messaging/e2e-host.js) and checks the outcome from the mailbox and
+// from what each session actually received.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ASSIGNMENT, ATTEMPT, createHost, diligentWorker, recordingManager } from './e2e-host.js';
+
+const MANAGER = 'ses_manager';
+
+async function hire(host, name, mission = `You are ${name}.`) {
+  const content = await host.call('opencrew_hire', { name, mission }, { sessionID: MANAGER });
+  const id = /\((ses_worker\d+),/.exec(content)?.[1];
+  assert(id, `hire failed: ${content}`);
+  return id;
+}
+
+async function assign(host, worker, text, extra = {}) {
+  const content = await host.call('opencrew_assign', { worker, text, ...extra }, { sessionID: MANAGER });
+  const assignment = /Assignment (asg_\S+) attempt (att_\S+)/.exec(content);
+  assert(assignment, `assign failed: ${content}`);
+  return { content, assignmentId: assignment[1], attemptId: assignment[2] };
+}
+
+function reportsTo(host, session, state) {
+  return host.inbox(session, 'assignment_report')
+    .filter(m => state === undefined || new RegExp(`State: ${state}\\b`).test(m.text));
+}
+
+function assignmentStatus(host, assignmentId) {
+  return host.row(`SELECT status FROM assignments WHERE id=?`, assignmentId)?.status;
+}
+
+async function setup(t, options = {}) {
+  const host = await createHost(t, options);
+  const received = [];
+  host.addSession(MANAGER, { title: 'Manager', brain: recordingManager(received) });
+  host.brainFor = () => diligentWorker();
+  await host.start();
+  return { host, received };
+}
+
+test('happy path: hire, assign, the worker submits and the manager is woken once with the result', async t => {
+  const { host } = await setup(t, { label: 'e2e-happy' });
+  const worker = await hire(host, 'parser');
+  const { assignmentId, attemptId } = await assign(host, 'parser', 'Write the parser.');
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+  await host.settle();
+
+  // The worker saw its mission and exactly one copy of the task.
+  assert.equal(host.inbox(worker, 'hire_mission').length, 1);
+  assert.equal(host.inbox(worker, 'task').length, 1);
+  // The manager was woken once, with the result inline, and not for picked_up.
+  const reports = reportsTo(host, MANAGER);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0].text, /State: submitted/);
+  assert.match(reports[0].text, new RegExp(`DONE: [\\s\\S]*Write the parser`));
+  assert.equal(ATTEMPT.exec(reports[0].text)[1], attemptId);
+  assert.equal(ASSIGNMENT.exec(reports[0].text)[1], assignmentId);
+
+  const review = await host.call('opencrew_assignment', { assignment_id: assignmentId, action: 'review', attempt_id: attemptId, decision: 'accepted' }, { sessionID: MANAGER });
+  assert.match(review, /decision=accepted/);
+  assert.equal(assignmentStatus(host, assignmentId), 'accepted');
+  assert.equal(host.toolErrors.length, 0);
+});
+
+test('hiring the same name twice at once creates one worker and one mission', async t => {
+  const { host } = await setup(t, { label: 'e2e-hire-race' });
+  const results = await Promise.all([1, 2, 3].map(() =>
+    host.call('opencrew_hire', { name: 'solo', mission: 'Only one of me.' }, { sessionID: MANAGER })));
+  assert.equal(results.filter(r => /Hired standalone worker/.test(r)).length, 1, results.join('\n'));
+  assert.equal(host.row(`SELECT COUNT(*) n FROM workers WHERE name='solo' AND status='active'`).n, 1);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM mail WHERE kind='hire_mission'`).n, 1);
+  // Sessions created by the losing hires were archived, never given a mission.
+  const extra = [...host.sessions.values()].filter(s => s.info.id.startsWith('ses_worker') && !s.info.time.archived);
+  assert.equal(extra.length, 1);
+  assert.equal(extra[0].inbox.length, 1);
+});
+
+test('concurrent tasks across several workers all come back exactly once', async t => {
+  const { host } = await setup(t, { label: 'e2e-concurrent' });
+  const workers = await Promise.all(['w1', 'w2', 'w3'].map(name => hire(host, name)));
+  const jobs = await Promise.all(['w1', 'w2', 'w3'].flatMap(name =>
+    [1, 2].map(n => assign(host, name, `Task ${n} for ${name}`))));
+  await host.until(() => jobs.every(job => assignmentStatus(host, job.assignmentId) === 'submitted'), { what: 'all submissions' });
+  await host.settle();
+  for (const worker of workers) assert.equal(host.inbox(worker, 'task').length, 2);
+  const reports = reportsTo(host, MANAGER, 'submitted');
+  assert.equal(reports.length, 6);
+  assert.deepEqual(new Set(reports.map(r => ATTEMPT.exec(r.text)[1])), new Set(jobs.map(j => j.attemptId)));
+  for (const job of jobs) {
+    const report = reports.find(r => r.text.includes(job.attemptId));
+    assert.match(report.text, new RegExp(`Task \\d for w\\d`));
+  }
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind IN ('nudge','stall')`).n, 0);
+});
+
+test('a lost delivery receipt is retried with the same message ID and the worker sees the task once', async t => {
+  const { host } = await setup(t, { label: 'e2e-lost-receipt' });
+  const worker = await hire(host, 'dup');
+  await host.settle();
+  host.fault(input => input.metadata?.kind === 'task', 'lose-receipt');
+  host.fault(input => input.metadata?.kind === 'assignment_report', 'lose-receipt');
+  const { assignmentId, content } = await assign(host, 'dup', 'Count to three.');
+  assert.match(content, /Admission: pending/);
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+  await host.settle();
+  const taskCalls = host.syntheticCalls.filter(c => c.metadata?.kind === 'task');
+  assert(taskCalls.length >= 2, 'the task delivery was retried');
+  assert.equal(new Set(taskCalls.map(c => c.id)).size, 1, 'every retry reused one native message ID');
+  assert.equal(host.inbox(worker, 'task').length, 1);
+  assert.equal(host.session(worker).turns, 2, 'one turn for the mission, one for the task');
+  assert.equal(reportsTo(host, MANAGER, 'submitted').length, 1);
+  assert.equal(host.row(`SELECT status FROM assignment_outbox WHERE kind='assignment'`).status, 'admitted');
+});
+
+test('replayed tool calls do not duplicate assignments, reports or wakes', async t => {
+  const { host } = await setup(t, { label: 'e2e-replay' });
+  const worker = await hire(host, 'replay');
+  host.session(worker).brain = async (ctx, messages) => {
+    for (const message of messages.filter(m => m.kind === 'task')) {
+      const attempt_id = ATTEMPT.exec(message.text)[1];
+      const ids = { callID: 'call_pick', messageID: 'msg_pick' };
+      await ctx.call('opencrew_report', { attempt_id, state: 'picked_up' }, ids);
+      await ctx.call('opencrew_report', { attempt_id, state: 'picked_up' }, ids);
+      const submit = { callID: 'call_submit', messageID: 'msg_submit' };
+      await ctx.call('opencrew_report', { attempt_id, state: 'submitted', text: 'RESULT' }, submit);
+      // The host replays the same call, and the model also submits again.
+      assert.match(await ctx.call('opencrew_report', { attempt_id, state: 'submitted', text: 'RESULT' }, submit), /already produced that report/);
+      assert.match(await ctx.call('opencrew_report', { attempt_id, state: 'submitted', text: 'RESULT AGAIN' }), /already submitted/);
+    }
+  };
+  const ids = { sessionID: MANAGER, id: 'call_assign', messageID: 'msg_assign' };
+  const first = await host.call('opencrew_assign', { worker: 'replay', text: 'Do it once.' }, ids);
+  const second = await host.call('opencrew_assign', { worker: 'replay', text: 'Do it once.' }, ids);
+  assert.match(second, /already produced that attempt/);
+  assert.equal(/attempt (att_\S+)/.exec(first)[1], /attempt (att_\S+)/.exec(second)[1]);
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { what: 'the report' });
+  await host.settle();
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignments`).n, 1);
+  assert.equal(host.inbox(worker, 'task').length, 1);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_reports WHERE applied=1`).n, 2);
+  assert.equal(reportsTo(host, MANAGER).length, 1);
+  assert.equal(host.toolErrors.length, 0, host.toolErrors.map(e => e.error.stack).join('\n'));
+});
+
+test('transient host refusals are retried until the task and the report get through', async t => {
+  const { host } = await setup(t, { label: 'e2e-transient' });
+  const worker = await hire(host, 'flaky');
+  await host.settle();
+  host.fault(input => input.metadata?.kind === 'task', 'refuse', 3);
+  host.fault(input => input.metadata?.kind === 'assignment_report' && /State: submitted/.test(input.text), 'refuse', 2);
+  const { assignmentId } = await assign(host, 'flaky', 'Survive the outage.');
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { timeout: 10_000, what: 'the report after retries' });
+  await host.settle();
+  assert.equal(assignmentStatus(host, assignmentId), 'submitted');
+  assert.equal(host.inbox(worker, 'task').length, 1);
+  assert.equal(host.syntheticCalls.filter(c => c.metadata?.kind === 'task').length, 4);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind IN ('nudge','stall')`).n, 0);
+});
+
+test('a restart while the host refuses delivery: the task is delivered by the next process', async t => {
+  const { host } = await setup(t, { label: 'e2e-restart-pending' });
+  const worker = await hire(host, 'patient');
+  await host.settle();
+  host.fault(input => input.metadata?.kind === 'task', 'refuse', Infinity);
+  const { assignmentId } = await assign(host, 'patient', 'Wait for the restart.');
+  await host.stop();
+  host.faults.length = 0;
+  await host.start();
+  host.skipBackoff();
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission after restart' });
+  await host.settle();
+  assert.equal(host.inbox(worker, 'task').length, 1);
+  assert.equal(reportsTo(host, MANAGER, 'submitted').length, 1);
+});
+
+test('a restart before the result reaches the manager: the report is delivered once by the next process', async t => {
+  const { host } = await setup(t, { label: 'e2e-restart-report' });
+  const worker = await hire(host, 'reporter');
+  await host.settle();
+  host.fault(input => input.metadata?.kind === 'assignment_report', 'refuse', Infinity);
+  const { assignmentId } = await assign(host, 'reporter', 'Finish before the crash.');
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+  await host.until(() => !host.session(worker).running);
+  await host.stop();
+  assert.equal(reportsTo(host, MANAGER).length, 0);
+  host.faults.length = 0;
+  await host.start();
+  host.skipBackoff();
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { what: 'the report after restart' });
+  await host.settle();
+  assert.equal(reportsTo(host, MANAGER).length, 1);
+});
+
+test('a crash in the middle of a delivery: the next process reconciles it without a second copy', async t => {
+  const { host } = await setup(t, { label: 'e2e-crash-delivery' });
+  const worker = await hire(host, 'crash');
+  await host.settle();
+  host.session(worker).disabled = true; // the crashed process never ran the turn
+  host.fault(input => input.metadata?.kind === 'task', 'hang');
+  const pending = host.call('opencrew_assign', { worker: 'crash', text: 'Survive the crash.' }, { sessionID: MANAGER });
+  pending.catch(() => {});
+  await host.until(() => host.syntheticCalls.some(c => c.metadata?.kind === 'task'), { what: 'the hung delivery' });
+  await host.stop();
+  assert.equal(host.row(`SELECT status FROM mail WHERE kind='task'`).status, 'delivering');
+  await host.start();
+  host.expireLeases(); // the lease of the dead process runs out
+  await host.until(() => host.row(`SELECT status FROM mail WHERE kind='task'`).status === 'delivered', { what: 'redelivery' });
+  const s = host.session(worker);
+  s.disabled = false;
+  host.wake(s);
+  const assignmentId = host.row(`SELECT id FROM assignments`).id;
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+  await host.settle();
+  assert.equal(new Set(host.syntheticCalls.filter(c => c.metadata?.kind === 'task').map(c => c.id)).size, 1);
+  assert.equal(host.inbox(worker, 'task').length, 1);
+  assert.equal(reportsTo(host, MANAGER, 'submitted').length, 1);
+});
+
+test('a worker that ends its turn without reporting gets one reminder and then reports', async t => {
+  const { host } = await setup(t, { label: 'e2e-forgetful' });
+  const worker = await hire(host, 'forgetful');
+  host.session(worker).brain = async (ctx, messages) => {
+    for (const message of messages) {
+      const attempt_id = ATTEMPT.exec(message.text)?.[1];
+      if (message.kind === 'task') await ctx.call('opencrew_report', { attempt_id, state: 'picked_up' });
+      // It did the work but forgot to submit, until reminded.
+      if (message.kind === 'assignment_nudge') {
+        assert.match(message.text, /REMINDER/);
+        await ctx.call('opencrew_report', { attempt_id, state: 'submitted', text: 'DONE after reminder' });
+      }
+    }
+  };
+  const { assignmentId } = await assign(host, 'forgetful', 'Do the thing.');
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission after a reminder' });
+  await host.settle();
+  assert.equal(host.inbox(worker, 'assignment_nudge').length, 1);
+  assert.equal(reportsTo(host, MANAGER).length, 1);
+  assert.match(reportsTo(host, MANAGER)[0].text, /DONE after reminder/);
+  // Nothing else happens later.
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  assert.equal(host.inbox(worker, 'assignment_nudge').length, 1);
+  assert.equal(reportsTo(host, MANAGER).length, 1);
+});
+
+test('a worker that never runs: one reminder, one stall notice (across a restart), then a handoff completes the work', async t => {
+  const { host } = await setup(t, { label: 'e2e-dead-worker' });
+  const dead = await hire(host, 'dead');
+  await hire(host, 'backup');
+  await host.settle();
+  host.session(dead).brain = null; // the wake is lost or the session is wedged
+  const { assignmentId, attemptId } = await assign(host, 'dead', 'Important work.');
+  await host.until(() => host.inbox(dead, 'assignment_nudge').length === 1, { what: 'the reminder' });
+  await host.restart();
+  await host.until(() => host.inbox(MANAGER, 'assignment_report').some(m => /STALLED ASSIGNMENT/.test(m.text)), { what: 'the stall notice' });
+  const notice = host.inbox(MANAGER, 'assignment_report').find(m => /STALLED ASSIGNMENT/.test(m.text));
+  assert.match(notice.text, new RegExp(attemptId));
+  assert.match(notice.text, /went idle twice/);
+  // Still open; the manager decides.
+  assert.equal(assignmentStatus(host, assignmentId), 'open');
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  assert.equal(host.inbox(dead, 'assignment_nudge').length, 1, 'only one reminder');
+  assert.equal(host.inbox(MANAGER, 'assignment_report').length, 1, 'only one stall notice');
+
+  const backup = host.row(`SELECT session_id FROM workers WHERE name='backup'`).session_id;
+  const handoff = await host.call('opencrew_assign', {
+    worker: backup, text: 'Important work.', handoff_of: attemptId, handoff_reason: 'The first worker stalled.',
+  }, { sessionID: MANAGER });
+  assert.match(handoff, /Handoff recorded/);
+  assert.equal(assignmentStatus(host, assignmentId), 'closed');
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { what: 'the backup result' });
+  await host.settle();
+  assert.equal(host.inbox(backup, 'task').length, 1);
+});
+
+test('a stalled attempt can be retried on the same worker', async t => {
+  const { host } = await setup(t, { label: 'e2e-stall-retry' });
+  const worker = await hire(host, 'sleepy');
+  await host.settle();
+  const s = host.session(worker);
+  const diligent = s.brain;
+  s.brain = null;
+  const { attemptId } = await assign(host, 'sleepy', 'Wake up.');
+  await host.until(() => host.inbox(MANAGER, 'assignment_report').some(m => /STALLED/.test(m.text)), { what: 'the stall notice' });
+  s.brain = diligent;
+  s.queue.length = 0; // the old messages were lost with the wedged session
+  const retry = await host.call('opencrew_assign', { worker: 'sleepy', text: 'Wake up.', retry_of: attemptId }, { sessionID: MANAGER });
+  assert.match(retry, /revision 2/);
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { what: 'the retried result' });
+});
+
+test('an archived worker: the undeliverable task is reported to the manager once', async t => {
+  const { host } = await setup(t, { label: 'e2e-archived' });
+  const worker = await hire(host, 'gone');
+  await host.settle();
+  host.fault(input => input.metadata?.kind === 'task', 'refuse');
+  const { attemptId } = await assign(host, 'gone', 'Too late.');
+  host.archive(worker);
+  host.skipBackoff();
+  await host.until(() => host.inbox(MANAGER, 'assignment_report').some(m => /STALLED/.test(m.text)), { what: 'the stall notice' });
+  const notice = host.inbox(MANAGER, 'assignment_report')[0];
+  assert.match(notice.text, new RegExp(attemptId));
+  assert.match(notice.text, /could not be delivered|archived/);
+  await new Promise(resolve => setTimeout(resolve, 800));
+  assert.equal(host.inbox(MANAGER, 'assignment_report').length, 1);
+});
+
+test('a worker session that disappears after admission is reported to the manager', async t => {
+  const { host } = await setup(t, { label: 'e2e-missing' });
+  const worker = await hire(host, 'vanish');
+  await host.settle();
+  host.session(worker).brain = null;
+  const { attemptId } = await assign(host, 'vanish', 'Vanish.');
+  await host.until(() => host.row(`SELECT status FROM assignment_outbox WHERE kind='assignment'`).status === 'admitted');
+  host.remove(worker);
+  await host.until(() => host.inbox(MANAGER, 'assignment_report').some(m => /STALLED/.test(m.text)), { what: 'the stall notice' });
+  assert.match(host.inbox(MANAGER, 'assignment_report')[0].text, /no longer exists/);
+  assert.match(host.inbox(MANAGER, 'assignment_report')[0].text, new RegExp(attemptId));
+});
+
+test('a busy worker or one waiting on its own requests is never reminded', async t => {
+  const { host } = await setup(t, { label: 'e2e-not-stalled' });
+  host.addSession('ses_peer', { title: 'Peer' });
+  const slow = await hire(host, 'slow');
+  const waiter = await hire(host, 'waiter');
+  await host.settle();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  host.session(slow).brain = async (ctx, messages) => {
+    for (const message of messages.filter(m => m.kind === 'task')) {
+      const attempt_id = ATTEMPT.exec(message.text)[1];
+      await ctx.call('opencrew_report', { attempt_id, state: 'picked_up' });
+      await gate; // a long turn
+      await ctx.call('opencrew_report', { attempt_id, state: 'submitted', text: 'slow result' });
+    }
+  };
+  let waiterAttempt;
+  host.session(waiter).brain = async (ctx, messages) => {
+    for (const message of messages) {
+      if (message.kind === 'task') {
+        waiterAttempt = ATTEMPT.exec(message.text)[1];
+        await ctx.call('opencrew_report', { attempt_id: waiterAttempt, state: 'picked_up' });
+        await ctx.call('opencrew_dispatch', { to: ['ses_peer'], text: 'What is the answer?' });
+      } else if (/Dispatch \S+ is settled/.test(message.text)) {
+        await ctx.call('opencrew_report', { attempt_id: waiterAttempt, state: 'submitted', text: 'answer was 42' });
+      }
+    }
+  };
+  await assign(host, 'slow', 'Take your time.');
+  await assign(host, 'waiter', 'Ask the peer.');
+  await new Promise(resolve => setTimeout(resolve, 900)); // more than two stall windows
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind IN ('nudge','stall')`).n, 0);
+  release();
+  const request = host.inbox('ses_peer')[0];
+  const request_id = /request (\S+)/i.exec(request.text)?.[1] ?? /"request_id": "([^"]+)"/.exec(request.text)[1];
+  await host.call('opencrew_answer', { request_id, text: '42' }, { sessionID: 'ses_peer' });
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 2, { what: 'both results' });
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind IN ('nudge','stall')`).n, 0);
+});
+
+test('a blocked worker wakes the manager once, and a retry with clarification completes', async t => {
+  const { host } = await setup(t, { label: 'e2e-blocked' });
+  const worker = await hire(host, 'asker');
+  host.session(worker).brain = async (ctx, messages) => {
+    for (const message of messages.filter(m => m.kind === 'task')) {
+      const attempt_id = ATTEMPT.exec(message.text)[1];
+      await ctx.call('opencrew_report', { attempt_id, state: 'picked_up' });
+      if (/revision 1/.test(message.text)) await ctx.call('opencrew_report', { attempt_id, state: 'blocked', text: 'Which file?' });
+      else await ctx.call('opencrew_report', { attempt_id, state: 'submitted', text: 'Edited a.txt' });
+    }
+  };
+  const { attemptId } = await assign(host, 'asker', 'Edit the file.');
+  await host.until(() => reportsTo(host, MANAGER, 'blocked').length === 1, { what: 'the blocked report' });
+  assert.match(reportsTo(host, MANAGER, 'blocked')[0].text, /Which file\?/);
+  await host.call('opencrew_assign', { worker: 'asker', text: 'Edit a.txt.', retry_of: attemptId }, { sessionID: MANAGER });
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { what: 'the result' });
+  await host.settle();
+  assert.equal(reportsTo(host, MANAGER).length, 2);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind IN ('nudge','stall')`).n, 0);
+});
+
+test('two OpenCode windows on one mailbox deliver every pending message exactly once', async t => {
+  const { host } = await setup(t, { label: 'e2e-two-windows' });
+  const worker = await hire(host, 'shared');
+  await host.settle();
+  const otherDir = `${host.projectDir}-other`;
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(otherDir, { recursive: true });
+  await host.start({ directory: otherDir });
+  host.fault(input => input.metadata?.kind === 'task', 'refuse', 5);
+  const jobs = [];
+  for (let n = 1; n <= 5; n++) jobs.push(await assign(host, 'shared', `Job ${n}`));
+  host.skipBackoff();
+  await host.until(() => jobs.every(job => assignmentStatus(host, job.assignmentId) === 'submitted'), { timeout: 10_000, what: 'all jobs' });
+  await host.settle();
+  assert.equal(host.inbox(worker, 'task').length, 5);
+  assert.equal(reportsTo(host, MANAGER, 'submitted').length, 5);
+  for (const row of host.rows(`SELECT attempts FROM mail WHERE kind='task'`)) assert.equal(row.attempts, 2, 'one refused try, one delivery');
+});
+
+test('a worker waiting on a peer that never answers is reminded after three stall windows', async t => {
+  const { host } = await setup(t, { label: 'e2e-wait-cap' });
+  host.addSession('ses_silent', { title: 'Silent peer' });
+  const worker = await hire(host, 'hopeful');
+  await host.settle();
+  host.session(worker).brain = async (ctx, messages) => {
+    for (const message of messages) {
+      const attempt_id = ATTEMPT.exec(message.text)?.[1];
+      if (message.kind === 'task') await ctx.call('opencrew_dispatch', { to: ['ses_silent'], text: 'Anyone there?' });
+      if (message.kind === 'assignment_nudge') await ctx.call('opencrew_report', { attempt_id, state: 'blocked', text: 'ses_silent never answered.' });
+    }
+  };
+  const started = Date.now();
+  await assign(host, 'hopeful', 'Ask the silent peer.');
+  await host.until(() => reportsTo(host, MANAGER, 'blocked').length === 1, { what: 'the blocked report after a reminder' });
+  assert(Date.now() - started >= 3 * 400, 'not reminded while the request was fresh');
+  assert.equal(host.inbox(worker, 'assignment_nudge').length, 1);
+  assert.match(reportsTo(host, MANAGER, 'blocked')[0].text, /never answered/);
+});
+
+test('a worker may submit without a separate picked_up, but not without results', async t => {
+  const { host } = await setup(t, { label: 'e2e-direct-submit' });
+  const worker = await hire(host, 'direct');
+  const replies = [];
+  host.session(worker).brain = async (ctx, messages) => {
+    for (const message of messages.filter(m => m.kind === 'task')) {
+      const attempt_id = ATTEMPT.exec(message.text)[1];
+      replies.push(await ctx.call('opencrew_report', { attempt_id, state: 'submitted' }));
+      replies.push(await ctx.call('opencrew_report', { attempt_id, state: 'submitted', text: 'the result' }));
+    }
+  };
+  const { assignmentId } = await assign(host, 'direct', 'Just do it.');
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+  await host.settle();
+  assert.match(replies[0], /"text" is required for submitted/);
+  assert.match(replies[1], /state=submitted/);
+  assert.equal(reportsTo(host, MANAGER, 'submitted').length, 1);
+  assert.match(reportsTo(host, MANAGER, 'submitted')[0].text, /the result/);
+});

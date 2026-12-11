@@ -40,16 +40,18 @@ over that session's whole context. Sub-agents cost less for one-off work.
    manager's working folder; it does not move or sandbox the worker.
 3. `opencrew_set_model` changes a worker's `model`, `effort` or both
    without interrupting it.
-4. `opencrew_assign` creates tracked work. The worker acknowledges with
-   `opencrew_report` (`state: "picked_up"`), then reports `blocked` or
-   `submitted` on the same `attempt_id`, with its results in the report text.
+4. `opencrew_assign` creates tracked work. The worker reports `blocked` or
+   `submitted` with `opencrew_report` on the same `attempt_id`, with its
+   results in the report text.
 5. The report that wakes you contains the text and attempt ID. Check the
    actual output, then record the outcome with `opencrew_assignment`,
    `action: "review"`. Read stored detail (`include: "reports"`) or recover IDs
    with `opencrew_assignments` only when you need it.
 
 A late response is not a reason to resend. If a worker is blocked, supply the
-missing input or tell the user.
+missing input or tell the user. A worker that goes quiet is reminded once;
+if it stays quiet you get one `STALLED ASSIGNMENT` notice. Then retry it
+(`retry_of`), hand it off (`handoff_of`) or close it.
 
 ## Messages and questions
 

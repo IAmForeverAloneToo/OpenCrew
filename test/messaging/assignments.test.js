@@ -259,7 +259,7 @@ test('only a recorded current blocker or change request can be handed off by its
   await reject({ ...args, handoff_reason: '' }, /non-empty/);
   await reject({ worker: args.worker, text: args.text, handoff_reason: args.handoff_reason }, /requires handoff_of/);
   await h.report({ attempt_id: attempt.id, state: 'picked_up' });
-  await h.report({ attempt_id: attempt.id, state: 'submitted' });
+  await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
   await reject(args, /Only a current blocked attempt/);
   await h.run('opencrew_assignment', { assignment_id: assignment.id, attempt_id: attempt.id, action: 'review', decision: 'changes_requested' });
   await reject({ ...args, worker: 'ses_worker' }, /requires a different worker/);
@@ -551,7 +551,7 @@ test('a changes_requested submitted attempt can be retried; an accepted one cann
 
   const second = await assign(h, 'accepted task');
   await h.report({ attempt_id: second.attempt.id, state: 'picked_up' });
-  await h.report({ attempt_id: second.attempt.id, state: 'submitted' });
+  await h.report({ attempt_id: second.attempt.id, state: 'submitted', text: 'done' });
   await h.run('opencrew_assignment', {
     assignment_id: second.assignment.id, action: 'review', attempt_id: second.attempt.id, decision: 'accepted',
   });
@@ -565,14 +565,14 @@ test('a change request on an older revision cannot authorize retrying a newer re
   const h = harness(t);
   const { attempt: first } = await assign(h, 'older revision');
   await h.report({ attempt_id: first.id, state: 'picked_up' });
-  await h.report({ attempt_id: first.id, state: 'submitted' });
+  await h.report({ attempt_id: first.id, state: 'submitted', text: 'done' });
   await h.run('opencrew_assignment', {
     assignment_id: first.assignment_id, action: 'review', attempt_id: first.id, decision: 'changes_requested',
   });
   await h.run('opencrew_assign', { worker: 'worker-one', text: 'newer revision', retry_of: first.id });
   const second = h.db.prepare(`SELECT * FROM assignment_attempts WHERE assignment_id=? AND revision=2`).get(first.assignment_id);
   await h.report({ attempt_id: second.id, state: 'picked_up' });
-  await h.report({ attempt_id: second.id, state: 'submitted' });
+  await h.report({ attempt_id: second.id, state: 'submitted', text: 'done' });
   await h.run('opencrew_assignment', {
     assignment_id: first.assignment_id, action: 'review', attempt_id: second.id, decision: 'reviewed',
   });
@@ -597,7 +597,7 @@ test('reports: correct worker only, explicit transitions, manager notification a
   );
   await assert.rejects(
     h.report({ attempt_id: attempt.id, state: 'submitted' }),
-    /picked_up report must be applied/
+    /"text" is required for submitted/
   );
   const workerCall = h.call('ses_worker');
   await h.report({ attempt_id: attempt.id, state: 'picked_up', text: 'starting' }, workerCall);
@@ -623,7 +623,7 @@ test('reports: correct worker only, explicit transitions, manager notification a
   await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
   assert.equal(h.db.prepare(`SELECT status FROM assignments WHERE id=?`).get(assignment.id).status, 'submitted');
   await assert.rejects(
-    h.report({ attempt_id: attempt.id, state: 'submitted' }),
+    h.report({ attempt_id: attempt.id, state: 'submitted', text: 'again' }),
     /already submitted/
   );
   await assert.rejects(
@@ -656,17 +656,11 @@ test('a replay of an applied acknowledgement becomes historical after retirement
 });
 
 
-test('created -> blocked -> submitted is rejected until an applied picked_up report', async t => {
+test('created -> blocked -> submitted needs no separate picked_up report', async t => {
   const h = harness(t);
   const { attempt, assignment } = await assign(h, 'ack before submit');
   await h.report({ attempt_id: attempt.id, state: 'blocked', text: 'blocked early' });
   assert.equal(h.db.prepare(`SELECT status FROM assignments WHERE id=?`).get(assignment.id).status, 'blocked');
-  await assert.rejects(
-    h.report({ attempt_id: attempt.id, state: 'submitted', text: 'bypass attempt' }),
-    /picked_up report must be applied/
-  );
-  assert.equal(h.db.prepare(`SELECT status FROM assignments WHERE id=?`).get(assignment.id).status, 'blocked');
-  await h.report({ attempt_id: attempt.id, state: 'picked_up', text: 'acknowledged' });
   const submitted = await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
   assert.match(String(submitted.content), /state=submitted/);
   assert.equal(h.db.prepare(`SELECT status FROM assignments WHERE id=?`).get(assignment.id).status, 'submitted');
@@ -890,7 +884,7 @@ test('review requires the exact current submitted attempt, is immutable, and is 
   const h = harness(t);
   const { attempt, assignment } = await assign(h, 'reviewable task');
   await h.report({ attempt_id: attempt.id, state: 'picked_up' });
-  await h.report({ attempt_id: attempt.id, state: 'submitted' });
+  await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
 
   await assert.rejects(
     h.run('opencrew_assignment', { assignment_id: assignment.id, action: 'review', attempt_id: 'att_wrong' }),
@@ -1085,7 +1079,7 @@ test('close: changes_requested is allowed; submitted, reviewed and accepted are 
   const h = harness(t);
   const { attempt, assignment } = await assign(h, 'changes close task');
   await h.report({ attempt_id: attempt.id, state: 'picked_up' });
-  await h.report({ attempt_id: attempt.id, state: 'submitted' });
+  await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
   await assert.rejects(
     h.run('opencrew_assignment', { assignment_id: assignment.id, action: 'close', attempt_id: attempt.id }),
     /only open, picked_up, blocked, changes_requested can be closed/i
@@ -1101,7 +1095,7 @@ test('close: changes_requested is allowed; submitted, reviewed and accepted are 
 
   const accepted = await assign(h, 'accepted close task');
   await h.report({ attempt_id: accepted.attempt.id, state: 'picked_up' });
-  await h.report({ attempt_id: accepted.attempt.id, state: 'submitted' });
+  await h.report({ attempt_id: accepted.attempt.id, state: 'submitted', text: 'done' });
   await h.run('opencrew_assignment', {
     assignment_id: accepted.assignment.id, action: 'review', attempt_id: accepted.attempt.id, decision: 'accepted',
   });

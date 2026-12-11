@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { quotedPeerBody } from './peer-text.js';
 import {
   ManagerControlError, findOwnedWorker, managerOf, readWorkerKey, recheckOwnedWorker, requireInput, requireOwnedWorker,
+  sessionState,
 } from './manager-controls.js';
 
 const MAX_TEXT_CHARS = 100_000;
@@ -16,7 +17,7 @@ const MAX_ID_CHARS = 200;
 const ASSIGN_KEYS = ['worker', 'text', 'idempotency_key', 'retry_of', 'handoff_of', 'handoff_reason'];
 const ASSIGNMENT_KEYS = ['assignment_id', 'action', 'attempt_id', 'decision', 'text', 'include', 'limit', 'cursor'];
 const LIST_KEYS = ['worker', 'status', 'all', 'limit', 'cursor'];
-const REPORT_KEYS = ['attempt_id', 'state', 'text'];
+const REPORT_KEYS = ['attempt_id', 'state', 'text', 'idempotency_key'];
 
 const REPORT_STATES = ['picked_up', 'blocked', 'submitted'];
 const REVIEW_DECISIONS = ['reviewed', 'accepted', 'changes_requested'];
@@ -393,7 +394,64 @@ function verifyRunSessions(manager, managerInfo, workers, infos) {
   return managerProject;
 }
 
+// The stall watch records its two possible messages as outbox rows of the
+// attempt: 'nudge' (one reminder to the worker) and 'stall' (one notice to the
+// manager). Their presence is the durable, exactly-once record; no new table.
+function watchOutbox(db, attemptId, kind) {
+  return db.prepare(
+    `SELECT * FROM assignment_outbox WHERE attempt_id=? AND kind=? ORDER BY created_at DESC, id DESC LIMIT 1`
+  ).get(attemptId, kind) ?? null;
+}
+
+// An attempt whose manager was told it stalled can be retried or handed off
+// while it is still open, like a blocked one.
+function stalledOpenAttempt(db, assignment, attempt) {
+  return ['open', 'picked_up'].includes(assignment.status) && ['created', 'picked_up'].includes(attempt.state) &&
+    Boolean(watchOutbox(db, attempt.id, 'stall'));
+}
+
+const STALL_REASONS = Object.freeze({
+  'no-report': 'The worker went idle twice, once after a reminder, without reporting submitted or blocked. It may have finished without reporting, misread the task, or stopped.',
+  undeliverable: 'The task could not be delivered to the worker',
+  archived: 'The worker session is archived, so it cannot work on this attempt.',
+  missing: 'The worker session no longer exists in OpenCode.',
+});
+
 function outboxMailText(kind, assignment, attempt, workerName, managerSession, report = null) {
+  if (kind === 'nudge') {
+    const id = attempt.id;
+    return [
+      `[opencrew] REMINDER for tracked assignment ${assignment.id}`,
+      `Attempt: ${id} (revision ${attempt.revision})`,
+      `Manager: ${managerSession}`,
+      '',
+      'This attempt is still open, but your turn ended without a submitted or blocked report, so your manager has not been told anything.',
+      `- Done: call opencrew_report with {"attempt_id": "${id}", "state": "submitted", "text": "<your results>"}.`,
+      `- Cannot finish: call opencrew_report with {"attempt_id": "${id}", "state": "blocked", "text": "<what you need>"}.`,
+      `- Not started: acknowledge with {"attempt_id": "${id}", "state": "picked_up"}, do the task, then submit.`,
+      'Read the task with opencrew_assignment {"assignment_id": "' + assignment.id + '", "include": "task"} if you need it again.',
+      'This is the only reminder. If no report arrives, your manager is told this work has stalled.',
+      '',
+    ].join('\n');
+  }
+  if (kind === 'stall') {
+    const reason = STALL_REASONS[report.reason] ?? report.reason;
+    return [
+      `[opencrew] STALLED ASSIGNMENT ${assignment.id}`,
+      `Worker: ${workerName} (${attempt.worker_session})`,
+      `Attempt: ${attempt.id} (revision ${attempt.revision})`,
+      `State: stalled (attempt ${attempt.state})`,
+      '',
+      report.detail ? `${reason}: ${report.detail}` : reason,
+      '',
+      'The attempt stays open and you will not be woken about it again. Choose one:',
+      '- wait: do nothing; a later report still reaches you.',
+      `- retry on the same worker: opencrew_assign {"worker": "${attempt.worker_session}", "text": "<task>", "retry_of": "${attempt.id}"}`,
+      `- hand off: opencrew_assign {"worker": "<other worker full session ID>", "text": "<task>", "handoff_of": "${attempt.id}", "handoff_reason": "<why>"}`,
+      `- close: opencrew_assignment {"assignment_id": "${assignment.id}", "action": "close", "attempt_id": "${attempt.id}"}`,
+      '',
+    ].join('\n');
+  }
   if (kind === 'assignment') {
     return [
       `[opencrew] TRACKED ASSIGNMENT ${assignment.id}`,
@@ -436,7 +494,7 @@ function buildMailRow({ kind, assignment, attempt, fromSession, fromAgent, fromT
     to_title: toTitle ?? '',
     text: outboxMailText(kind, assignment, attempt, assignment.worker_name, assignment.manager_session, report),
     reply_to: null,
-    kind: kind === 'assignment' ? 'task' : 'assignment_report',
+    kind: kind === 'assignment' ? 'task' : kind === 'nudge' ? 'assignment_nudge' : 'assignment_report',
     assignment_id: assignment.id,
     attempt_id: attempt.id,
   };
@@ -599,9 +657,10 @@ function requireHandoffReady(db, { assignment, attempt }, replacementId) {
   const blocked = assignment.status === 'blocked' && attempt.state === 'blocked' && db.prepare(
     `SELECT 1 FROM assignment_reports WHERE assignment_id=? AND attempt_id=? AND worker_session=? AND state='blocked' AND applied=1 LIMIT 1`
   ).get(assignment.id, attempt.id, attempt.worker_session);
-  if (!(requested || blocked) ||
+  const stalled = stalledOpenAttempt(db, assignment, attempt);
+  if (!(requested || blocked || stalled) ||
       db.prepare('SELECT 1 FROM assignment_closures WHERE attempt_id=?').get(attempt.id)) {
-    throw new ManagerControlError('Only a current blocked attempt or one with recorded changes requested can be handed off. Open, active, closed and completed attempts are not eligible.');
+    throw new ManagerControlError('Only a current blocked attempt, a stalled one, or one with recorded changes requested can be handed off. Other open, closed and completed attempts are not eligible.');
   }
   const inflight = db.prepare(`SELECT 1 FROM assignment_outbox o JOIN mail m ON m.id=o.mail_id
     WHERE o.assignment_id=? AND o.kind='assignment' AND m.status='delivering' LIMIT 1`).get(assignment.id);
@@ -1345,9 +1404,10 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
           const changesRequested = db.prepare(
             `SELECT 1 ok FROM assignment_reviews WHERE attempt_id=? AND decision='changes_requested' LIMIT 1`
           ).get(prior.id);
-          const retryAllowed = prior.state === 'blocked' || (prior.state === 'submitted' && Boolean(changesRequested));
+          const retryAllowed = prior.state === 'blocked' || (prior.state === 'submitted' && Boolean(changesRequested)) ||
+            stalledOpenAttempt(db, assignment, prior);
           if (!retryAllowed) {
-            throw new ManagerControlError(`retry_of is only allowed after the current attempt is blocked or a submitted attempt received changes_requested; current state is ${prior.state}.`);
+            throw new ManagerControlError(`retry_of is only allowed after the current attempt is blocked or stalled, or a submitted attempt received changes_requested; current state is ${prior.state}.`);
           }
           db.prepare(`UPDATE assignment_attempts SET state='superseded', updated_at=? WHERE id=?`).run(nowMs(), prior.id);
           db.prepare(`UPDATE assignment_outbox SET superseded_at=?, updated_at=? WHERE attempt_id=? AND superseded_at IS NULL`)
@@ -1411,6 +1471,11 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     const attemptId = readIdentifier(options.attempt_id, 'attempt_id');
     const state = readReportState(options);
     const text = readText(options, 'text');
+    // The submitted text is what the manager is woken with; an empty one
+    // leaves it nothing to review.
+    if (state === 'submitted' && !text) {
+      throw new ManagerControlError('"text" is required for submitted: put your results, or exactly where to find them, in the report. Nothing was recorded.');
+    }
     const idem = idempotencyFor(options, call, 'report');
     const payloadHash = hashPayload({ attempt_id: attemptId, state, text });
 
@@ -1464,14 +1529,9 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
           if (freshAttempt.state === 'submitted' && state !== 'submitted') {
             throw new ManagerControlError(`attempt ${attempt.id} is already submitted; it cannot become ${state}.`);
           }
-          if (state === 'submitted') {
-            const pickedUp = db.prepare(
-              `SELECT 1 ok FROM assignment_reports WHERE attempt_id=? AND state='picked_up' AND applied=1 LIMIT 1`
-            ).get(freshAttempt.id);
-            if (!pickedUp) {
-              throw new ManagerControlError('a picked_up report must be applied before submitted for this attempt.');
-            }
-          }
+          // picked_up is optional: a first blocked or submitted report also
+          // shows the worker received the attempt. Refusing it used to end
+          // worker turns with the result unreported.
           changed = freshAttempt.state !== state;
         }
         const reportId = newId('rpt');
@@ -1734,6 +1794,140 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     return listContent(db, managerOf(call), input);
   }
 
+  // ---- stall watch ----
+  //
+  // A tracked attempt can only end with a worker report. When the worker's
+  // turn ends without one (it forgot, the wake was lost, the session crashed or
+  // was archived, or the task could not be delivered) nobody would ever be
+  // woken again. The poller calls this every few seconds. For each open,
+  // non-run attempt of an active worker it takes at most two steps:
+  //   1. the worker has been idle for stallAfterMs since the task was admitted
+  //      (or since its last report): send it one reminder;
+  //   2. it is idle for stallAfterMs again after the reminder, or the work can
+  //      no longer reach it: tell the manager once.
+  // A running worker is never disturbed, nor one that is waiting for answers
+  // or tracked work it requested itself. Both steps are recorded as outbox rows
+  // in the same transaction as their mail, so they happen once per attempt
+  // across restarts and across several plugin instances on one mailbox.
+  const missingSince = new Map();
+
+  function watchCandidates() {
+    return db.prepare(
+      `SELECT a.id AS assignment_id, t.id AS attempt_id
+       FROM assignments a
+       JOIN assignment_attempts t ON t.id=a.current_attempt_id AND t.assignment_id=a.id
+        AND t.manager_session=a.manager_session AND t.worker_session=a.worker_session
+       JOIN workers w ON w.session_id=a.worker_session AND w.manager=a.manager_session AND w.status='active'
+       WHERE a.status IN ('open','picked_up') AND t.state IN ('created','picked_up') AND t.idempotency_source<>?
+         AND NOT EXISTS (SELECT 1 FROM assignment_closures c WHERE c.attempt_id=t.id)
+         AND NOT EXISTS (SELECT 1 FROM assignment_outbox s WHERE s.attempt_id=t.id AND s.kind='stall')
+       ORDER BY a.updated_at ASC, a.id ASC LIMIT 100`
+    ).all(RUN_SOURCE);
+  }
+
+  // The worker is itself waiting on something it asked for: open requests it
+  // dispatched, or tracked work it manages. Its idle turn is expected. A
+  // request that stays unanswered for three stall windows no longer counts,
+  // so a peer that never answers cannot hide a stall forever. Tracked work it
+  // manages has its own watch.
+  function workerIsWaiting(workerSession, now, stallAfterMs) {
+    const hasTable = name => db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`).get(name);
+    if (hasTable('request_items') && db.prepare(
+      `SELECT 1 FROM request_items WHERE from_session=? AND answer_state<>'complete' AND admission_state<>'failed'
+         AND created_at>? LIMIT 1`
+    ).get(workerSession, now - 3 * stallAfterMs)) return true;
+    return Boolean(db.prepare(
+      `SELECT 1 FROM assignments WHERE manager_session=? AND status IN ('open','picked_up','blocked') LIMIT 1`
+    ).get(workerSession));
+  }
+
+  function lastProgressAt(attemptId) {
+    return Number(db.prepare(
+      `SELECT MAX(created_at) n FROM assignment_reports WHERE attempt_id=?`
+    ).get(attemptId)?.n ?? 0);
+  }
+
+  // Writes one watch message for the exact current attempt, or nothing if the
+  // attempt moved on or the same step was already taken (by this or another
+  // instance). Returns the created outbox or null.
+  function recordWatchMail(assignmentId, attemptId, kind, detail = null) {
+    return transaction(db, () => {
+      const assignment = assignmentRow(db, assignmentId);
+      const attempt = attemptRow(db, attemptId);
+      if (!assignment || !attempt || assignment.current_attempt_id !== attempt.id) return null;
+      if (!['open', 'picked_up'].includes(assignment.status) || !['created', 'picked_up'].includes(attempt.state)) return null;
+      if (db.prepare(`SELECT 1 FROM assignment_closures WHERE attempt_id=?`).get(attempt.id)) return null;
+      if (watchOutbox(db, attempt.id, 'stall') || (kind === 'nudge' && watchOutbox(db, attempt.id, 'nudge'))) return null;
+      if (!recheckOwnedWorker(db, assignment.manager_session, assignment.worker_session)) return null;
+      const toWorker = kind === 'nudge';
+      const mail = buildMailRow({
+        kind, assignment, attempt,
+        fromSession: toWorker ? assignment.manager_session : assignment.worker_session,
+        fromAgent: 'opencrew',
+        fromTitle: toWorker ? 'OpenCrew stall watch' : `worker: ${assignment.worker_name}`,
+        fromDir: '',
+        toSession: toWorker ? assignment.worker_session : assignment.manager_session,
+        toTitle: '',
+        report: { reason: detail?.reason, detail: detail?.text ?? null },
+      });
+      return createOutbox(db, insertMail, mail, {
+        assignmentId: assignment.id, attemptId: attempt.id, kind,
+        recipient: toWorker ? assignment.worker_session : assignment.manager_session,
+      });
+    });
+  }
+
+  async function watchStalls({ stallAfterMs, now = nowMs() } = {}) {
+    if (!Number.isSafeInteger(stallAfterMs) || stallAfterMs <= 0) return [];
+    const actions = [];
+    const seen = new Set();
+    const send = async (row, kind, detail) => {
+      const created = recordWatchMail(row.assignment_id, row.attempt_id, kind, detail);
+      if (!created) return;
+      await admitOutbox(db, admitMail, created);
+      actions.push(`${kind === 'nudge' ? 'reminded worker' : `told manager (${detail.reason})`} for attempt ${row.attempt_id}`);
+    };
+    for (const row of watchCandidates()) {
+      const attempt = attemptRow(db, row.attempt_id);
+      if (!attempt) continue;
+      seen.add(attempt.worker_session);
+      const task = assignmentOutbox(db, attempt.id);
+      const nudge = watchOutbox(db, attempt.id, 'nudge');
+      // A delivery that failed for good is never retried by the poller.
+      for (const out of [task, nudge]) {
+        if (out?.status === 'failed' && !out.superseded_at) {
+          await send(row, 'stall', { reason: 'undeliverable', text: out.last_error ?? 'no error detail' });
+        }
+      }
+      if ((task?.status === 'failed' && !task.superseded_at) || (nudge?.status === 'failed' && !nudge.superseded_at)) continue;
+      let info = null;
+      try { info = await getSessionInfo(attempt.worker_session); } catch { info = null; }
+      const state = sessionState(info);
+      if (!info) {
+        // A read can fail for a moment; only a session missing for a whole
+        // stall window counts as gone.
+        const since = missingSince.get(attempt.worker_session) ?? now;
+        missingSince.set(attempt.worker_session, since);
+        if (now - since >= stallAfterMs) await send(row, 'stall', { reason: 'missing' });
+        continue;
+      }
+      missingSince.delete(attempt.worker_session);
+      if (state === 'archived') { await send(row, 'stall', { reason: 'archived' }); continue; }
+      // Still being delivered (the poller retries it), or working: leave it.
+      if (task?.status !== 'admitted' || state !== 'idle') continue;
+      const idleAt = info.time?.idle;
+      if (typeof idleAt !== 'number' || !Number.isFinite(idleAt)) continue;
+      if (workerIsWaiting(attempt.worker_session, now, stallAfterMs)) continue;
+      if (nudge && nudge.status !== 'admitted') continue;
+      const last = Math.max(task.admitted_at ?? 0, idleAt, lastProgressAt(attempt.id), nudge?.admitted_at ?? 0);
+      if (now - last < stallAfterMs) continue;
+      if (!nudge) await send(row, 'nudge');
+      else await send(row, 'stall', { reason: 'no-report' });
+    }
+    for (const session of missingSince.keys()) if (!seen.has(session)) missingSince.delete(session);
+    return actions;
+  }
+
   const tools = [
     {
       name: 'opencrew_assign',
@@ -1797,7 +1991,8 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
         properties: {
           attempt_id: { type: 'string', description: 'Exact immutable attempt ID' },
           state: { type: 'string', enum: REPORT_STATES, description: 'picked_up, blocked or submitted' },
-          text: { type: 'string', description: 'Optional report body' },
+          text: { type: 'string', description: 'Report body. Required for submitted: your results, or exactly where to find them' },
+          idempotency_key: { type: 'string', description: 'Optional explicit retry key; defaults to the host call.id/messageID' },
         },
         required: ['attempt_id', 'state'],
         additionalProperties: false,
@@ -1809,6 +2004,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
   return Object.freeze({
     tools,
     latestAssignment: workerID => latestAssignment(db, workerID),
+    watchStalls,
     runAdapter: Object.freeze({ checkWorkers, submit: submitRun, lookup: lookupRunInput }),
   });
 }

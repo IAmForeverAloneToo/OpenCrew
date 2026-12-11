@@ -40,6 +40,10 @@ const LOG_PATH = join(DATA_DIR, "opencrew.log");
 
 export { runStageMailboxAllowed };
 const POLL_MS = 2000;
+const DEFAULT_STALL_AFTER_MS = 600_000;
+// A native delivery that never returns must not hold its lease or the poller.
+// The retry reuses the same native message ID, so a late admission is reconciled.
+const DELIVERY_TIMEOUT_MS = 60_000;
 const MAX_ATTEMPTS = 8;
 const LEASE_MS = 120_000;
 const MAX_TEXT_CHARS = 100_000;
@@ -70,6 +74,39 @@ function log(...args) {
 }
 
 function nowMs() { return Date.now(); }
+
+// Loop timing from the plugin options (opencode.json plugin entry):
+// - pollIntervalMs paces the delivery poller and scales the retry backoff
+//   (default 2000 ms: first retry after 10 s, at most 5 min apart).
+// - stallAfterMs is how long a worker may sit idle on an open tracked attempt
+//   before it gets one reminder; after the same time again with no report its
+//   manager is told once (default 10 min). 0 turns the stall watch off.
+// Invalid values fall back to the defaults instead of refusing to start.
+export function readLoopOptions(options) {
+  const pick = (key, fallback, min, max, allowZero = false) => {
+    const value = options?.[key];
+    if (value === undefined) return fallback;
+    if (allowZero && value === 0) return 0;
+    return Number.isSafeInteger(value) && value >= min && value <= max ? value : fallback;
+  };
+  const pollIntervalMs = pick('pollIntervalMs', POLL_MS, 10, 60_000);
+  const stallAfterMs = pick('stallAfterMs', DEFAULT_STALL_AFTER_MS, 100, 86_400_000, true);
+  const baseBackoffMs = Math.min(10_000, pollIntervalMs * 5);
+  return Object.freeze({
+    pollIntervalMs,
+    stallAfterMs,
+    baseBackoffMs,
+    maxBackoffMs: Math.min(300_000, baseBackoffMs * 30),
+    // Look for stalls a few times per stall window, but not on every tick.
+    watchEveryMs: stallAfterMs ? Math.max(pollIntervalMs, Math.min(30_000, Math.floor(stallAfterMs / 4))) : 0,
+  });
+}
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 function newMailId() {
   return "sl_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
@@ -792,6 +829,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     return async () => {};
   }
   const instanceTag = `v2:${normDir(context.location?.directory ?? "").slice(-40)}`;
+  const loop = readLoopOptions(context.options);
   log(`[${instanceTag}] setup start`);
   let db;
   try {
@@ -832,11 +870,11 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       markFailed(db, row.id, 'Further mission delivery stopped because the worker is no longer active. Prior admission, if any, was not revoked.');
       return false;
     }
-    if (row.kind === "task" || row.kind === "assignment_report") {
+    if (row.kind === "task" || row.kind === "assignment_report" || row.kind === "assignment_nudge") {
       const tracked = db.prepare(`SELECT o.superseded_at, o.kind, w.status AS worker_status
         FROM assignment_outbox o JOIN assignments a ON a.id=o.assignment_id
         LEFT JOIN workers w ON w.session_id=a.worker_session WHERE o.mail_id=?`).get(row.id);
-      if (tracked && (tracked.superseded_at != null || (tracked.kind === "assignment" && tracked.worker_status !== "active"))) {
+      if (tracked && (tracked.superseded_at != null || ((tracked.kind === "assignment" || tracked.kind === "nudge") && tracked.worker_status !== "active"))) {
         markFailed(db, row.id, "Further delivery stopped: the tracked assignment was superseded or the worker retired. Prior inbox admission, if any, was not revoked.");
         return false;
       }
@@ -845,7 +883,9 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     const synthetic = makeSyntheticDelivery(row, env);
     // The supervision fixture exercises actual inbox admission without
     // permitting provider execution in a stage-only package.
-    await session.synthetic(attachSupervision || attachPlaybooks ? { ...synthetic, delivery: 'queue', resume: false } : synthetic);
+    await withTimeout(
+      Promise.resolve(session.synthetic(attachSupervision || attachPlaybooks ? { ...synthetic, delivery: 'queue', resume: false } : synthetic)),
+      DELIVERY_TIMEOUT_MS, `native delivery did not answer within ${DELIVERY_TIMEOUT_MS / 1000}s; it will be retried with the same message ID`);
     return true;
   }
 
@@ -862,7 +902,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       if (attempts >= MAX_ATTEMPTS) {
         markFailed(db, dbRow.id, msg);
       } else {
-        const backoff = Math.min(300_000, 10_000 * 2 ** Math.max(0, attempts - 1));
+        const backoff = Math.min(loop.maxBackoffMs, loop.baseBackoffMs * 2 ** Math.max(0, attempts - 1));
         db.prepare(`UPDATE mail SET status='pending', lease_until=0, last_error=?, next_retry_at=? WHERE id=?`).run(msg.slice(0, 500), nowMs() + backoff, dbRow.id);
       }
       return false;
@@ -909,7 +949,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     prevPoller.disposed = true;
     try { clearInterval(prevPoller.handle); } catch {}
   }
-  const pollerState = { handle: null, disposed: false, ticks: 0 };
+  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, lastWatch: 0 };
   POLLERS.set(pollerKey, pollerState);
   pollerState.handle = setInterval(async () => {
     if (pollerState.disposed) {
@@ -926,6 +966,9 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       }
       const pending = db.prepare(`SELECT * FROM mail WHERE status='pending' AND next_retry_at <= ? ORDER BY created_at ASC LIMIT 10`).all(nowMs());
       for (const row of pending) {
+        // A tick that was mid-delivery when the plugin was disposed must not
+        // touch the closed mailbox.
+        if (pollerState.disposed) return;
         if (!claimMail(db, row.id)) continue;
         const fresh = db.prepare(`SELECT * FROM mail WHERE id=?`).get(row.id);
         if (fresh && fresh.status === "delivering") await tryDeliver(fresh);
@@ -933,7 +976,23 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     } catch (e) {
       log(`[${instanceTag}] poller error: ${e?.message ?? e}`);
     }
-  }, POLL_MS);
+    // Stall watch: one reminder to an idle worker that never reported, then
+    // one notice to its manager. Every decision is recorded in the mailbox in
+    // the same transaction as its mail, so restarts and several OpenCode
+    // windows on one mailbox never repeat it.
+    if (loop.stallAfterMs && !pollerState.watching && !pollerState.disposed && nowMs() - pollerState.lastWatch >= loop.watchEveryMs) {
+      pollerState.watching = true;
+      pollerState.lastWatch = nowMs();
+      try {
+        const actions = await assignments.watchStalls({ stallAfterMs: loop.stallAfterMs });
+        for (const action of actions) log(`[${instanceTag}] stall watch: ${action}`);
+      } catch (e) {
+        log(`[${instanceTag}] stall watch error: ${e?.message ?? e}`);
+      } finally {
+        pollerState.watching = false;
+      }
+    }
+  }, loop.pollIntervalMs);
   pollerState.handle.unref?.();
 
   // ---- tools ----
