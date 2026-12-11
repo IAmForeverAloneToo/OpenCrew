@@ -496,3 +496,177 @@ test('a worker at its budget is marked, and a crew without organization data sho
     assert.equal(byAttr(plain.root, 'data-crew-budget'), undefined);
   } finally { plain.restore(); }
 });
+
+function organizationData(extra = {}) {
+  return {
+    features: { goals: true, queue: true, budgets: true },
+    goals: [{ id: 'goal_a', title: 'Ship v1', parent: null, progress: { done: 0, waiting_review: 0, working: 0, blocked: 0, closed: 0, queued: 0 } }],
+    queued: [
+      { id: 'job_1', status: 'queued', text: 'Write the changelog', worker: null, goal: null, error: null },
+      { id: 'job_2', status: 'dispatching', text: 'Being assigned', worker: null, goal: null, error: null },
+    ],
+    schedules: [{ id: 'sch_1', status: 'active', every: '1h', nextRunAt: Date.now() + 1_800_000, text: 'Check CI' }],
+    budgets: { ses_worker0001: { spent: 1, limit: 5, period: 'monthly', stopped: false, own: true } },
+    crewBudget: { spent: 1, limit: 20, period: 'monthly' },
+    eachBudget: { limit: 8, period: 'total' },
+    paused: false,
+    ...extra,
+  };
+}
+
+test('goals, queue items, schedules and budgets each send the exact crewAct input from the panel', async () => {
+  const acts = [];
+  const m = mount({ rpc: {
+    crewOverview: async () => overview([worker()], { organization: organizationData() }),
+    crewAct: async (input) => { acts.push(input); return { status: 'ok', action: input.action, message: 'ok', summary: 'ok' }; },
+  } });
+  const strip = ({ requestID, ...rest }) => rest;
+  const goalRow = () => byAttr(m.root, 'data-crew-goal', 'goal_a');
+  try {
+    await settle();
+    // A new goal, then a sub-goal with the parent already chosen.
+    click(byAttr(m.root, 'data-crew-act', 'goal-new'));
+    click(byAttr(m.root, 'data-crew-submit', 'goal'));
+    await flush();
+    assert.match(allText(m.root), /Fill in the goal first/);
+    type(m.root, 'title', 'Docs site');
+    type(m.root, 'text', 'Public docs for v1');
+    click(byAttr(m.root, 'data-crew-submit', 'goal'));
+    await settle();
+    click(byAttr(goalRow(), 'data-crew-act', 'goal-sub'));
+    assert.match(allText(m.root), /New sub-goal/);
+    type(m.root, 'title', 'API reference');
+    click(byAttr(m.root, 'data-crew-submit', 'goal'));
+    await settle();
+    click(byAttr(goalRow(), 'data-crew-act', 'goal-done'));
+    await settle();
+    click(byAttr(goalRow(), 'data-crew-act', 'goal-drop'));
+    assert.match(allText(goalRow()), /Tasks still waiting in the queue for this goal are cancelled/);
+    click(byAttr(m.root, 'data-crew-submit', 'goal-drop'));
+    await settle();
+
+    // The queue: a repeating task for one worker, toward a goal, high priority.
+    click(byAttr(m.root, 'data-crew-act', 'queue-new'));
+    type(m.root, 'text', 'Run the nightly checks');
+    type(m.root, 'worker', 'ses_worker0001');
+    type(m.root, 'every', '1d');
+    type(m.root, 'goal', 'goal_a');
+    type(m.root, 'priority', '10');
+    click(byAttr(m.root, 'data-crew-submit', 'queue'));
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'queue-new'));
+    type(m.root, 'text', 'Once, anyone');
+    click(byAttr(m.root, 'data-crew-submit', 'queue'));
+    await settle();
+    const job = byAttr(m.root, 'data-crew-job', 'job_1');
+    click(byAttr(job, 'data-crew-act', 'queue-cancel'));
+    await settle();
+    assert.equal(byAttr(byAttr(m.root, 'data-crew-job', 'job_2'), 'data-crew-act', 'queue-cancel'), undefined, 'a task being assigned cannot be cancelled');
+    click(byAttr(m.root, 'data-crew-act', 'queue-pause'));
+    await settle();
+    const schedule = () => byAttr(m.root, 'data-crew-schedule', 'sch_1');
+    click(byAttr(schedule(), 'data-crew-act', 'schedule-pause'));
+    await settle();
+    click(byAttr(schedule(), 'data-crew-act', 'schedule-remove'));
+    await settle();
+
+    // Budgets: a crew budget from the section, one worker's from its card, and removals.
+    click(byAttr(m.root, 'data-crew-act', 'budget-new'));
+    type(m.root, 'subject', 'crew');
+    type(m.root, 'limit', 'lots');
+    click(byAttr(m.root, 'data-crew-submit', 'budget'));
+    await flush();
+    assert.match(allText(m.root), /The limit must be a dollar amount/);
+    type(m.root, 'limit', '$1,250.5');
+    click(byAttr(m.root, 'data-crew-submit', 'budget'));
+    await settle();
+    const card = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0001');
+    click(byAttr(card, 'data-crew-act', 'budget'));
+    assert.match(allText(m.root), /Budget for alpha/);
+    type(m.root, 'limit', '7.5');
+    type(m.root, 'period', 'total');
+    click(byAttr(m.root, 'data-crew-submit', 'budget'));
+    await settle();
+    for (const row of ['crew', 'each', 'ses_worker0001']) {
+      click(byAttr(byAttr(m.root, 'data-crew-budget-row', row), 'data-crew-act', 'budget-remove'));
+      await settle();
+    }
+
+    assert.deepEqual(acts.map(strip), [
+      { manager: MANAGER, action: 'goal_create', title: 'Docs site', text: 'Public docs for v1' },
+      { manager: MANAGER, action: 'goal_create', title: 'API reference', parentGoal: 'goal_a' },
+      { manager: MANAGER, action: 'goal_update', goalID: 'goal_a', status: 'done' },
+      { manager: MANAGER, action: 'goal_update', goalID: 'goal_a', status: 'dropped' },
+      { manager: MANAGER, action: 'queue_add', text: 'Run the nightly checks', worker: 'ses_worker0001', goalID: 'goal_a', every: '1d', priority: 10 },
+      { manager: MANAGER, action: 'queue_add', text: 'Once, anyone' },
+      { manager: MANAGER, action: 'queue_cancel', itemID: 'job_1' },
+      { manager: MANAGER, action: 'queue_pause' },
+      { manager: MANAGER, action: 'queue_pause', itemID: 'sch_1' },
+      { manager: MANAGER, action: 'queue_cancel', itemID: 'sch_1' },
+      { manager: MANAGER, action: 'budget_set', scope: 'crew', limitUsd: 1250.5, period: 'monthly' },
+      { manager: MANAGER, action: 'budget_set', scope: 'worker', worker: 'ses_worker0001', limitUsd: 7.5, period: 'total' },
+      { manager: MANAGER, action: 'budget_remove', scope: 'crew' },
+      { manager: MANAGER, action: 'budget_remove', scope: 'each' },
+      { manager: MANAGER, action: 'budget_remove', scope: 'worker', worker: 'ses_worker0001' },
+    ]);
+    assert.equal(new Set(acts.map(a => a.requestID)).size, acts.length, 'each action has its own request id');
+  } finally { m.restore(); }
+});
+
+test('assign can count toward a goal, and a paused queue offers resume', async () => {
+  const acts = [];
+  const idle = worker({ state: 'idle', busySince: null, task: null, reply: null });
+  const m = mount({ rpc: {
+    crewOverview: async () => overview([idle], { organization: organizationData({ paused: true, queued: [], schedules: [] }) }),
+    crewAct: async (input) => { acts.push(input); return { status: 'ok', action: input.action, message: 'ok', summary: 'ok' }; },
+  } });
+  try {
+    await settle();
+    assert.match(allText(m.root), /Nothing queued/);
+    click(byAttr(m.root, 'data-crew-act', 'assign'));
+    type(m.root, 'text', 'Write the README');
+    type(m.root, 'goal', 'goal_a');
+    click(byAttr(m.root, 'data-crew-submit', 'assign'));
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'queue-resume'));
+    await settle();
+    assert.deepEqual(acts.map(({ requestID, ...rest }) => rest), [
+      { manager: MANAGER, action: 'assign', worker: 'ses_worker0001', text: 'Write the README', goalID: 'goal_a' },
+      { manager: MANAGER, action: 'queue_resume' },
+    ]);
+  } finally { m.restore(); }
+});
+
+test('empty organization sections invite the first goal, task and budget; read-only panels show none of it', async () => {
+  const empty = { features: { goals: true, queue: true, budgets: true }, goals: [], queued: [], schedules: [], budgets: {}, crewBudget: null, eachBudget: null, paused: false };
+  const m = mount({ rpc: { crewOverview: async () => overview([worker()], { organization: empty }) } });
+  try {
+    await settle();
+    const text = allText(m.root);
+    assert.match(text, /No goals yet/);
+    assert.match(text, /Nothing queued/);
+    assert.match(text, /No budgets/);
+  } finally { m.restore(); }
+  const off = mount({ rpc: { crewOverview: async () => overview([worker()], { actions: false, organization: { ...empty, features: { goals: false, queue: true, budgets: false } } }) } });
+  try {
+    await settle();
+    for (const id of ['goals', 'queue', 'budgets']) assert.equal(byAttr(off.root, 'data-crew-section', id), undefined, id);
+    assert.equal(byAttr(off.root, 'data-crew-act', 'goal-new'), undefined);
+  } finally { off.restore(); }
+  const partial = mount({ rpc: { crewOverview: async () => overview([worker()], { organization: { ...empty, features: { goals: false, queue: true, budgets: false } } }) } });
+  try {
+    await settle();
+    assert.equal(byAttr(partial.root, 'data-crew-section', 'goals'), undefined);
+    assert(byAttr(partial.root, 'data-crew-section', 'queue'));
+    assert.equal(byAttr(partial.root, 'data-crew-act', 'budget'), undefined, 'no Set budget with budgets off');
+  } finally { partial.restore(); }
+});
+
+test('the New tab list shows OpenCrew with an icon from the desktop set', () => {
+  const m = mount();
+  try {
+    const menu = m.added.find(entry => entry.registry === 'menu-item').item;
+    assert.equal(typeof menu.icon, 'string');
+    assert.match(menu.icon, /^[a-z-]+$/);
+  } finally { m.restore(); }
+});

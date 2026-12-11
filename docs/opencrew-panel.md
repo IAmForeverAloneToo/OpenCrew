@@ -1,8 +1,8 @@
 # OpenCrew panel
 
 The OpenCrew panel is a side panel in OpenCode Desktop. Open it from the
-session's panel menu (**OpenCrew**) or the command palette (**OpenCrew: open
-panel**). It shows the crew of the session you are looking at and lets you act
+side panel's New tab list (**OpenCrew**, with a checklist icon next to Review,
+Browser and Terminal) or the command palette (**OpenCrew: open panel**). It shows the crew of the session you are looking at and lets you act
 on it.
 
 ## What it shows
@@ -26,11 +26,12 @@ Workers that need you (a report to review, a blocker, a stall, a failed
 delivery or requested changes) are listed first under **Needs you**. Fired
 workers are hidden unless you tick **Show fired workers**.
 
-Below the crew, **Goals** shows each active goal with its progress, and
-**Queue** shows tasks waiting for a free worker, failed tasks and schedules.
-A crew budget shows as a chip next to the worker counts. See [goals, queue,
-schedules and budgets](opencrew-organization.md). These are read-only in the
-panel; the manager changes them with its tools.
+Below the crew, **Goals** shows each active goal and its sub-goals with
+their progress, **Queue** shows tasks waiting for a free worker, failed tasks
+and schedules, and **Budgets** shows the crew budget, the per-worker default
+and each worker's own budget. A crew budget also shows as a chip next to the
+worker counts. See [goals, queue, schedules and
+budgets](opencrew-organization.md).
 
 The **Runs** tab lists review runs recorded by the run controller.
 
@@ -47,6 +48,15 @@ The **Runs** tab lists review runs recorded by the run controller.
 | Stop | Interrupts the worker's current model turn. Work already done and programs it started are not undone. | `opencrew_stop_worker` |
 | Fire | Retires the worker. Its session and transcript are kept. | `opencrew_fire` |
 | Open | Opens the worker's own session tab. | |
+| + Goal / Sub-goal | Creates a goal (title, optional brief, optional parent goal). | `opencrew_goal` create |
+| Done / Drop | Marks a goal done, or drops it after a confirmation. Either one cancels tasks still queued for it; assigned work keeps going. | `opencrew_goal` update |
+| Counts toward (Assign) | Links the new task to a goal, so it counts toward its progress. | `opencrew_assign` with `goal` |
+| + Task | Queues a task for any free worker or one worker, optionally toward a goal, with a priority, once or on a repeat (every 30 minutes up to every week). | `opencrew_queue` add |
+| Cancel | Cancels a waiting or failed queued task. | `opencrew_queue` cancel |
+| Pause queue / Resume queue | Stops or restarts handing out queued tasks. Running work continues. | `opencrew_queue` pause / resume |
+| Pause / Resume / Remove (schedule) | Pauses, resumes or removes one schedule. Tasks it already queued stay queued. | `opencrew_queue` pause / resume / cancel with the schedule ID |
+| + Budget / Set budget | Sets a dollar limit per month or in total for each worker, the whole crew, or one worker (also from a worker's **More** menu). | `opencrew_budget` set |
+| Remove (budget) | Removes that budget. | `opencrew_budget` remove |
 
 Each button runs the same tool the manager session would call, as that
 manager, with all of the tool's checks: a manager can act only on its own
@@ -55,7 +65,8 @@ a model turn. Instead, OpenCrew adds a short note to the manager's session
 instructions ("The person acted on your crew from the OpenCrew panel...") so
 that its next turn knows what changed and does not redo it. A repeated click
 or a retried request reuses the same request ID, so it cannot create a second
-assignment.
+assignment, queued task, goal or schedule. Goal, queue and budget buttons only
+appear when that feature is on (plugin option `organization`).
 
 To make the panel read-only, set the plugin option `panelActions` to `false`
 on the OpenCrew entry (see [Plugin options](install.md#plugin-options)):

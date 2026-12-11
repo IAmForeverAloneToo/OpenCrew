@@ -1704,6 +1704,8 @@ async function setup(context, attachSupervision) {
     const actions = {
       hire: execute("opencrew_hire"), assign: execute("opencrew_assign"), assignment: execute("opencrew_assignment"),
       stop: toolStopWorker, fire: toolFire,
+      // Present only when that organization feature is on.
+      goal: execute("opencrew_goal"), queue: execute("opencrew_queue"), budget: execute("opencrew_budget"),
     };
     try {
       disposePanel = await registerCrewPanel({ context, db, getSessionInfo, latestAssignment: assignments.latestAssignment, getModelScope: modelScope, readRuns: crewRuns.readRuns, readRunNotes,

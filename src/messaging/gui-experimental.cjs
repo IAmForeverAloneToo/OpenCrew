@@ -22,6 +22,7 @@ const DEBOUNCE_MS = 150;
 const SAFETY_REFRESH_MS = 30_000;
 const WATCH_MS = 1_000;
 const CLOCK_MS = 15_000;
+const MENU_ICON = 'checklist';
 
 // Must stay identical to DEFINITION in crew-panel.js.
 const DEFINITION = {
@@ -86,7 +87,8 @@ const DEFINITION = {
         type: 'object',
         properties: {
           manager: { type: 'string', minLength: 4, maxLength: 128 },
-          action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire'] },
+          action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire',
+            'goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove'] },
           requestID: { type: 'string', minLength: 8, maxLength: 80 },
           worker: { type: 'string', minLength: 1, maxLength: 128 },
           name: { type: 'string', maxLength: 100 },
@@ -97,6 +99,16 @@ const DEFINITION = {
           attemptID: { type: 'string', minLength: 1, maxLength: 200 },
           reason: { type: 'string', maxLength: 2000 },
           decision: { type: 'string', enum: ['accepted', 'changes_requested'] },
+          title: { type: 'string', maxLength: 200 },
+          goalID: { type: 'string', minLength: 1, maxLength: 200 },
+          parentGoal: { type: 'string', minLength: 1, maxLength: 200 },
+          status: { type: 'string', enum: ['active', 'done', 'dropped'] },
+          itemID: { type: 'string', minLength: 1, maxLength: 200 },
+          every: { type: 'string', maxLength: 20 },
+          priority: { type: 'number', minimum: -100, maximum: 100 },
+          scope: { type: 'string', enum: ['each', 'worker', 'crew'] },
+          limitUsd: { type: 'number', minimum: 0.01, maximum: 1000000 },
+          period: { type: 'string', enum: ['monthly', 'total'] },
         },
         required: ['manager', 'action', 'requestID'],
         additionalProperties: false,
@@ -285,7 +297,20 @@ const CSS = `
 .ocw-goal{display:grid;gap:3px;padding:6px 9px;border:1px solid var(--oc-line);border-radius:8px}
 .ocw-goal[data-depth="1"]{margin-left:14px}.ocw-goal[data-depth="2"]{margin-left:28px}
 .ocw-job{display:flex;gap:7px;align-items:baseline;font-size:12px;min-width:0}
-.ocw-job>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ocw-job>span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.ocw-job>.ocw-mini-row{flex:none}
+.ocw-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.ocw-sec-head>.ocw-section-title{margin:0}
+.ocw-mini-row{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.ocw-mini{border:1px solid var(--oc-line);background:transparent;border-radius:5px;padding:0 7px;font-size:11px;line-height:18px;cursor:pointer;color:var(--oc-mute);white-space:nowrap}
+.ocw-mini:hover{background:var(--oc-soft);color:inherit}
+.ocw-mini:focus-visible{outline:2px solid var(--oc-blue);outline-offset:1px}
+.ocw-mini[data-kind=primary]{color:var(--oc-blue);border-color:color-mix(in srgb,var(--oc-blue) 45%,transparent)}
+.ocw-mini[data-kind=danger]{color:var(--oc-red);border-color:color-mix(in srgb,var(--oc-red) 40%,transparent)}
+.ocw-mini[disabled]{opacity:.5;cursor:default}
+.ocw-goal>.ocw-row>.ocw-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ocw-budget{display:grid;gap:3px;padding:6px 9px;border:1px solid var(--oc-line);border-radius:8px}
+.ocw-form-row{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 @media (prefers-reduced-motion:no-preference){.ocw-card{transition:border-color .2s}}
 `;
 
@@ -562,8 +587,8 @@ module.exports.default = gui.Plugin.define({
           requestLoad('manual');
         }
 
-        function openForm(kind, worker) {
-          state.form = { kind, worker: worker || null, requestID: newRequestID(), values: {} };
+        function openForm(kind, worker, values) {
+          state.form = { kind, worker: worker || null, requestID: newRequestID(), values: { ...(values || {}) } };
           state.notice = null;
           draw();
         }
@@ -610,7 +635,8 @@ module.exports.default = gui.Plugin.define({
             input.value = form.values[key] || '';
             input.addEventListener('input', () => { form.values[key] = input.value; });
           }
-          return h('label', {}, [h('span', { text: required ? label : `${label} (optional)` }), input]);
+          // A choice always has a value, so it is never marked optional.
+          return h('label', {}, [h('span', { text: required || options ? label : `${label} (optional)` }), input]);
         }
 
         function formFrame(title, fields, submitLabel, submit, kind) {
@@ -618,7 +644,7 @@ module.exports.default = gui.Plugin.define({
           setDisabled(go, state.pending);
           return h('div', { cls: 'ocw-form', 'data-crew-form': state.form.kind }, [
             h('div', { cls: 'ocw-form-title', text: title }),
-            ...fields,
+            ...fields.filter(Boolean),
             h('div', { cls: 'ocw-actions' }, [go, button('Cancel', closeForm, 'ghost')]),
           ]);
         }
@@ -654,10 +680,13 @@ module.exports.default = gui.Plugin.define({
             case 'assign':
               return formFrame(`Assign a task to ${worker.name}`, [
                 field(form, 'text', 'Task', { multiline: true, required: true, placeholder: 'What should it do? Say what “done” looks like.' }),
+                goalChoices().length ? field(form, 'goal', 'Counts toward', { options: [['', 'No goal'], ...goalChoices()] }) : null,
               ], 'Assign', () => {
                 if (!filled(['text', 'the task'])) return;
-                void act({ action: 'assign', requestID: form.requestID, worker: worker.sessionID, text: val('text') });
+                void act({ action: 'assign', requestID: form.requestID, worker: worker.sessionID, text: val('text'), ...(val('goal') ? { goalID: val('goal') } : {}) });
               });
+            case 'budget':
+              return budgetForm(form, [[`worker:${worker.sessionID}`, `Only ${worker.name}`]], `Budget for ${worker.name}`);
             case 'retry':
               return formFrame(`New attempt for ${worker.name}`, [
                 field(form, 'text', 'Updated instructions', { multiline: true, required: true, placeholder: 'Restate the task with what was missing.' }),
@@ -811,47 +840,213 @@ module.exports.default = gui.Plugin.define({
           return { label: parts.join(' · '), fraction: total ? (p.done || 0) / total : 0 };
         }
 
-        function drawOrganization(org) {
+        // Feature flags come with the overview; an older server sends none.
+        function feature(org, key) {
+          return !!org && (!org.features || org.features[key] !== false);
+        }
+
+        function goalChoices() {
+          const org = organization();
+          const goals = org && Array.isArray(org.goals) ? org.goals : [];
+          return goals.map((goal) => [text(goal.id), text(goal.title)]);
+        }
+
+        function mini(label, onclick, kind, extra) {
+          const el = h('button', { type: 'button', cls: 'ocw-mini', 'data-kind': kind || null, text: label, onclick, ...(extra || {}) });
+          setDisabled(el, state.pending);
+          return el;
+        }
+
+        function sectionHead(title, buttons) {
+          return h('div', { cls: 'ocw-sec-head' }, [
+            h('h3', { cls: 'ocw-section-title', text: title }),
+            buttons && buttons.length ? h('div', { cls: 'ocw-mini-row' }, buttons) : null,
+          ]);
+        }
+
+        const formOpen = (kind) => !!state.form && state.form.kind === kind && !state.form.worker;
+
+        function goalForm() {
+          const form = state.form;
+          return formFrame(form.values.parent ? 'New sub-goal' : 'New goal', [
+            field(form, 'title', 'Goal', { required: true, placeholder: 'Ship the v1 release' }),
+            field(form, 'text', 'Brief', { multiline: true, placeholder: 'What it is for and what counts as done. Workers can read it.' }),
+            field(form, 'parent', 'Part of', { options: [['', 'Top level'], ...goalChoices()] }),
+          ], 'Create goal', () => {
+            if (!filled(['title', 'the goal'])) return;
+            void act({ action: 'goal_create', requestID: form.requestID, title: val('title'),
+              ...(val('text') ? { text: val('text') } : {}), ...(val('parent') ? { parentGoal: val('parent') } : {}) });
+          });
+        }
+
+        function goalDropForm(goal) {
+          const form = state.form;
+          return formFrame(`Drop “${text(goal.title)}”?`, [
+            h('div', { cls: 'ocw-meta', text: 'Tasks still waiting in the queue for this goal are cancelled. Work already assigned keeps going.' }),
+          ], 'Drop goal', () => void act({ action: 'goal_update', requestID: form.requestID, goalID: goal.id, status: 'dropped' }), 'danger');
+        }
+
+        const REPEATS = [['', 'Just once'], ['30m', 'Every 30 minutes'], ['1h', 'Every hour'], ['4h', 'Every 4 hours'], ['1d', 'Every day'], ['7d', 'Every week']];
+        const PRIORITIES = [['0', 'Normal'], ['10', 'High'], ['-10', 'Low']];
+
+        function queueForm(workers) {
+          const form = state.form;
+          return formFrame('Add a task to the queue', [
+            h('div', { cls: 'ocw-meta', text: 'OpenCrew assigns it when a worker is free. The manager is not woken for it.' }),
+            field(form, 'text', 'Task', { multiline: true, required: true, placeholder: 'What should be done? Say what “done” looks like.' }),
+            h('div', { cls: 'ocw-form-row' }, [
+              field(form, 'worker', 'Who', { options: [['', 'Any free worker'], ...workers.map((w) => [w.sessionID, w.name])] }),
+              field(form, 'every', 'Repeat', { options: REPEATS }),
+            ]),
+            h('div', { cls: 'ocw-form-row' }, [
+              goalChoices().length ? field(form, 'goal', 'Counts toward', { options: [['', 'No goal'], ...goalChoices()] }) : null,
+              field(form, 'priority', 'Priority', { options: PRIORITIES }),
+            ]),
+          ], 'Add to queue', () => {
+            if (!filled(['text', 'the task'])) return;
+            const priority = Number(val('priority') || 0);
+            void act({ action: 'queue_add', requestID: form.requestID, text: val('text'),
+              ...(val('worker') ? { worker: val('worker') } : {}), ...(val('goal') ? { goalID: val('goal') } : {}),
+              ...(val('every') ? { every: val('every') } : {}), ...(priority ? { priority } : {}) });
+          });
+        }
+
+        function budgetForm(form, subjects, title) {
+          return formFrame(title || 'Set a budget', [
+            subjects.length > 1 ? field(form, 'subject', 'Applies to', { options: subjects }) : null,
+            h('div', { cls: 'ocw-form-row' }, [
+              field(form, 'limit', 'Limit in US dollars', { required: true, placeholder: '25' }),
+              field(form, 'period', 'Period', { options: [['monthly', 'Per month (UTC)'], ['total', 'In total']] }),
+            ]),
+            h('div', { cls: 'ocw-meta', text: 'Spend is what OpenCode reports for each worker session. At the limit a worker gets no new tasks; running work is not stopped.' }),
+          ], 'Save budget', () => {
+            if (!filled(['limit', 'the limit'])) return;
+            const limit = Number(val('limit').replace(/^\$/, '').replace(/,/g, ''));
+            if (!Number.isFinite(limit) || limit < 0.01 || limit > 1000000) {
+              state.notice = { tone: 'error', text: 'The limit must be a dollar amount, like 25 or 7.50.' };
+              draw();
+              return;
+            }
+            const subject = subjects.length > 1 ? (val('subject') || subjects[0][0]) : subjects[0][0];
+            const scope = subject.startsWith('worker:') ? { scope: 'worker', worker: subject.slice(7) } : { scope: subject };
+            void act({ action: 'budget_set', requestID: form.requestID, ...scope, limitUsd: Math.round(limit * 100) / 100, period: val('period') || 'monthly' });
+          });
+        }
+
+        function drawGoals(org, actionsOn) {
           const goals = Array.isArray(org.goals) ? org.goals : [];
-          if (goals.length) {
-            const ids = new Set(goals.map((goal) => goal.id));
-            const depth = (goal) => {
-              let level = 0;
-              for (let parent = goal.parent; parent && ids.has(parent) && level < 2; level++) parent = (goals.find((g) => g.id === parent) || {}).parent;
-              return level;
-            };
-            const ordered = [];
-            const walk = (parent) => goals.filter((goal) => (goal.parent && ids.has(goal.parent) ? goal.parent : null) === parent)
-              .forEach((goal) => { ordered.push(goal); walk(goal.id); });
-            walk(null);
-            body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': 'goals' }, [
-              h('h3', { cls: 'ocw-section-title', text: `Goals (${goals.length})` }),
-              ...ordered.map((goal) => {
-                const progress = goalProgress(goal.progress);
-                return h('div', { cls: 'ocw-goal', 'data-crew-goal': text(goal.id), 'data-depth': String(depth(goal)) }, [
-                  h('div', { cls: 'ocw-summary', text: text(goal.title), title: text(goal.id) }),
-                  meter(progress.fraction),
-                  h('div', { cls: 'ocw-meta', text: progress.label }),
-                ]);
-              }),
-            ]));
-          }
+          if (!goals.length && !(actionsOn && feature(org, 'goals'))) return;
+          const ids = new Set(goals.map((goal) => goal.id));
+          const depth = (goal) => {
+            let level = 0;
+            for (let parent = goal.parent; parent && ids.has(parent) && level < 2; level++) parent = (goals.find((g) => g.id === parent) || {}).parent;
+            return level;
+          };
+          const ordered = [];
+          const walk = (parent) => goals.filter((goal) => (goal.parent && ids.has(goal.parent) ? goal.parent : null) === parent)
+            .forEach((goal) => { ordered.push(goal); walk(goal.id); });
+          walk(null);
+          const head = sectionHead(`Goals (${goals.length})`, actionsOn
+            ? [mini('+ Goal', () => openForm('goal'), 'primary', { 'data-crew-act': 'goal-new' })] : []);
+          const rows = ordered.map((goal) => {
+            const progress = goalProgress(goal.progress);
+            const dropping = state.form && state.form.kind === 'goal-drop' && state.form.values.goal === goal.id;
+            return h('div', { cls: 'ocw-goal', 'data-crew-goal': text(goal.id), 'data-depth': String(depth(goal)) }, [
+              h('div', { cls: 'ocw-row' }, [
+                h('div', { cls: 'ocw-summary', text: text(goal.title), title: text(goal.id) }),
+                actionsOn && !dropping ? h('div', { cls: 'ocw-mini-row' }, [
+                  mini('Sub-goal', () => openForm('goal', null, { parent: goal.id }), null, { 'data-crew-act': 'goal-sub', 'aria-label': `Add a sub-goal to ${text(goal.title)}` }),
+                  mini('Done', () => void act({ action: 'goal_update', requestID: newRequestID(), goalID: goal.id, status: 'done' }), null, { 'data-crew-act': 'goal-done', 'aria-label': `Mark ${text(goal.title)} done` }),
+                  mini('Drop', () => openForm('goal-drop', null, { goal: goal.id }), 'danger', { 'data-crew-act': 'goal-drop', 'aria-label': `Drop ${text(goal.title)}` }),
+                ]) : null,
+              ]),
+              meter(progress.fraction),
+              h('div', { cls: 'ocw-meta', text: progress.label }),
+              dropping ? goalDropForm(goal) : null,
+            ]);
+          });
+          body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': 'goals' }, [
+            head,
+            formOpen('goal') ? goalForm() : null,
+            ...rows,
+            !goals.length && !formOpen('goal') ? h('div', { cls: 'ocw-meta', text: 'No goals yet. A goal groups tasks and counts their progress.' }) : null,
+          ]));
+        }
+
+        function drawQueue(org, actionsOn, workers) {
           const jobs = Array.isArray(org.queued) ? org.queued : [];
           const schedules = Array.isArray(org.schedules) ? org.schedules : [];
-          if (jobs.length || schedules.length || org.paused) {
-            const label = { queued: 'Waiting', dispatching: 'Assigning', failed: 'Failed' };
-            body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': 'queue' }, [
-              h('h3', { cls: 'ocw-section-title', text: `Queue (${jobs.filter((job) => job.status !== 'failed').length} waiting)${org.paused ? ' · paused' : ''}` }),
-              ...jobs.map((job) => h('div', { cls: 'ocw-job', 'data-crew-job': text(job.id) }, [
-                h('span', { cls: 'ocw-badge', 'data-tone': job.status === 'failed' ? 'red' : job.status === 'dispatching' ? 'blue' : null, text: label[job.status] || text(job.status) }),
-                h('span', { text: `${job.worker ? `${text(job.worker)}: ` : ''}${text(job.text)}${job.error ? ` (${text(job.error)})` : ''}`, title: text(job.text) }),
-              ])),
-              ...schedules.map((schedule) => h('div', { cls: 'ocw-job', 'data-crew-schedule': text(schedule.id) }, [
-                h('span', { cls: 'ocw-badge', text: schedule.status === 'paused' ? 'Paused' : `Every ${text(schedule.every)}` }),
-                h('span', { text: `${text(schedule.text)}${schedule.status === 'paused' ? '' : ` · next in ${span(Date.now(), schedule.nextRunAt)}`}`, title: text(schedule.text) }),
-              ])),
+          if (!(jobs.length || schedules.length || org.paused) && !(actionsOn && feature(org, 'queue'))) return;
+          const label = { queued: 'Waiting', dispatching: 'Assigning', failed: 'Failed' };
+          const buttons = actionsOn ? [
+            mini('+ Task', () => openForm('queue'), 'primary', { 'data-crew-act': 'queue-new' }),
+            org.paused
+              ? mini('Resume queue', () => void act({ action: 'queue_resume', requestID: newRequestID() }), null, { 'data-crew-act': 'queue-resume' })
+              : mini('Pause queue', () => void act({ action: 'queue_pause', requestID: newRequestID() }), null, { 'data-crew-act': 'queue-pause' }),
+          ] : [];
+          const cancel = (id, what) => mini('Cancel', () => void act({ action: 'queue_cancel', requestID: newRequestID(), itemID: id }), null, { 'data-crew-act': 'queue-cancel', 'aria-label': `Cancel ${what}` });
+          body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': 'queue' }, [
+            sectionHead(`Queue (${jobs.filter((job) => job.status !== 'failed').length} waiting)${org.paused ? ' · paused' : ''}`, buttons),
+            formOpen('queue') ? queueForm(workers) : null,
+            ...jobs.map((job) => h('div', { cls: 'ocw-job', 'data-crew-job': text(job.id) }, [
+              h('span', { cls: 'ocw-badge', 'data-tone': job.status === 'failed' ? 'red' : job.status === 'dispatching' ? 'blue' : null, text: label[job.status] || text(job.status) }),
+              h('span', { text: `${job.worker ? `${text(job.worker)}: ` : ''}${text(job.text)}${job.error ? ` (${text(job.error)})` : ''}`, title: text(job.text) }),
+              actionsOn && job.status !== 'dispatching' ? h('span', { cls: 'ocw-mini-row' }, [cancel(job.id, text(job.text))]) : null,
+            ])),
+            ...schedules.map((schedule) => h('div', { cls: 'ocw-job', 'data-crew-schedule': text(schedule.id) }, [
+              h('span', { cls: 'ocw-badge', text: schedule.status === 'paused' ? 'Paused' : `Every ${text(schedule.every)}` }),
+              h('span', { text: `${text(schedule.text)}${schedule.status === 'paused' ? '' : ` · next in ${span(Date.now(), schedule.nextRunAt)}`}`, title: text(schedule.text) }),
+              actionsOn ? h('span', { cls: 'ocw-mini-row' }, [
+                schedule.status === 'paused'
+                  ? mini('Resume', () => void act({ action: 'queue_resume', requestID: newRequestID(), itemID: schedule.id }), null, { 'data-crew-act': 'schedule-resume' })
+                  : mini('Pause', () => void act({ action: 'queue_pause', requestID: newRequestID(), itemID: schedule.id }), null, { 'data-crew-act': 'schedule-pause' }),
+                mini('Remove', () => void act({ action: 'queue_cancel', requestID: newRequestID(), itemID: schedule.id }), 'danger', { 'data-crew-act': 'schedule-remove', 'aria-label': `Remove the schedule ${text(schedule.text)}` }),
+              ]) : null,
+            ])),
+            !jobs.length && !schedules.length && !formOpen('queue') ? h('div', { cls: 'ocw-meta', text: 'Nothing queued. Queued tasks go to the next free worker without waking the manager.' }) : null,
+          ]));
+        }
+
+        function drawBudgets(org, actionsOn, workers) {
+          const own = workers.filter((w) => { const b = budgetOf(w.sessionID); return b && b.own && b.limit; });
+          const any = (org.crewBudget && org.crewBudget.limit) || (org.eachBudget && org.eachBudget.limit) || own.length;
+          if (!any && !(actionsOn && feature(org, 'budgets'))) return;
+          const per = (period) => (period === 'total' ? 'in total' : 'per month');
+          const remove = (input, label) => (actionsOn
+            ? h('div', { cls: 'ocw-mini-row' }, [mini('Remove', () => void act({ action: 'budget_remove', requestID: newRequestID(), ...input }), 'danger', { 'data-crew-act': 'budget-remove', 'aria-label': `Remove the budget for ${label}` })])
+            : null);
+          const rows = [];
+          if (org.crewBudget && org.crewBudget.limit) {
+            const crew = org.crewBudget;
+            rows.push(h('div', { cls: 'ocw-budget', 'data-crew-budget-row': 'crew' }, [
+              h('div', { cls: 'ocw-row' }, [h('span', { text: `Whole crew: ${money(crew.spent)} of ${money(crew.limit)} ${crew.period === 'total' ? 'in total' : 'this month'}` }), remove({ scope: 'crew' }, 'the whole crew')]),
+              meter(crew.spent / crew.limit),
             ]));
           }
+          if (org.eachBudget && org.eachBudget.limit) {
+            rows.push(h('div', { cls: 'ocw-budget', 'data-crew-budget-row': 'each' }, [
+              h('div', { cls: 'ocw-row' }, [h('span', { text: `Each worker: ${money(org.eachBudget.limit)} ${per(org.eachBudget.period)}, unless it has its own` }), remove({ scope: 'each' }, 'each worker')]),
+            ]));
+          }
+          for (const w of own) {
+            const b = budgetOf(w.sessionID);
+            rows.push(h('div', { cls: 'ocw-budget', 'data-crew-budget-row': w.sessionID }, [
+              h('div', { cls: 'ocw-row' }, [h('span', { text: `${text(w.name)}: ${money(b.limit)} ${per(b.period)}` }), remove({ scope: 'worker', worker: w.sessionID }, text(w.name))]),
+            ]));
+          }
+          const subjects = [['each', 'Each worker (unless it has its own)'], ['crew', 'The whole crew together'], ...workers.map((w) => [`worker:${w.sessionID}`, `Only ${w.name}`])];
+          body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': 'budgets' }, [
+            sectionHead('Budgets', actionsOn ? [mini('+ Budget', () => openForm('budget'), 'primary', { 'data-crew-act': 'budget-new' })] : []),
+            formOpen('budget') ? budgetForm(state.form, subjects) : null,
+            ...rows,
+            !rows.length && !formOpen('budget') ? h('div', { cls: 'ocw-meta', text: 'No budgets. Set one to cap what workers spend.' }) : null,
+          ]));
+        }
+
+        function drawOrganization(org, actionsOn, workers) {
+          drawGoals(org, actionsOn);
+          drawQueue(org, actionsOn, workers);
+          drawBudgets(org, actionsOn, workers);
         }
 
         function workerCard(worker, others, actionsOn, now) {
@@ -894,6 +1089,8 @@ module.exports.default = gui.Plugin.define({
             if (free) buttons.push(assign); else more.push(assign);
             if (worker.state === 'running') buttons.push(button('Stop', () => openForm('stop', worker.sessionID), 'danger', { 'data-crew-act': 'stop' }));
             if (task && task.canClose) more.push(button('Close task', () => openForm('close', worker.sessionID), null, { 'data-crew-act': 'close' }));
+            const org = organization();
+            if (org && feature(org, 'budgets')) more.push(button('Set budget', () => openForm('budget', worker.sessionID), null, { 'data-crew-act': 'budget' }));
             more.push(button('Fire', () => openForm('fire', worker.sessionID), 'danger', { 'data-crew-act': 'fire' }));
           }
           buttons.push(button('Open', () => openWorker(worker.sessionID), 'ghost', { 'data-crew-open': worker.sessionID, 'aria-label': `Open worker ${worker.name}` }));
@@ -971,7 +1168,7 @@ module.exports.default = gui.Plugin.define({
           };
           section('Needs you', needs, 'needs');
           section(needs.length ? 'Rest of the crew' : 'Crew', rest, 'crew');
-          if (org) drawOrganization(org);
+          if (org) drawOrganization(org, actionsOn, active);
 
           const toggle = h('input', { type: 'checkbox', 'data-crew-all': 'input', 'aria-label': 'Show fired workers' });
           toggle.checked = state.retired;
@@ -1106,6 +1303,7 @@ module.exports.default = gui.Plugin.define({
       if (session) ctx.layout.open(`${ctx.id}:main`, session);
     };
     ctx.add(gui.Command, { id: 'open', title: 'OpenCrew: open panel', keywords: 'opencrew crew workers hire assign', run: openPanel });
-    ctx.add(gui.MenuItem, { menu: 'session.panel', id: 'open', title: 'OpenCrew', run: openPanel });
+    // The icon is one of the desktop's own icon names, like Review's and Terminal's.
+    ctx.add(gui.MenuItem, { menu: 'session.panel', id: 'open', title: 'OpenCrew', icon: MENU_ICON, order: 40, run: openPanel });
   },
 });

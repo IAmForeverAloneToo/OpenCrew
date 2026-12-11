@@ -761,7 +761,8 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
         if (!Number(changed.changes)) throw new ManagerControlError(`schedule ${id} was not found.`);
         return { content: `Schedule ${id} removed. Tasks it already queued stay queued.` };
       }
-      const changed = db.prepare(`UPDATE org_queue SET status='cancelled', updated_at=? WHERE id=? AND manager_session=? AND status='queued'`).run(now(), id, manager);
+      // A failed task can be cancelled too, which clears it from the list.
+      const changed = db.prepare(`UPDATE org_queue SET status='cancelled', updated_at=? WHERE id=? AND manager_session=? AND status IN ('queued','failed')`).run(now(), id, manager);
       if (!Number(changed.changes)) {
         const row = db.prepare('SELECT status, assignment_id FROM org_queue WHERE id=? AND manager_session=?').get(id, manager);
         if (!row) throw new ManagerControlError(`queued task ${id} was not found.`);
@@ -920,13 +921,16 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
       for (const w of db.prepare(`SELECT session_id FROM workers WHERE manager=? AND status='active'`).all(manager)) {
         const own = budgetsFor(manager, w.session_id).find(b => b.scope !== 'crew');
         const seen = db.prepare('SELECT 1 FROM org_cost_seen WHERE worker_session=?').get(w.session_id);
-        budgets[w.session_id] = { spent: seen ? (own ? usageOf(own, w.session_id) : spent(w.session_id, 'monthly')) : null, limit: own?.limit_usd ?? null, period: own?.period ?? 'monthly', stopped: !!budgetBlock(manager, w.session_id) };
+        budgets[w.session_id] = { spent: seen ? (own ? usageOf(own, w.session_id) : spent(w.session_id, 'monthly')) : null, limit: own?.limit_usd ?? null, period: own?.period ?? 'monthly', stopped: !!budgetBlock(manager, w.session_id), own: own?.scope === 'worker' };
       }
     }
     const crew = config.budgets ? db.prepare(`SELECT * FROM org_budgets WHERE manager_session=? AND scope='crew'`).get(manager) : null;
+    const each = config.budgets ? db.prepare(`SELECT * FROM org_budgets WHERE manager_session=? AND scope='each'`).get(manager) : null;
     return {
+      features: { goals: config.goals, queue: config.queue, budgets: config.budgets },
       goals, queued, schedules, budgets, paused: config.queue && isPaused(manager),
       crewBudget: crew ? { spent: usageOf(crew, null), limit: crew.limit_usd, period: crew.period } : null,
+      eachBudget: each ? { limit: each.limit_usd, period: each.period } : null,
     };
   }
 

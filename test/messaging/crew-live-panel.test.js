@@ -265,7 +265,7 @@ test('the overview carries goals, the queue and budgets, and a change to them re
   assert.deepEqual(view.organization.goals.map(g => [g.id, g.title, g.progress.queued]), [[goal, 'Launch', 1]]);
   assert.deepEqual(view.organization.queued.map(j => [j.status, j.text]), [['queued', 'Draft the announcement']]);
   assert.equal(view.organization.paused, true);
-  assert.deepEqual(view.organization.budgets[alpha], { spent: 1.5, limit: 3, period: 'monthly', stopped: false });
+  assert.deepEqual(view.organization.budgets[alpha], { spent: 1.5, limit: 3, period: 'monthly', stopped: false, own: false });
 });
 
 test('with organization off the overview has no organization field', async (t) => {
@@ -306,4 +306,152 @@ test('a worker with several live tasks shows all of them, led by the one that ne
   worker = view.workers.find(w => w.sessionID === beta);
   assert.deepEqual(worker.tasks.map(task => task.summary), ['Third task', 'Second task']);
   assert.equal(worker.task.summary, 'Third task');
+});
+
+test('goals are created, nested, counted, finished and dropped from the panel without waking the manager', async (t) => {
+  const host = await panelHost(t);
+  const alpha = await hire(host, 'alpha');
+  await host.settle();
+  const created = await act(host, { action: 'goal_create', title: 'Ship v1', text: 'Everything for the first release.' });
+  assert.equal(created.status, 'ok', created.message);
+  const goal = /\b(goal_[0-9a-f]+)/.exec(created.message)[1];
+  assert.equal(created.summary, `created goal "Ship v1" (${goal})`);
+  const sub = await act(host, { action: 'goal_create', title: 'Docs', parentGoal: goal });
+  assert.equal(sub.status, 'ok', sub.message);
+  const docs = /\b(goal_[0-9a-f]+)/.exec(sub.message)[1];
+  assert.match(sub.summary, new RegExp(`under "Ship v1" \\(${goal}\\)`));
+
+  const assigned = await act(host, { action: 'assign', worker: alpha, text: 'Write the README', goalID: docs });
+  assert.equal(assigned.status, 'ok', assigned.message);
+  await host.settle();
+  let view = await crew(host);
+  assert.deepEqual(view.organization.features, { goals: true, queue: true, budgets: true });
+  assert.deepEqual(view.organization.goals.map(g => [g.title, g.parent]), [['Ship v1', null], ['Docs', goal]]);
+  assert.equal(view.organization.goals[1].progress.waiting_review, 1);
+
+  // Dropping a goal cancels what is still queued for it.
+  await act(host, { action: 'queue_pause' });
+  assert.equal((await act(host, { action: 'queue_add', text: 'Draft the changelog', goalID: goal })).status, 'ok');
+  const done = await act(host, { action: 'goal_update', goalID: docs, status: 'done' });
+  assert.equal(done.status, 'ok', done.message);
+  assert.equal(done.summary, `marked goal "Docs" (${docs}) done`);
+  const dropped = await act(host, { action: 'goal_update', goalID: goal, status: 'dropped' });
+  assert.equal(dropped.status, 'ok', dropped.message);
+  assert.equal(dropped.summary, `dropped goal "Ship v1" (${goal}) (1 queued task(s) for it were cancelled)`);
+  view = await crew(host);
+  assert.deepEqual(view.organization.goals, []);
+  assert.deepEqual(view.organization.queued, []);
+
+  const note = host.instructions.get(`${MANAGER}\nopencrew-panel`);
+  assert.match(note, /dropped goal "Ship v1"/);
+  assert.match(note, /marked goal "Docs"/);
+  assert.equal(host.inbox(MANAGER).filter(m => m.kind !== 'assignment_report').length, 0, 'the manager was not woken');
+
+  // Another manager cannot touch this manager's goals.
+  host.addSession('ses_otherManager', { title: 'other' });
+  const foreign = await host.panelCall('crewAct', { manager: 'ses_otherManager', requestID: rid(), action: 'goal_update', goalID: docs, status: 'active' });
+  assert.equal(foreign.status, 'error');
+  assert.match(foreign.message, /belongs to another manager/);
+});
+
+test('the queue and its schedules are run from the panel, and a repeated click queues once', async (t) => {
+  const host = await panelHost(t);
+  const alpha = await hire(host, 'alpha');
+  await host.settle();
+  assert.equal((await act(host, { action: 'queue_pause' })).summary, 'paused the queue (running work continues)');
+  const requestID = rid();
+  const input = { manager: MANAGER, requestID, action: 'queue_add', text: 'Triage the open issues', worker: alpha, priority: 10 };
+  const first = await host.panelCall('crewAct', input);
+  const again = await host.panelCall('crewAct', input);
+  assert.equal(first.status, 'ok', first.message);
+  assert.equal(again.status, 'ok', again.message);
+  assert.match(first.summary, /^queued "Triage the open issues" for "alpha" \(ses_worker\d+\) \[job_/);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM org_queue`).n, 1);
+
+  const extra = await act(host, { action: 'queue_add', text: 'Not needed after all' });
+  const job = /\b(job_[0-9a-f]+)/.exec(extra.message)[1];
+  assert.equal((await act(host, { action: 'queue_cancel', itemID: job })).summary, `cancelled queued task ${job}`);
+
+  let view = await crew(host);
+  assert.equal(view.organization.paused, true);
+  assert.deepEqual(view.organization.queued.map(j => j.text), ['Triage the open issues']);
+
+  assert.equal((await act(host, { action: 'queue_resume' })).summary, 'resumed the queue');
+  await host.until(() => host.inbox(alpha, 'task').length === 1, { what: 'the queued task reaching alpha' });
+
+  const scheduleRequest = rid();
+  const scheduled = await host.panelCall('crewAct', { manager: MANAGER, requestID: scheduleRequest, action: 'queue_add', text: 'Check CI', every: '1h' });
+  assert.equal(scheduled.status, 'ok', scheduled.message);
+  const repeat = await host.panelCall('crewAct', { manager: MANAGER, requestID: scheduleRequest, action: 'queue_add', text: 'Check CI', every: '1h' });
+  assert.deepEqual(repeat, scheduled, 'the same request id answers from the first reply');
+  assert.equal(host.row(`SELECT COUNT(*) n FROM org_schedules`).n, 1);
+  const schedule = /\b(sch_[0-9a-f]+)/.exec(scheduled.message)[1];
+  assert.match(scheduled.summary, new RegExp(`^scheduled "Check CI" every 1h for any free worker \\[${schedule}\\]`));
+  assert.equal((await act(host, { action: 'queue_pause', itemID: schedule })).summary, `paused schedule ${schedule}`);
+  view = await crew(host);
+  assert.deepEqual(view.organization.schedules.map(s => [s.id, s.status, s.every]), [[schedule, 'paused', '1h']]);
+  assert.equal((await act(host, { action: 'queue_resume', itemID: schedule })).summary, `resumed schedule ${schedule}`);
+  assert.equal((await act(host, { action: 'queue_cancel', itemID: schedule })).summary, `removed schedule ${schedule}`);
+  assert.deepEqual((await crew(host)).organization.schedules, []);
+  assert.equal(host.inbox(MANAGER).filter(m => m.kind !== 'assignment_report').length, 0, 'the manager was not woken');
+});
+
+test('budgets are set and removed from the panel for each worker, one worker and the crew', async (t) => {
+  const host = await panelHost(t, { options: { budgetCheckMs: 20 } });
+  const alpha = await hire(host, 'alpha');
+  const beta = await hire(host, 'beta');
+  await host.settle();
+  host.session(alpha).info.cost = 2;
+  const each = await act(host, { action: 'budget_set', scope: 'each', limitUsd: 10, period: 'monthly' });
+  assert.equal(each.status, 'ok', each.message);
+  assert.equal(each.summary, 'set a budget of $10.00 per month for each worker without its own budget');
+  const own = await act(host, { action: 'budget_set', scope: 'worker', worker: alpha, limitUsd: 2.5, period: 'total' });
+  assert.match(own.summary, /^set a budget of \$2\.50 in total for "alpha" \(ses_worker\d+\)$/);
+  assert.equal((await act(host, { action: 'budget_set', scope: 'crew', limitUsd: 40 })).summary, 'set a budget of $40.00 per month for the whole crew');
+
+  let view = await crew(host);
+  assert.deepEqual(view.organization.eachBudget, { limit: 10, period: 'monthly' });
+  assert.equal(view.organization.crewBudget.limit, 40);
+  assert.deepEqual(view.organization.budgets[alpha], { spent: 2, limit: 2.5, period: 'total', stopped: false, own: true });
+  assert.equal(view.organization.budgets[beta].own, false);
+  assert.equal(view.organization.budgets[beta].limit, 10);
+
+  assert.equal((await act(host, { action: 'budget_remove', scope: 'worker', worker: alpha })).summary, `removed the budget for "alpha" (${alpha})`);
+  assert.equal((await act(host, { action: 'budget_remove', scope: 'each' })).status, 'ok');
+  const missing = await act(host, { action: 'budget_remove', scope: 'each' });
+  assert.equal(missing.status, 'error');
+  assert.match(missing.message, /no such budget/);
+  view = await crew(host);
+  assert.equal(view.organization.eachBudget, null);
+  assert.equal(view.organization.budgets[alpha].limit, null);
+  assert.match(host.instructions.get(`${MANAGER}\nopencrew-panel`), /set a budget of \$40\.00 per month for the whole crew/);
+});
+
+test('organization actions are refused when that feature is off', async (t) => {
+  const host = await panelHost(t, { options: { organization: { goals: false } } });
+  const goal = await act(host, { action: 'goal_create', title: 'x' });
+  assert.equal(goal.status, 'error');
+  assert.match(goal.reason, /Goals are turned off/);
+  assert.equal((await act(host, { action: 'queue_pause' })).status, 'ok');
+  assert.deepEqual((await crew(host)).organization.features, { goals: false, queue: true, budgets: true });
+});
+
+test('organization action input is strictly rechecked', () => {
+  const base = { manager: MANAGER, requestID: 'req_12345678' };
+  assert.throws(() => readActInput({ ...base, action: 'goal_create', title: '  ' }), /"title" is required/);
+  assert.throws(() => readActInput({ ...base, action: 'goal_create', title: 'x', parentGoal: 'asg_1' }), /goal id/);
+  assert.throws(() => readActInput({ ...base, action: 'goal_update', goalID: 'goal_1', status: 'gone' }), /status/);
+  assert.throws(() => readActInput({ ...base, action: 'queue_add', text: 'x', every: 'often' }), /interval/);
+  assert.throws(() => readActInput({ ...base, action: 'queue_add', text: 'x', priority: 1.5 }), /whole number/);
+  assert.throws(() => readActInput({ ...base, action: 'queue_add', text: 'x', worker: 'alpha' }), /exact worker session id/);
+  assert.throws(() => readActInput({ ...base, action: 'queue_cancel', itemID: 'asg_1' }), /job_/);
+  assert.throws(() => readActInput({ ...base, action: 'queue_pause', itemID: 'job_1' }), /schedule id/);
+  assert.throws(() => readActInput({ ...base, action: 'budget_set', scope: 'crew', limitUsd: 0 }), /limitUsd/);
+  assert.throws(() => readActInput({ ...base, action: 'budget_set', scope: 'crew', worker: 'ses_a', limitUsd: 5 }), /only applies/);
+  assert.throws(() => readActInput({ ...base, action: 'budget_remove', scope: 'worker' }), /"worker" is required/);
+  assert.deepEqual(readActInput({ ...base, action: 'budget_set', scope: 'worker', worker: 'ses_a', limitUsd: 7.499 }),
+    { ...base, action: 'budget_set', scope: 'worker', worker: 'ses_a', limitUsd: 7.5, period: 'monthly' });
+  assert.deepEqual(readActInput({ ...base, action: 'queue_add', text: ' Do it ', every: '2h', goalID: 'goal_ab' }),
+    { ...base, action: 'queue_add', text: 'Do it', every: '2h', goalID: 'goal_ab' });
+  assert.deepEqual(readActInput({ ...base, action: 'queue_resume' }), { ...base, action: 'queue_resume' });
 });

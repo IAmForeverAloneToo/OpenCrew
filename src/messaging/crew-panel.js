@@ -100,7 +100,8 @@ export const DEFINITION = {
         type: 'object',
         properties: {
           manager: { type: 'string', minLength: 4, maxLength: 128 },
-          action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire'] },
+          action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire',
+            'goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove'] },
           requestID: { type: 'string', minLength: 8, maxLength: 80 },
           worker: { type: 'string', minLength: 1, maxLength: 128 },
           name: { type: 'string', maxLength: 100 },
@@ -111,6 +112,16 @@ export const DEFINITION = {
           attemptID: { type: 'string', minLength: 1, maxLength: 200 },
           reason: { type: 'string', maxLength: 2000 },
           decision: { type: 'string', enum: ['accepted', 'changes_requested'] },
+          title: { type: 'string', maxLength: 200 },
+          goalID: { type: 'string', minLength: 1, maxLength: 200 },
+          parentGoal: { type: 'string', minLength: 1, maxLength: 200 },
+          status: { type: 'string', enum: ['active', 'done', 'dropped'] },
+          itemID: { type: 'string', minLength: 1, maxLength: 200 },
+          every: { type: 'string', maxLength: 20 },
+          priority: { type: 'number', minimum: -100, maximum: 100 },
+          scope: { type: 'string', enum: ['each', 'worker', 'crew'] },
+          limitUsd: { type: 'number', minimum: 0.01, maximum: 1000000 },
+          period: { type: 'string', enum: ['monthly', 'total'] },
         },
         required: ['manager', 'action', 'requestID'],
         additionalProperties: false,
@@ -133,8 +144,17 @@ export const DEFINITION = {
   },
 };
 
-export const PANEL_ACTIONS = ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire'];
-const ACT_KEYS = ['manager', 'action', 'requestID', 'worker', 'name', 'role', 'text', 'model', 'assignmentID', 'attemptID', 'reason', 'decision'];
+// Goals, the queue and budgets: the person's own organization actions. Each
+// runs the manager's opencrew_goal, opencrew_queue or opencrew_budget tool.
+export const ORGANIZATION_ACTIONS = ['goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove'];
+const REPLAY_LIMIT = 200;
+export const PANEL_ACTIONS = ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire', ...ORGANIZATION_ACTIONS];
+const ACT_KEYS = ['manager', 'action', 'requestID', 'worker', 'name', 'role', 'text', 'model', 'assignmentID', 'attemptID', 'reason', 'decision',
+  'title', 'goalID', 'parentGoal', 'status', 'itemID', 'every', 'priority', 'scope', 'limitUsd', 'period'];
+const ORGANIZATION_TOOL = { goal: 'goal', queue: 'queue', budget: 'budget' };
+const GOAL_ID = /^goal_[A-Za-z0-9_-]{1,190}$/;
+const ITEM_ID = /^(job|sch)_[A-Za-z0-9_-]{1,190}$/;
+const EVERY = /^\s*\d{1,6}\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)?\s*$/i;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,80}$/;
 const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,124}$/;
 
@@ -309,6 +329,19 @@ export function readActInput(input) {
     return id;
   };
   const attempt = () => requiredText(value.attemptID, 'attemptID', 200);
+  const goal = (key, required) => {
+    const id = required ? requiredText(value[key], key, 200) : optionalText(value[key], key, 200);
+    if (!id) return undefined;
+    if (!GOAL_ID.test(id)) throw new ManagerControlError(`"${key}" must be a goal id shown by the panel (goal_...).`);
+    return id;
+  };
+  const optionalWorker = () => (value.worker === undefined ? undefined : worker());
+  const scope = () => {
+    if (!['each', 'worker', 'crew'].includes(value.scope)) throw new ManagerControlError('"scope" must be each, worker or crew.');
+    out.scope = value.scope;
+    if (value.scope === 'worker') out.worker = worker();
+    else if (value.worker !== undefined) throw new ManagerControlError('"worker" only applies to scope "worker".');
+  };
   switch (action) {
     case 'hire':
       out.name = requiredText(value.name, 'name', 100);
@@ -319,6 +352,8 @@ export function readActInput(input) {
     case 'assign':
       out.worker = worker();
       out.text = requiredText(value.text, 'text', 20000, { multiline: true });
+      out.goalID = goal('goalID', false);
+      if (!out.goalID) delete out.goalID;
       break;
     case 'retry':
       out.worker = worker();
@@ -353,9 +388,60 @@ export function readActInput(input) {
     case 'fire':
       out.worker = worker();
       break;
+    case 'goal_create':
+      out.title = requiredText(value.title, 'title', 200);
+      out.text = optionalText(value.text, 'text', 20000, { multiline: true }) || undefined;
+      out.parentGoal = goal('parentGoal', false);
+      break;
+    case 'goal_update':
+      out.goalID = goal('goalID', true);
+      if (!['active', 'done', 'dropped'].includes(value.status)) throw new ManagerControlError('"status" must be active, done or dropped.');
+      out.status = value.status;
+      break;
+    case 'queue_add': {
+      out.text = requiredText(value.text, 'text', 20000, { multiline: true });
+      out.worker = optionalWorker();
+      out.goalID = goal('goalID', false);
+      const every = optionalText(value.every, 'every', 20);
+      if (every) {
+        if (!EVERY.test(every)) throw new ManagerControlError('"every" must be an interval like 30m, 2h or 1d.');
+        out.every = every;
+      }
+      if (value.priority !== undefined) {
+        if (!Number.isSafeInteger(value.priority) || value.priority < -100 || value.priority > 100) {
+          throw new ManagerControlError('"priority" must be a whole number from -100 to 100.');
+        }
+        out.priority = value.priority;
+      }
+      break;
+    }
+    case 'queue_cancel':
+      out.itemID = requiredText(value.itemID, 'itemID', 200);
+      if (!ITEM_ID.test(out.itemID)) throw new ManagerControlError('"itemID" must be a queued task (job_...) or schedule (sch_...) id shown by the panel.');
+      break;
+    case 'queue_pause':
+    case 'queue_resume':
+      out.itemID = optionalText(value.itemID, 'itemID', 200) || undefined;
+      if (out.itemID && !/^sch_[A-Za-z0-9_-]{1,190}$/.test(out.itemID)) {
+        throw new ManagerControlError('"itemID" must be a schedule id (sch_...); leave it out to pause or resume the whole queue.');
+      }
+      break;
+    case 'budget_set':
+      scope();
+      if (typeof value.limitUsd !== 'number' || !Number.isFinite(value.limitUsd) || value.limitUsd < 0.01 || value.limitUsd > 1_000_000) {
+        throw new ManagerControlError('"limitUsd" must be a dollar amount from 0.01 to 1000000.');
+      }
+      out.limitUsd = Math.round(value.limitUsd * 100) / 100;
+      if (value.period !== undefined && !['monthly', 'total'].includes(value.period)) throw new ManagerControlError('"period" must be monthly or total.');
+      out.period = value.period ?? 'monthly';
+      break;
+    case 'budget_remove':
+      scope();
+      break;
     default:
       break;
   }
+  for (const key of Object.keys(out)) if (out[key] === undefined) delete out[key];
   return out;
 }
 
@@ -382,7 +468,7 @@ function actionInput(act) {
     case 'hire':
       return ['hire', { name: act.name, ...(act.role ? { role: act.role } : {}), mission: act.text, ...(act.model ? { model: act.model } : {}) }];
     case 'assign':
-      return ['assign', { worker: act.worker, text: act.text }];
+      return ['assign', { worker: act.worker, text: act.text, ...(act.goalID ? { goal: act.goalID } : {}) }];
     case 'retry':
       return ['assign', { worker: act.worker, text: act.text, retry_of: act.attemptID }];
     case 'handoff':
@@ -395,6 +481,27 @@ function actionInput(act) {
       return ['stop', { worker: act.worker }];
     case 'fire':
       return ['fire', { worker: act.worker }];
+    case 'goal_create':
+      return [ORGANIZATION_TOOL.goal, { action: 'create', title: act.title, ...(act.text ? { brief: act.text } : {}), ...(act.parentGoal ? { parent_goal: act.parentGoal } : {}) }];
+    case 'goal_update':
+      return [ORGANIZATION_TOOL.goal, { action: 'update', goal_id: act.goalID, status: act.status }];
+    case 'queue_add':
+      return [ORGANIZATION_TOOL.queue, {
+        action: 'add', text: act.text, ...(act.worker ? { worker: act.worker } : {}), ...(act.goalID ? { goal: act.goalID } : {}),
+        ...(act.every ? { every: act.every } : {}), ...(act.priority !== undefined ? { priority: act.priority } : {}),
+        // A repeated click or a retried RPC finds the task it already queued.
+        idempotency_key: `panel:${act.requestID}`,
+      }];
+    case 'queue_cancel':
+      return [ORGANIZATION_TOOL.queue, { action: 'cancel', id: act.itemID }];
+    case 'queue_pause':
+      return [ORGANIZATION_TOOL.queue, { action: 'pause', ...(act.itemID ? { id: act.itemID } : {}) }];
+    case 'queue_resume':
+      return [ORGANIZATION_TOOL.queue, { action: 'resume', ...(act.itemID ? { id: act.itemID } : {}) }];
+    case 'budget_set':
+      return [ORGANIZATION_TOOL.budget, { action: 'set', scope: act.scope, ...(act.worker ? { worker: act.worker } : {}), limit_usd: act.limitUsd, period: act.period }];
+    case 'budget_remove':
+      return [ORGANIZATION_TOOL.budget, { action: 'remove', scope: act.scope, ...(act.worker ? { worker: act.worker } : {}) }];
     default:
       return [null, null];
   }
@@ -410,6 +517,12 @@ function actionSummary(db, act, message) {
   }
   const who = act.worker ? `"${oneLineText(workerName ?? '', 100) || 'worker'}" (${act.worker})` : '';
   const task = act.text ? `"${taskSummary(act.text)}"` : '';
+  const goalTitle = (id) => {
+    try { return oneLineText(db.prepare('SELECT title FROM org_goals WHERE id=?').get(id)?.title ?? '', 100); } catch { return ''; }
+  };
+  const goalName = (id) => (goalTitle(id) ? `"${goalTitle(id)}" (${id})` : id);
+  const money = value => `$${value.toFixed(2)}`;
+  const budgetSubject = act.scope === 'crew' ? 'the whole crew' : act.scope === 'each' ? 'each worker without its own budget' : who;
   const ids = [find(/\b(asg_[A-Za-z0-9_-]+)/), find(/\b(att_[A-Za-z0-9_-]+)/)].filter(Boolean).join(', ');
   const tail = ids ? ` [${ids}]` : '';
   switch (act.action) {
@@ -421,6 +534,27 @@ function actionSummary(db, act, message) {
     case 'close': return `closed assignment ${act.assignmentID}`;
     case 'stop': return `asked ${who} to stop its current turn`;
     case 'fire': return `fired ${who} (the session is kept)`;
+    case 'goal_create': {
+      const id = find(/\b(goal_[A-Za-z0-9_-]+)/);
+      return `created goal "${oneLineText(act.title, 100)}"${id ? ` (${id})` : ''}${act.parentGoal ? ` under ${goalName(act.parentGoal)}` : ''}`;
+    }
+    case 'goal_update': {
+      const cancelled = find(/(\d+) queued task/);
+      const name = goalName(act.goalID);
+      const verb = act.status === 'done' ? `marked goal ${name} done` : act.status === 'dropped' ? `dropped goal ${name}` : `reopened goal ${name}`;
+      return `${verb}${cancelled ? ` (${cancelled} queued task(s) for it were cancelled)` : ''}`;
+    }
+    case 'queue_add': {
+      const target = act.worker ? `for ${who}` : 'for any free worker';
+      const goalPart = act.goalID ? ` toward goal ${goalName(act.goalID)}` : '';
+      if (act.every) return `scheduled ${task} every ${act.every.replace(/\s+/g, '')} ${target}${goalPart}${find(/\b(sch_[A-Za-z0-9_-]+)/) ? ` [${find(/\b(sch_[A-Za-z0-9_-]+)/)}]` : ''}`;
+      return `queued ${task} ${target}${goalPart}${find(/\b(job_[A-Za-z0-9_-]+)/) ? ` [${find(/\b(job_[A-Za-z0-9_-]+)/)}]` : ''}`;
+    }
+    case 'queue_cancel': return act.itemID.startsWith('sch_') ? `removed schedule ${act.itemID}` : `cancelled queued task ${act.itemID}`;
+    case 'queue_pause': return act.itemID ? `paused schedule ${act.itemID}` : 'paused the queue (running work continues)';
+    case 'queue_resume': return act.itemID ? `resumed schedule ${act.itemID}` : 'resumed the queue';
+    case 'budget_set': return `set a budget of ${money(act.limitUsd)} ${act.period === 'total' ? 'in total' : 'per month'} for ${budgetSubject}`;
+    case 'budget_remove': return `removed the budget for ${budgetSubject}`;
     default: return act.action;
   }
 }
@@ -433,6 +567,8 @@ export function makePanelHandlers({
   if (typeof getSessionInfo !== 'function') throw new TypeError('the crew panel requires getSessionInfo');
   const canAct = actionsEnabled !== false && actions && typeof actions === 'object' &&
     ['hire', 'assign', 'assignment', 'stop', 'fire'].every(key => typeof actions[key] === 'function');
+
+  const replays = new Map();
 
   async function panelManager(manager) {
     const info = await readExactSessionInfo(getSessionInfo, manager);
@@ -487,6 +623,14 @@ export function makePanelHandlers({
         act.text = own;
       }
       const [tool, toolInput] = actionInput(act);
+      if (typeof actions[tool] !== 'function') {
+        const what = tool === 'goal' ? 'Goals are' : tool === 'queue' ? 'The queue is' : tool === 'budget' ? 'Budgets are' : 'This action is';
+        return failure('DISABLED', `${what} turned off in this install (plugin option organization).`);
+      }
+      // Creating a goal or a schedule has no idempotency key of its own. A
+      // repeated request id gets the first reply back instead of a second one.
+      const replayKey = `${act.manager}\n${act.requestID}`;
+      if (replays.has(replayKey)) return replays.get(replayKey);
       // The same call identity a tool call from the manager session carries.
       // The request id makes a repeated click or a retried RPC reuse the same
       // idempotency key, so it cannot create a second assignment.
@@ -509,7 +653,12 @@ export function makePanelHandlers({
       const summary = actionSummary(db, act, outcome.message);
       try { await onAction?.({ manager: act.manager, action: act.action, worker: act.worker ?? null, summary }); }
       catch { /* the action itself already happened */ }
-      return { status: 'ok', action: act.action, message: outcome.message, summary: oneLineText(summary, 300) };
+      const reply = { status: 'ok', action: act.action, message: outcome.message, summary: oneLineText(summary, 300) };
+      if (ORGANIZATION_ACTIONS.includes(act.action)) {
+        replays.set(replayKey, reply);
+        if (replays.size > REPLAY_LIMIT) replays.delete(replays.keys().next().value);
+      }
+      return reply;
     },
 
     async crewState(input) {
