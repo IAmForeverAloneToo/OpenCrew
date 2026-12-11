@@ -525,7 +525,9 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
         const changed = db.prepare(`UPDATE org_queue SET status='failed', last_error=?, updated_at=? WHERE id=? AND status='queued'`)
           .run('its worker was retired', now(), job.id);
         if (!Number(changed.changes)) return;
-        notices.push(sendNotice(job.manager_session, `QUEUE TASK FAILED: ${job.id} ("${oneLine(job.text, 80)}") was for ${workerRow(job.target_worker)?.name ?? job.target_worker}, which was retired. Re-add it for another worker if it is still needed.`));
+        // A schedule for that worker would fail the same way every run.
+        const paused = job.schedule_id ? Number(db.prepare(`UPDATE org_schedules SET status='paused', updated_at=? WHERE id=? AND status='active'`).run(now(), job.schedule_id).changes) : 0;
+        notices.push(sendNotice(job.manager_session, `QUEUE TASK FAILED: ${job.id} ("${oneLine(job.text, 80)}") was for ${workerRow(job.target_worker)?.name ?? job.target_worker}, which was retired. Re-add it for another worker if it is still needed.${paused ? ` Its schedule ${job.schedule_id} was paused.` : ''}`));
         actions.push(`queue ${job.id} failed: worker retired`);
       });
     }
@@ -791,7 +793,7 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
       if (isPaused(manager)) lines.push('Queue is PAUSED.');
       for (const job of jobs) {
         const who = job.worker_session ? workerRow(job.worker_session)?.name : job.target_worker ? `for ${workerRow(job.target_worker)?.name}` : 'any worker';
-        lines.push(`- ${job.id} [${job.status}${job.priority ? ` p${job.priority}` : ''}] ${who}${job.goal_id ? ` goal ${job.goal_id}` : ''}: ${oneLine(job.text, 90)}${job.assignment_id ? ` -> ${job.assignment_id}` : ''}${job.status === 'failed' ? ` (${oneLine(job.last_error, 120)})` : ''}`);
+        lines.push(`- ${job.id} [${job.status}${job.priority ? ` p${job.priority}` : ''}] ${who}${job.goal_id ? ` goal ${job.goal_id}` : ''}: ${oneLine(job.text, 90)}${job.assignment_id ? ` -> ${job.assignment_id}` : ''}${job.last_error && job.status !== 'dispatched' ? ` (${job.status === 'failed' ? '' : 'last try: '}${oneLine(job.last_error, 120)})` : ''}`);
       }
       for (const s of schedules) {
         lines.push(`- ${s.id} [schedule ${s.status}, every ${describeEvery(s.every_ms)}, next ${new Date(s.next_run_at).toISOString().slice(0, 16)}Z, ${s.runs} runs] ${s.target_worker ? workerRow(s.target_worker)?.name : 'any worker'}: ${oneLine(s.text, 80)}`);

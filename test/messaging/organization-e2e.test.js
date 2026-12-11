@@ -139,6 +139,15 @@ test('a task for a named worker waits for that worker, and fails with one notice
   assert.match(notices(host)[0].text, /QUEUE TASK FAILED/);
   await new Promise(r => setTimeout(r, 100));
   assert.equal(notices(host).length, 1);
+  // A schedule for a retired worker is paused instead of failing every run.
+  const keep = await hire(host, 'keep');
+  await call(host, 'opencrew_assign', { worker: 'keep', text: 'busy too' });
+  const sch = /\b(sch_[0-9a-f]+)/.exec(await call(host, 'opencrew_queue', { action: 'add', text: 'hourly', every: '1h', worker: 'keep' }))[1];
+  await call(host, 'opencrew_fire', { worker: 'keep' });
+  host.mailbox.prepare('UPDATE org_schedules SET next_run_at=? WHERE id=?').run(Date.now() - 1, sch);
+  await host.until(() => host.row('SELECT status FROM org_schedules WHERE id=?', sch).status === 'paused', { what: 'schedule paused' });
+  assert.match(notices(host).at(-1).text, /was paused/);
+  assert(keep);
 });
 
 test('a schedule queues a task each interval and skips a run while the last one is open', async t => {
