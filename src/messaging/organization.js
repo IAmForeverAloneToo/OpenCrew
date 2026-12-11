@@ -613,9 +613,24 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
 
   // ---- progress ----
 
+  // A goal and its sub-goals at any depth, except dropped sub-goals: their
+  // work no longer counts toward the parent.
+  function goalTree(goalID) {
+    const ids = [goalID];
+    for (let i = 0; i < ids.length && ids.length < 500; i++) {
+      for (const child of db.prepare(`SELECT id FROM org_goals WHERE parent_id=? AND status<>'dropped'`).all(ids[i])) {
+        if (!ids.includes(child.id)) ids.push(child.id);
+      }
+    }
+    return ids;
+  }
+
+  // Progress counts the goal's own linked work and its sub-goals' work.
   function goalProgress(goalID) {
     const counts = { done: 0, waiting_review: 0, working: 0, blocked: 0, closed: 0, queued: 0 };
-    for (const row of db.prepare(`SELECT a.status, COUNT(*) n FROM org_goal_links l JOIN assignments a ON a.id=l.assignment_id WHERE l.goal_id=? GROUP BY a.status`).all(goalID)) {
+    const ids = goalTree(goalID);
+    const marks = ids.map(() => '?').join(',');
+    for (const row of db.prepare(`SELECT a.status, COUNT(*) n FROM org_goal_links l JOIN assignments a ON a.id=l.assignment_id WHERE l.goal_id IN (${marks}) GROUP BY a.status`).all(...ids)) {
       const n = Number(row.n);
       if (DONE_STATUSES.includes(row.status)) counts.done += n;
       else if (row.status === 'submitted') counts.waiting_review += n;
@@ -623,7 +638,7 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
       else if (row.status === 'closed') counts.closed += n;
       else counts.working += n;
     }
-    counts.queued = Number(db.prepare(`SELECT COUNT(*) n FROM org_queue WHERE goal_id=? AND status IN ('queued','dispatching')`).get(goalID).n);
+    counts.queued = Number(db.prepare(`SELECT COUNT(*) n FROM org_queue WHERE goal_id IN (${marks}) AND status IN ('queued','dispatching')`).get(...ids).n);
     return counts;
   }
 

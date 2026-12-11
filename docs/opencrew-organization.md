@@ -20,7 +20,9 @@ too.
 the new assignment. Progress is counted from the linked assignments:
 accepted or reviewed is done, submitted is waiting for review, blocked is
 blocked, closed is not counted, everything else is in progress. Queued tasks
-are counted too.
+are counted too. A goal's progress includes the work of its sub-goals at any
+depth, so a parent shows the whole picture; a dropped sub-goal's work no
+longer counts.
 
 Workers can read the goals of the managers above them, so a task can point a
 worker at its goal for context. Only the owner can change a goal.

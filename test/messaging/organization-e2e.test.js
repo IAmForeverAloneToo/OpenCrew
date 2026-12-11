@@ -79,7 +79,9 @@ test('queued tasks go to free workers one at a time, in priority order, and coun
   // Progress is counted from the linked assignment.
   await call(host, 'opencrew_assignment', { assignment_id: job(host, high).assignment_id, action: 'review', attempt_id: job(host, high).attempt_id, decision: 'accepted' });
   const tree = await call(host, 'opencrew_goal', { action: 'list' });
-  assert.match(tree, new RegExp(`- ${goal} \\[active\\] Ship v1`));
+  // The parent counts its sub-goal's work too.
+  assert.match(tree, new RegExp(`- ${goal} \\[active\\] Ship v1: 1/1 done`));
+  assert.match(await call(host, 'opencrew_goal', { action: 'read', goal_id: goal }), /Progress: 1\/1 done/);
   assert.match(tree, new RegExp(`  - ${sub} \\[active\\] Docs: 1/1 done`));
   const read = await call(host, 'opencrew_goal', { action: 'read', goal_id: sub });
   assert.match(read, /Progress: 1\/1 done/);
@@ -244,4 +246,23 @@ test('assign takes a goal and survives a restart without double dispatch', async
   await host.until(() => job(host, id).status === 'dispatched', { what: 'recovered dispatch' });
   await host.settle();
   assert.equal(host.row(`SELECT COUNT(*) n FROM assignments WHERE text='after crash'`).n, 1);
+});
+
+test('a parent goal counts the work of its sub-goals at any depth, but not of dropped ones', async t => {
+  const { host } = await setup(t);
+  await hire(host, 'alpha');
+  const root = goalId(await call(host, 'opencrew_goal', { action: 'create', title: 'Launch' }));
+  const docs = goalId(await call(host, 'opencrew_goal', { action: 'create', title: 'Docs', parent_goal: root }));
+  const api = goalId(await call(host, 'opencrew_goal', { action: 'create', title: 'API docs', parent_goal: docs }));
+  const extra = goalId(await call(host, 'opencrew_goal', { action: 'create', title: 'Extras', parent_goal: root }));
+  await call(host, 'opencrew_queue', { action: 'pause' });
+  for (const [text, goal] of [['Own task', root], ['Docs task', docs], ['API task', api], ['Extra task', extra]]) {
+    await call(host, 'opencrew_queue', { action: 'add', text, goal });
+  }
+  const progress = async () => Object.fromEntries((await call(host, 'opencrew_goal', { action: 'list' })).split('\n')
+    .map(line => /\] (.+?): .*?(\d+) queued/.exec(line)).filter(Boolean).map(m => [m[1], Number(m[2])]));
+  assert.deepEqual(await progress(), { Launch: 4, Docs: 2, 'API docs': 1, Extras: 1 });
+  await call(host, 'opencrew_goal', { action: 'update', goal_id: extra, status: 'dropped' });
+  assert.deepEqual(await progress(), { Launch: 3, Docs: 2, 'API docs': 1 });
+  assert.match(await call(host, 'opencrew_goal', { action: 'list' }), new RegExp(`- ${root} \\[active\\] Launch: 0/3 done, 3 queued`));
 });
