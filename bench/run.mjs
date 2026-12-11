@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectRun, defaultDatabase, runActivity, totals } from './lib/metrics.mjs';
+import { collectRun, countKeepAlives, defaultDatabase, runActivity, totals } from './lib/metrics.mjs';
 import { grade } from './lib/grade.mjs';
 import { MODES, SCENARIOS, scenario as findScenario } from './lib/scenarios.mjs';
 
@@ -128,7 +128,7 @@ export async function runOnce(name, flags, log = console.log) {
     opencode: opencodeVersion(binary),
     exitCode: opencode.code,
     timedOut: wait.timedOut,
-    totals: totals(sessions),
+    totals: { ...totals(sessions), keepAlives: countKeepAlives(path.join(path.dirname(database), 'opencrew', 'mailbox.db'), sessions.map(s => s.id)) },
     grade: grade(job.checks(facts), answer),
     facts,
     sessions,
@@ -146,7 +146,8 @@ export function formatResult(result, { timeline = false } = {}) {
       thousands(s.cacheWrite), thousands(s.cacheRewrite), thousands(s.output), s.errors.length]),
   ]));
   lines.push(`Total ${money(t.cost)} in ${Math.round(t.wallSeconds)} s; ${t.sessions} sessions, ${t.steps} steps, ${t.wakes} wakes; ` +
-    `prompted session ${money(t.leadCost)} (${pct(t.leadShare)}), ${t.leadSteps} steps; cache rewritten ${thousands(t.cacheRewrite)} tokens; ${t.toolErrors} tool errors.`);
+    `prompted session ${money(t.leadCost)} (${pct(t.leadShare)}), ${t.leadSteps} steps; cache rewritten ${thousands(t.cacheRewrite)} tokens; ${t.toolErrors} tool errors.` +
+    (t.keepAlives ? ` ${t.keepAlives} keep-alive requests (not in the cost; each a cache read of the context).` : ''));
   const g = result.grade;
   lines.push(`Answer ${g.passed}/${g.total}: causes ${g.causes.passed}/${g.causes.total}, red herrings ${g.herrings.passed}/${g.herrings.total}, details ${g.details.passed}/${g.details.total}` +
     (g.checks.some(c => !c.pass) ? `  (missed: ${g.checks.filter(c => !c.pass).map(c => c.id).join(', ')})` : ''));

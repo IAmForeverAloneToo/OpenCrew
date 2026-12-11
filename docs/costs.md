@@ -25,6 +25,18 @@ OpenCrew also batches reports: those that reach a manager between turns while
 it still has work out wait up to 30 seconds for the rest and arrive in one
 wake (`reportBatchMs`).
 
+A provider's prompt cache lasts about five minutes. A manager whose first
+report comes later than that would read its whole context at the full
+cache-write price again. While a manager waits between turns with work out,
+OpenCrew sends it a keep-alive request every four minutes, for up to an hour
+after its turn ended (`keepWarmMs`). The request reads the cache, which keeps
+it, and adds nothing to the session's history. It costs a cache read of the
+context and a few output tokens, about a twentieth of one rewrite. OpenCode
+leaves these requests out of the session's cost; the benchmark counts them.
+OpenCode's own `warming` setting does the same for every recent session, for
+30 minutes; with it on, set `keepWarmMs` to `0` so a manager isn't warmed
+twice.
+
 The bundled `opencrew-manager` skill already tells managers all of this, and
 `opencrew-messaging` tells any session the same about messages.
 

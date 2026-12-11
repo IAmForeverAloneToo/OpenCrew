@@ -93,10 +93,11 @@ class SimHost {
 
   // The tool definitions a model step of this session would be sent, after
   // every "context" hook ran (as OpenCode does before each request).
-  async toolsFor(sessionID, instance = this.instances.at(-1)) {
+  // kind 'compaction' or 'generate' gives the tools of those side requests.
+  async toolsFor(sessionID, instance = this.instances.at(-1), kind = 'context') {
     const input = { sessionID, agent: 'general', tools: {} };
     for (const [name, def] of instance.tools) input.tools[name] = { description: def.description, input: def.input };
-    for (const hook of this.sessionHooks) if (hook.name === 'context') await hook.callback(input);
+    for (const hook of this.sessionHooks) if (hook.name === kind) await hook.callback(input);
     return input.tools;
   }
 

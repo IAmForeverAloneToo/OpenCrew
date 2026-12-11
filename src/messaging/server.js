@@ -19,6 +19,7 @@ import { createOrganization } from "./organization.js";
 import { createModelRouting, tierProperty } from "./model-routing.js";
 import { createCrewNotes } from "./crew-notes.js";
 import { createWorkerFailures } from "./worker-failures.js";
+import { createKeepWarm } from "./keep-warm.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
@@ -53,6 +54,8 @@ const UNTRACKED_MISSION_CHARS = 400;
 const MISSION_HOLD_MS = 10 * 60_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 1_800_000;
 const DEFAULT_REPORT_BATCH_MS = 30_000;
+// How often the poller looks for waiting managers to keep warm.
+const KEEP_WARM_CHECK_MS = 20_000;
 // Reports read together in one wake, at most.
 const MAX_REPORT_BATCH = 20;
 const DEFAULT_RETENTION_DAYS = 30;
@@ -701,6 +704,16 @@ async function setup(context, attachSupervision) {
     }
   }
 
+  // Keep-warm for managers waiting on tracked work. Plugin option
+  // keepWarmMs: 0 turns it off.
+  let keepWarm = null;
+  try {
+    keepWarm = createKeepWarm({ db, session, getSessionInfo, sessionState, options: context.options ?? {},
+      log: (line) => log(`[${instanceTag}] ${line}`) });
+  } catch (e) {
+    log(`[${instanceTag}] keep-warm was not started: ${e?.message ?? e}`);
+  }
+
   // The open panels refetch when the mailbox changes. data_version moves when
   // another connection (another OpenCode window) commits; total_changes moves
   // when this one writes. Both are read without touching any table.
@@ -732,7 +745,7 @@ async function setup(context, attachSupervision) {
     prevPoller.disposed = true;
     try { clearInterval(prevPoller.handle); } catch {}
   }
-  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, organizing: false, lastWatch: 0, inflight: null, lastPrune: 0, delivering: new Map(), unrecorded: new Set() };
+  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, organizing: false, lastWatch: 0, inflight: null, lastPrune: 0, lastKeepWarm: 0, delivering: new Map(), unrecorded: new Set() };
   POLLERS.set(pollerKey, pollerState);
   pollerState.handle = setInterval(() => {
     if (pollerState.disposed) {
@@ -826,6 +839,16 @@ async function setup(context, attachSupervision) {
         if (!pollerState.disposed) log(`[${instanceTag}] organization tick error: ${e?.message ?? e}`);
       } finally {
         pollerState.organizing = false;
+      }
+    }
+    // Keep-warm: a keep-alive request for each idle manager that waits on
+    // tracked work, every four minutes (keep-warm.js).
+    if (keepWarm && !pollerState.disposed && nowMs() - pollerState.lastKeepWarm >= KEEP_WARM_CHECK_MS) {
+      pollerState.lastKeepWarm = nowMs();
+      try {
+        for (const id of await keepWarm.tick()) log(`[${instanceTag}] keep-warm: ${id}`);
+      } catch (e) {
+        if (!pollerState.disposed) log(`[${instanceTag}] keep-warm error: ${e?.message ?? e}`);
       }
     }
     // Live panel: tell open panels when the mailbox changed, from this or
@@ -1933,17 +1956,21 @@ async function setup(context, attachSupervision) {
   // Each session sees only the OpenCrew tools it needs (tool-visibility.js).
   // OpenCode sends every tool definition at every model step, so this is the
   // largest fixed cost OpenCrew adds to a session that never runs a crew.
-  let disposeVisibility = null;
+  // The same tools go to OpenCode's side requests on a session (compaction,
+  // and the transient keep-alive and generate calls), so those read the
+  // session's prompt cache instead of writing a second copy of it.
+  const disposeVisibility = [];
   const toolVisibility = createToolVisibility({ db, toolNames: toolDefs.map((def) => def.name),
     mode: readToolVisibility(context.options), log: (line) => log(`[${instanceTag}] ${line}`) });
   if (toolVisibility.mode !== "all") {
     if (typeof context.session?.hook === "function") {
       try {
-        disposeVisibility = await context.session.hook("context", (input) => {
+        const hide = (input) => {
           const tools = input?.tools;
           if (!tools || typeof tools !== "object" || typeof input.sessionID !== "string") return;
           for (const name of toolVisibility.hiddenFor(input.sessionID)) delete tools[name];
-        });
+        };
+        for (const kind of ["context", "compaction", "generate"]) disposeVisibility.push(await context.session.hook(kind, hide));
       } catch (e) {
         log(`[${instanceTag}] tool visibility hook failed; every session sees every tool: ${e?.message ?? e}`);
       }
@@ -2069,7 +2096,7 @@ async function setup(context, attachSupervision) {
     try { clearInterval(pollerState.handle); } catch {}
     if (POLLERS.get(pollerKey) === pollerState) POLLERS.delete(pollerKey);
 
-    try { await disposeVisibility?.dispose?.(); } catch {}
+    for (const hook of disposeVisibility) { try { await hook?.dispose?.(); } catch {} }
     try { await disposeTool?.dispose?.(); } catch {}
     try { db.close(); } catch {}
     log(`[${instanceTag}] disposed (poller stopped after ${pollerState.ticks} ticks)`);

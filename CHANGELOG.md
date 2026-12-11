@@ -29,9 +29,22 @@ The first version to be published to npm.
   and still has work out waits up to 30 seconds (`reportBatchMs`) for the
   rest, and the waiting reports reach the manager in one wake. The last
   report out goes at once.
+- Compaction and other transient requests on a session (such as keep-alive
+  requests) now get the same OpenCrew tools as the session's own steps, so
+  they read its prompt cache instead of writing a second copy.
+- The manager skill says when a crew pays and when one session should just
+  do the job.
 
 ### Added
 
+- Keep-warm: a manager that waits between turns with work out gets a short
+  keep-alive request every four minutes, for up to an hour after its turn
+  ended (`keepWarmMs`, `0` is off), so its prompt cache has not expired when
+  a late report wakes it.
+- A third benchmark job, `review`: a release code review of 32 files in
+  eight services with eight planted bugs, which has to be read and judged
+  rather than grepped. There a crew of light-tier workers found all eight
+  for half the cost of one session, in 2.7 times the time.
 - A benchmark, `node bench/run.mjs`, that runs an investigation job in real
   OpenCode as a crew, a single session or native subagents, and reports cost,
   time, steps, wakes, prompt-cache rewrites, tool errors and how much of the

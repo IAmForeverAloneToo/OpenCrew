@@ -83,6 +83,13 @@ transcript calls it.
   if that delivery fails, they all wait for its retry.
   `blocked` reports and notices never wait, and a manager mid-turn gets each
   report at the next step.
+- Keep-warm: a manager session that is idle with tracked work out (`open`,
+  `picked_up` or `changes_requested`) gets a transient keep-alive request
+  (OpenCode's `session.generate`) every four minutes, until `keepWarmMs`
+  after its turn ended. It reads the session's prompt cache and leaves no
+  history. Instances sharing a mailbox claim each interval in the
+  `keep_warm` table, which also counts the requests sent (`sent`), since
+  OpenCode leaves them out of the session's cost.
 - Stall watch: an attempt can only end with a worker report, so a worker whose
   turn ends without one would otherwise leave its manager waiting forever. The
   delivery poller checks open, non-run attempts of active workers. When the

@@ -1,6 +1,7 @@
 // Reads one benchmark run back from OpenCode's own database: every session
 // whose directory is the run's folder, with its spend, model steps, wakes,
 // prompt-cache use, tool calls and tool errors. Read-only.
+import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
@@ -97,6 +98,22 @@ export function collectRun(databasePath, directory) {
     ).all(directory);
     const read = db.prepare(`SELECT type, data FROM session_message WHERE session_id=? ORDER BY seq`);
     return sessions.map(session => summarizeSession(session, read.all(session.id).map(row => ({ type: row.type, data: parse(row.data) }))));
+  } finally {
+    db.close();
+  }
+}
+
+// Keep-alive requests OpenCrew sent to these sessions to hold their prompt
+// cache. OpenCode leaves them out of the session cost, so they are counted
+// from OpenCrew's own mailbox. 0 when there is no mailbox or no table.
+export function countKeepAlives(mailboxPath, sessionIds) {
+  if (!sessionIds.length || !existsSync(mailboxPath)) return 0;
+  const db = new DatabaseSync(mailboxPath, { readOnly: true });
+  try {
+    const marks = sessionIds.map(() => '?').join(',');
+    return db.prepare(`SELECT COALESCE(SUM(sent), 0) AS n FROM keep_warm WHERE session_id IN (${marks})`).get(...sessionIds).n;
+  } catch {
+    return 0;
   } finally {
     db.close();
   }

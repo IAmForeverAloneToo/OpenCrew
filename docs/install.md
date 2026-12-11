@@ -109,6 +109,7 @@ form. Invalid values fall back to the default instead of stopping OpenCrew.
 | `pollIntervalMs` | `2000` | How often the mailbox is checked for mail to deliver. Retry backoff scales with it. |
 | `requestDeadlineMs` | `1800000` (30 min) | When a dispatch still missing answers wakes its sender once with what arrived. `0` is off. |
 | `reportBatchMs` | `30000` (30 s) | How long a submitted report waits for others when its manager is between turns and still has work out, so one wake reads several. `0` wakes the manager for every report. |
+| `keepWarmMs` | `3600000` (1 h) | While a manager waits between turns with work out, it gets a short keep-alive request every 4 minutes, for up to this long after its turn ended, so its prompt cache is still there when the reports come in. Each costs a cache read of the context. `0` is off. |
 | `retentionDays` | `30` | How long delivered or failed mail, finished conversations and ask answers are kept. Workers, assignments and anything they still point to are kept. `0` keeps everything. |
 | `panelActions` | `true` | `false` makes the [panel](panel.md) read-only. |
 | `organization` | `true` | `false` turns off goals, the queue and budgets. An object such as `{ "budgets": false }` turns off one part. |

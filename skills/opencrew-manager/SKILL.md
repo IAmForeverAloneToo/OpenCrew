@@ -15,6 +15,11 @@ or message that a tool did not confirm.
 Every assignment, report and message wakes its recipient for a model turn
 over its whole context, yours included.
 
+- Crew only when it pays: much to read and judge (a review across many
+  files), independent parts, or long-running work. There light-tier workers
+  cost about half of reading it yourself. A job you can read in a few minutes
+  (some files, logs you can grep) costs a third as much done yourself, in
+  half the time.
 - One-off work: do it yourself or use a native subagent: `opencrew-explorer`
   for a read-only check, `opencrew-fixer` for one bounded edit,
   `opencrew-reviewer` for a second opinion. Hire only when the worker will

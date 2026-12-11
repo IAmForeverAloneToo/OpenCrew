@@ -47,16 +47,19 @@ to look at them or run the job by hand.
 
 ## The jobs
 
-Both jobs are built from a fixed seed, so every run sees the same files.
+Every job is built from a fixed seed, so every run sees the same files.
 
 | Job | Size | Real causes | Red herrings |
 | --- | --- | --- | --- |
 | `payrecon` | 3 logs of about 300 lines, 2 source files, 1 config | Gateway retries change the idempotency key, so the ledger posts twice; fee rounding switched to half-even | A TLS certificate outage, slow queries |
 | `fleet` | 6 service logs, about 6,100 lines in all, 4 configs | A deploy moved inventory onto a shared database pool of 4 connections; a new fraud rule keys on the card BIN with a limit of 1 | A certificate renewal, GC pauses, a database failover drill, a deprecated API warning |
+| `review` | 32 source files in 8 services, about 9,500 lines | One bug per service: seconds compared with milliseconds, 30-day months in proration, 1-based paging off by a page, an unawaited write inside a lock, SQL built from input, objects in a Set, local-time day keys, an assignment in a permission check | None; the rest of the code is correct |
 
 `payrecon` fits easily in one session, so it measures a crew's overhead.
 `fleet` is too much to read line by line in one session, so it shows whether
-splitting the reading pays off.
+splitting the reading pays off. `review` can't be grepped: each bug is in
+code that looks like its correct neighbours, so the files have to be read and
+judged, which is the work a crew of cheaper workers is for.
 
 ## What it reports
 

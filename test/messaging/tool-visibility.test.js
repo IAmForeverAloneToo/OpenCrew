@@ -161,6 +161,17 @@ test('by default a session\'s tools are settled at its first step: hiring, conve
   assert.deepEqual(await names(host, OTHER), other);
 });
 
+test('compaction and generate requests get the same tools as the session, so they share its prompt cache', async t => {
+  const host = await setup(t);
+  const worker = await hire(host, 'parser');
+  for (const session of [MANAGER, worker]) {
+    const tools = Object.keys(await host.toolsFor(session)).sort();
+    for (const kind of ['compaction', 'generate']) {
+      assert.deepEqual(Object.keys(await host.toolsFor(session, undefined, kind)).sort(), tools, `${session} ${kind}`);
+    }
+  }
+});
+
 test('by default a worker starts with its report and notes tools and a lead with crew tools; a later note changes nothing', async t => {
   const host = await setup(t);
   const worker = await hire(host, 'parser');

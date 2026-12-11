@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { workspace } from '../helpers.js';
 import { grade } from '../../bench/lib/grade.mjs';
-import { collectRun, runActivity, summarizeSession, totals } from '../../bench/lib/metrics.mjs';
+import { collectRun, countKeepAlives, runActivity, summarizeSession, totals } from '../../bench/lib/metrics.mjs';
 import { MODES, SCENARIOS } from '../../bench/lib/scenarios.mjs';
 import { formatComparison, formatResult, loadResult, parseArgs } from '../../bench/run.mjs';
 
@@ -22,7 +22,8 @@ test('every scenario builds the same files every time and has a prompt for every
     const b = workspace(t, `bench-${job.name}`).dir;
     assert.deepEqual(job.build(a), job.build(b));
     assert.deepEqual(files(a), files(b), `${job.name} is not deterministic`);
-    assert(readFileSync(join(a, 'INCIDENT.md'), 'utf8').length > 100);
+    const brief = files(a).find(([name]) => /^(INCIDENT|REVIEW)\.md$/.test(name));
+    assert(brief?.[1].length > 100, `${job.name} has no brief`);
     for (const mode of MODES) assert(job.prompts[mode]?.length > 50, `${job.name} has no ${mode} prompt`);
   }
 });
@@ -58,6 +59,35 @@ test('fleet: the planted counts match the logs and the causes start on the 14th'
   assert(facts.timeouts['2026-12-14'] > 5 && facts.fraudDeclines['2026-12-14'] > 5);
   const lines = files(dir).filter(([name]) => name.startsWith('logs')).reduce((sum, [, text]) => sum + text.split('\n').length, 0);
   assert(lines > 4000, `fleet should be large, has ${lines} lines`);
+});
+
+test('review: each planted bug is in its file once, and the job is large', t => {
+  const dir = workspace(t, 'bench-review').dir;
+  const facts = SCENARIOS.review.build(dir);
+  const planted = ['isSessionExpired', 'prorateCents', 'orderPage', 'reserveStock', 'searchProducts', 'dedupeNotifications', 'revenueByDay', 'canDeleteTeam'];
+  const all = files(dir).filter(([name]) => name.startsWith('services'));
+  assert.equal(all.length, facts.files);
+  planted.forEach((name, i) => {
+    const holders = all.filter(([, text]) => text.includes(`function ${name}(`));
+    assert.deepEqual(holders.map(([file]) => file.replace(/\\/g, '/')), [facts.bugs[i]], name);
+  });
+  assert(facts.lines > 8000, `review should be large, has ${facts.lines} lines`);
+  // No helper is defined twice in one file.
+  for (const [file, text] of all) {
+    const names = [...text.matchAll(/export (?:async )?function (\w+)/g)].map(m => m[1]);
+    assert.equal(new Set(names).size, names.length, file);
+  }
+  const checks = SCENARIOS.review.checks(facts);
+  const answer = `services/auth/session.js isSessionExpired compares milliseconds with seconds.
+billing/proration.js prorateCents assumes 30 days in a month.
+orders/pagination.js orderPage is off by one: page * size skips the first page.
+inventory reserve.js reserveStock does not await the UPDATE, so the lock is released first.
+search/query.js searchProducts builds SQL by concatenation: SQL injection, use a placeholder.
+notifications dedupeNotifications puts objects in a Set, compared by reference, so nothing is deduped.
+reports daily.js revenueByDay uses local time instead of UTC.
+users permissions.js canDeleteTeam uses = (assignment) instead of ===, so every user is admin.`;
+  assert.equal(grade(checks, answer).passed, 8);
+  assert.equal(grade(checks, 'The code looks fine.').passed, 0);
 });
 
 test('the answer checks pass a complete answer and fail an empty one', t => {
@@ -161,4 +191,18 @@ test('a saved result is graded again with the current checks when it is loaded',
   assert.equal(result.grade.total, 5);
   assert.equal(result.grade.passed, 4);
   assert.deepEqual(result.grade.checks.filter(check => !check.pass).map(check => check.id), ['diff-reconciled']);
+});
+
+test('keep-alive requests are counted from the mailbox, since OpenCode leaves them out of the cost', t => {
+  const file = join(workspace(t, 'bench-keep-alives').dir, 'mailbox.db');
+  assert.equal(countKeepAlives(file, ['ses_a']), 0, 'no mailbox');
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE other (x)`);
+  db.close();
+  assert.equal(countKeepAlives(file, ['ses_a']), 0, 'no table');
+  const again = new DatabaseSync(file);
+  again.exec(`CREATE TABLE keep_warm (session_id TEXT PRIMARY KEY, warmed_at INTEGER, sent INTEGER)`);
+  again.exec(`INSERT INTO keep_warm VALUES ('ses_a', 1, 3), ('ses_b', 1, 2), ('ses_other', 1, 9)`);
+  again.close();
+  assert.equal(countKeepAlives(file, ['ses_a', 'ses_b']), 5);
 });
