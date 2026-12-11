@@ -142,6 +142,7 @@ installer wrote and switch the entry to the object form:
 | `stallAfterMs` | `600000` (10 min) | Idle time before a worker is reminded, and again before the manager is told. `0` turns the stall watch off. |
 | `pollIntervalMs` | `2000` | How often the mailbox is checked for mail to deliver. |
 | `requestDeadlineMs` | `1800000` (30 min) | When a fan-out request still missing answers wakes its sender with what arrived. `0` is off. |
+| `reportBatchMs` | `30000` (30 s) | How long a report waits for others while its manager has work out, so one wake reads several. `0` is off. |
 | `retentionDays` | `30` | How long delivered mail and finished conversations are kept. Workers and assignments are always kept. `0` keeps everything. |
 | `panelActions` | `true` | `false` makes the panel read-only. |
 | `organization` | `true` | `false` turns off goals, the queue and budgets; `{ "budgets": false }` turns off one part. |

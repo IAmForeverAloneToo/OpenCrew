@@ -26,13 +26,15 @@ let moduleCopy = 0;
 // HOME/USERPROFILE pointing at `home` and no data dir override, so it picks
 // its mailbox exactly as it would on a real machine (`dataDir` is where the
 // test expects that mailbox to be).
-export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallAfterMs = 400, panel = false, options = {}, plugin = null } = {}) {
+// Report batching is off unless a test asks for it (`reportBatchMs`), so a
+// test sees one wake per report; report-batching-e2e.test.js covers it.
+export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallAfterMs = 400, reportBatchMs = 0, panel = false, options = {}, plugin = null } = {}) {
   mkdirSync(TMP_ROOT, { recursive: true });
   const scratch = mkdtempSync(join(TMP_ROOT, `${label}-`));
   const dataDir = plugin?.dataDir ?? scratch;
   const projectDir = join(scratch, 'project');
   mkdirSync(projectDir, { recursive: true });
-  const host = new SimHost({ dataDir, projectDir, options: { pollIntervalMs, stallAfterMs, ...options }, panel, plugin });
+  const host = new SimHost({ dataDir, projectDir, options: { pollIntervalMs, stallAfterMs, reportBatchMs, ...options }, panel, plugin });
   t.after(async () => {
     await host.stopAll();
     host.closeDb();
@@ -437,4 +439,10 @@ export function recordingManager(received = []) {
   return async (_ctx, messages) => {
     for (const message of messages) received.push(message);
   };
+}
+
+// One delivery can carry several reports (report batching). Returns the
+// text of each report in it, in order.
+export function reportsIn(text) {
+  return String(text).split(/\n\n(?=\[opencrew\] Message )/).filter(part => /TRACKED REPORT for assignment/.test(part));
 }

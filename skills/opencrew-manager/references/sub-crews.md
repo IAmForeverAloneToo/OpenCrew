@@ -7,7 +7,7 @@ with several log sources. For a few tasks, hire workers yourself.
 
 - `opencrew_hire` with `team_size` (the most workers it may keep) and a
   mission that names the parts and what the combined result must contain.
-  Then `opencrew_assign` it the whole job and end your turn.
+  Pass the whole job as `task` and end your turn.
 - You hear only the lead: its reports, blockers and stalls. Its workers'
   reports go to the lead. Don't message its workers; ask the lead.
 - Your budget for the lead counts its crew's spend. `opencrew_stop_worker`
@@ -21,8 +21,8 @@ with several log sources. For a few tasks, hire workers yourself.
 Your mission says you lead a crew. You are a worker to your manager and a
 manager to your crew.
 
-- Hire at most your `team_size` workers, each with one clear part, and
-  `opencrew_assign` each part. End your turn; reports wake you.
+- Hire at most your `team_size` workers, each with one clear part as its
+  `task`. End your turn; reports wake you, often several in one wake.
 - Review each `submitted` report with `opencrew_assignment` as usual.
 - When the parts are in, send your manager ONE result: `opencrew_report`
   with `state: "submitted"` on your own attempt, or one `opencrew_send`

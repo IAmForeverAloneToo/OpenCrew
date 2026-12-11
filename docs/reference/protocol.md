@@ -74,6 +74,15 @@ transcript calls it.
   text, because that text is what wakes the manager. Late reports stay
   associated with their original attempt; a superseded attempt does not advance
   the current assignment or cause a notification.
+- Report batching: a `submitted` report to a manager that is between turns
+  and still has other tracked work out (`open`, `picked_up` or
+  `changes_requested`) waits up to `reportBatchMs` (its mail row's
+  `next_retry_at`). The last report out, a manager turn starting, or the
+  work being closed or its worker fired lets it go at once. Reports that
+  wait for the same manager go out in one delivery with one message ID;
+  if that delivery fails, they all wait for its retry.
+  `blocked` reports and notices never wait, and a manager mid-turn gets each
+  report at the next step.
 - Stall watch: an attempt can only end with a worker report, so a worker whose
   turn ends without one would otherwise leave its manager waiting forever. The
   delivery poller checks open, non-run attempts of active workers. When the

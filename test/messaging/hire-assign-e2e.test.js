@@ -85,6 +85,37 @@ test('a hire mid-turn holds the mission and the worker gets it with its first ta
   assert.equal(host.row(`SELECT status FROM mail WHERE kind='hire_mission'`).status, 'delivered');
 });
 
+test('hire with a task: one call hires and assigns, and the worker starts once with both', async t => {
+  const { host } = await setup(t, { label: 'e2e-hire-task' });
+  host.session(MANAGER).info.time.busy = Date.now() + 60_000;
+  const content = await host.call('opencrew_hire', { name: 'parser', mission: 'You parse logs.', task: 'Write the parser.' }, { sessionID: MANAGER });
+  assert.match(content, /Hired standalone worker "parser"[\s\S]*held[\s\S]*\nFirst task: Assignment (asg_\S+) attempt (att_\S+)/);
+  const [, assignmentId, attemptId] = /Assignment (asg_\S+) attempt (att_\S+)/.exec(content);
+  const worker = /\((ses_worker\d+),/.exec(content)[1];
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+  const inbox = host.inbox(worker);
+  assert.equal(inbox.length, 1, 'one wake: mission and task together');
+  assert.match(inbox[0].text, /You parse logs\.[\s\S]*TRACKED ASSIGNMENT[\s\S]*Write the parser\./);
+  assert.equal(ATTEMPT.exec(reportsTo(host, MANAGER, 'submitted')[0].text)[1], attemptId);
+  assert.equal(host.toolErrors.length, 0);
+});
+
+test('hire with a task needs no mission, and a bad task or a refused hire assigns nothing', async t => {
+  const { host } = await setup(t, { label: 'e2e-hire-task-edges' });
+  const content = await host.call('opencrew_hire', { name: 'quick', task: 'Count the lines.' }, { sessionID: MANAGER });
+  assert.match(content, /First task: Assignment asg_/);
+  const worker = /\((ses_worker\d+),/.exec(content)[1];
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { what: 'the report' });
+  assert.match(host.inbox(worker, 'hire_mission')[0]?.text ?? host.inbox(worker)[0].text, /Your first tracked task follows\./);
+
+  assert.match(await host.call('opencrew_hire', { name: 'empty', mission: 'm', task: '  ' }, { sessionID: MANAGER }), /task must be the text/);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM workers WHERE name='empty'`).n, 0);
+  const dupe = await host.call('opencrew_hire', { name: 'quick', mission: 'm', task: 'Again.' }, { sessionID: MANAGER });
+  assert.match(dupe, /already has an active worker named "quick"/);
+  assert.doesNotMatch(dupe, /First task/);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignments`).n, 1);
+});
+
 test('a held mission goes out on its own when the hiring turn ends without a task', async t => {
   const { host } = await setup(t, { label: 'e2e-held-release' });
   const manager = host.session(MANAGER);

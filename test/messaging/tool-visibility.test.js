@@ -47,7 +47,8 @@ test('lean: a session that runs no crew sees only the messaging tools and hire, 
   assert.deepEqual(await names(host, PEER), [...BASE_TOOLS].sort());
   const all = Object.fromEntries([...host.instances[0].tools].map(([name, def]) => [name, { description: def.description, input: def.input }]));
   const base = await host.toolsFor(PEER);
-  assert(size(base) <= 4500, `base tools are ${size(base)} chars`);
+  // hire's task field (a first task in the hire call) costs about 60 chars.
+  assert(size(base) <= 4600, `base tools are ${size(base)} chars`);
   // Every tool at once: only a manager with a crew that uses every feature
   // carries all of them.
   assert(size(all) <= 16000, `all tools are ${size(all)} chars`);

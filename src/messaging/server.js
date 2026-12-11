@@ -52,6 +52,9 @@ const UNTRACKED_MISSION_CHARS = 400;
 // This caps the wait if the hirer's state cannot be read.
 const MISSION_HOLD_MS = 10 * 60_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 1_800_000;
+const DEFAULT_REPORT_BATCH_MS = 30_000;
+// Reports read together in one wake, at most.
+const MAX_REPORT_BATCH = 20;
 const DEFAULT_RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
 // How often the poller runs mailbox retention, and its first run after startup.
@@ -104,6 +107,9 @@ function nowMs() { return Date.now(); }
 //   dispatch is woken once with what has arrived (default 30 min, 0 = off).
 // - retentionDays: delivered or failed mail, finished conversations and ask
 //   answers older than this are deleted (default 30, 0 keeps everything).
+// - reportBatchMs: a submitted report to a manager who is between turns and
+//   still has other work out waits up to this long for more reports, so one
+//   wake reads several (default 30 s, 0 = every report wakes at once).
 // Invalid values fall back to the defaults instead of refusing to start.
 export function readLoopOptions(options) {
   const pick = (key, fallback, min, max, allowZero = false) => {
@@ -119,6 +125,7 @@ export function readLoopOptions(options) {
     pollIntervalMs,
     stallAfterMs,
     requestDeadlineMs: pick('requestDeadlineMs', DEFAULT_REQUEST_DEADLINE_MS, 100, 7 * DAY_MS, true),
+    reportBatchMs: pick('reportBatchMs', DEFAULT_REPORT_BATCH_MS, 100, 600_000, true),
     retentionMs: pick('retentionDays', DEFAULT_RETENTION_DAYS, 1, 3650, true) * DAY_MS,
     baseBackoffMs,
     maxBackoffMs: Math.min(300_000, baseBackoffMs * 30),
@@ -479,10 +486,13 @@ async function setup(context, attachSupervision) {
       const held = db.prepare(`SELECT id FROM mail WHERE to_session=? AND kind='hire_mission' AND status='pending' ORDER BY created_at ASC LIMIT 1`).get(row.to_session);
       if (held && claimMail(db, held.id)) mission = db.prepare(`SELECT * FROM mail WHERE id=?`).get(held.id);
     }
+    // Other reports waiting for the same manager go out with this one, so
+    // the manager reads them in one wake (reportBatchMs).
+    const batched = row.kind === "assignment_report" ? claimWaitingReports(row) : [];
     const title = info?.title ?? row.to_title;
     const env = mission
       ? `${envelopeFor({ ...mission, to_title: title })}\n\n${envelopeFor({ ...row, to_title: title })}`
-      : envelopeFor({ ...row, to_title: title });
+      : [row, ...batched].map(mail => envelopeFor({ ...mail, to_title: title })).join("\n\n");
     const synthetic = makeSyntheticDelivery(row, env);
     try {
       // The supervision fixture exercises actual inbox admission without
@@ -491,12 +501,64 @@ async function setup(context, attachSupervision) {
         Promise.resolve(session.synthetic(attachSupervision ? { ...synthetic, delivery: 'queue', resume: false } : synthetic)),
         DELIVERY_TIMEOUT_MS, `native delivery did not answer within ${DELIVERY_TIMEOUT_MS / 1000}s; it will be retried with the same message ID`);
     } catch (e) {
-      // The mission stays held for the task's retry.
-      if (mission) db.prepare(`UPDATE mail SET status='pending', lease_until=0, attempts=MAX(0, attempts-1) WHERE id=? AND status='delivering'`).run(mission.id);
+      // The mission stays held for the task's retry; batched reports wait
+      // for it too.
+      for (const held of mission ? [mission, ...batched] : batched) {
+        db.prepare(`UPDATE mail SET status='pending', lease_until=0, attempts=MAX(0, attempts-1) WHERE id=? AND status='delivering'`).run(held.id);
+      }
       throw e;
     }
     if (mission) recordAdmission(mission.id);
+    for (const mail of batched) recordAdmission(mail.id);
     return true;
+  }
+
+  // Pending reports to the same manager that are still current, claimed so
+  // that they ride with the report being delivered.
+  function claimWaitingReports(row) {
+    const waiting = db.prepare(`SELECT m.id FROM mail m JOIN assignment_outbox o ON o.mail_id=m.id
+      WHERE m.to_session=? AND m.kind='assignment_report' AND m.status='pending' AND m.id<>?
+        AND o.superseded_at IS NULL ORDER BY m.created_at ASC LIMIT ?`).all(row.to_session, row.id, MAX_REPORT_BATCH - 1);
+    const claimed = [];
+    for (const { id } of waiting) {
+      if (pollerState.unrecorded.has(id) || !claimMail(db, id)) continue;
+      claimed.push(db.prepare(`SELECT * FROM mail WHERE id=?`).get(id));
+    }
+    return claimed;
+  }
+
+  // Report batching. A submitted report waits (up to reportBatchMs) while
+  // its manager is between turns and still has other tracked work out, so
+  // the next reports join it in one wake. It goes at once when the manager
+  // is mid-turn (it joins that turn), when it is the last one out, or when
+  // batching is off. Blocked reports and notices never wait.
+  async function holdReport(row) {
+    if (!loop.reportBatchMs || row.kind !== "assignment_report") return false;
+    const attempt = db.prepare(`SELECT t.state FROM assignment_outbox o JOIN assignment_attempts t ON t.id=o.attempt_id
+      WHERE o.mail_id=? AND o.kind='report'`).get(row.id);
+    if (attempt?.state !== "submitted" || !managerHasWorkOut(row.to_session)) return false;
+    if (sessionState(await getSessionInfo(row.to_session)) === "running") return false;
+    const held = db.prepare(`UPDATE mail SET next_retry_at=? WHERE id=? AND status='pending' AND attempts=0`)
+      .run(nowMs() + loop.reportBatchMs, row.id);
+    return (held.changes ?? 0) > 0;
+  }
+
+  function managerHasWorkOut(manager) {
+    return Boolean(db.prepare(`SELECT 1 FROM assignments WHERE manager_session=?
+      AND status IN ('open','picked_up','changes_requested') LIMIT 1`).get(manager));
+  }
+
+  // Held reports go before their time when the manager starts a turn or its
+  // last tracked work is reported or closed.
+  async function releaseHeldReports() {
+    const held = db.prepare(`SELECT DISTINCT to_session FROM mail WHERE kind='assignment_report' AND status='pending'
+      AND attempts=0 AND next_retry_at > ?`).all(nowMs());
+    for (const { to_session: manager } of held) {
+      if (pollerState.disposed) return;
+      if (managerHasWorkOut(manager) && sessionState(await getSessionInfo(manager)) !== "running") continue;
+      db.prepare(`UPDATE mail SET next_retry_at=? WHERE to_session=? AND kind='assignment_report' AND status='pending'
+        AND attempts=0 AND next_retry_at > ?`).run(nowMs(), manager, nowMs());
+    }
   }
 
   // Held missions go out on their own once the hirer's turn is over (or its
@@ -553,6 +615,7 @@ async function setup(context, attachSupervision) {
   }
 
   async function admitTrackedMail(row) {
+    if (await holdReport(row)) return { ok: false, status: "pending", error: null };
     if (claimMail(db, row.id)) await tryDeliver(row);
     const mail = db.prepare(`SELECT status,last_error FROM mail WHERE id=?`).get(row.id);
     const status = mail?.status === "delivered" ? "admitted" : mail?.status === "failed" ? "failed" : "pending";
@@ -699,6 +762,7 @@ async function setup(context, attachSupervision) {
       // mail keeps its order) and at most MAX_PARALLEL_DELIVERIES in all, so
       // one slow or hung host call never holds up mail to other sessions.
       await releaseHeldMissions();
+      await releaseHeldReports();
       const pending = db.prepare(`SELECT * FROM mail WHERE status='pending' AND next_retry_at <= ? ORDER BY created_at ASC LIMIT 50`).all(nowMs());
       const blocked = new Set(pollerState.delivering.keys());
       for (const row of pending) {
@@ -1302,7 +1366,7 @@ async function setup(context, attachSupervision) {
     const name = label('name', 100);
     const role = label('role', 500);
     const mission = boundedBody(fields.mission);
-    if (!name || !mission) return { content: "Error: 'name' and 'mission' are required (mission = first instructions). 'role' is the job description." };
+    if (!name || !mission) return { content: "Error: 'name' and 'mission' (or 'task') are required (mission = first instructions, task = first tracked task). 'role' is the job description." };
     const parent = label('parent', 128, caller);
     const grants = readHireGrants(context.options);
     const parentInfo = await getSessionInfo(parent);
@@ -1391,6 +1455,30 @@ async function setup(context, attachSupervision) {
       ? ' The mission is untracked (no report, review or stall notice); give work you need back with opencrew_assign.' : '';
     return {
       content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}${tierText}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}${leads}${untracked}${agentNote}${routeNote}`,
+      workerID,
+    };
+  }
+
+  // opencrew_hire with a task: the worker is hired and the task assigned in
+  // one call, through the same opencrew_assign as a separate call (budgets,
+  // goals and tiers included). The mission, held while the hirer is mid-turn,
+  // goes out with the task, so the worker starts once, on tracked work.
+  function hireWithTask(hire, assign) {
+    return async (input, call) => {
+      const { task, ...hireInput } = input && typeof input === 'object' ? input : {};
+      if (task !== undefined && (typeof task !== 'string' || !task.trim())) {
+        return { content: "Error: task must be the text of the first tracked task. No worker was hired." };
+      }
+      if (task !== undefined && hireInput.mission === undefined) hireInput.mission = 'Your first tracked task follows.';
+      const hired = await hire(hireInput, call);
+      if (task === undefined || !hired?.workerID) return { content: hired?.content ?? '' };
+      let assigned;
+      try {
+        assigned = (await assign({ worker: hired.workerID, text: task }, call))?.content ?? '';
+      } catch (e) {
+        assigned = `Error: ${e?.message ?? e}`;
+      }
+      return { content: `${hired.content}\nFirst task: ${assigned}` };
     };
   }
 
@@ -1717,6 +1805,7 @@ async function setup(context, attachSupervision) {
           name: { type: "string", description: "Short name, unique among your workers" },
           role: { type: "string", description: "What the worker does" },
           mission: { type: "string", description: "First instructions" },
+          task: { type: "string", description: "First tracked task; assigned in this call" },
           agent: { type: "string", description: "Agent ID (default general; else opencrew-fixer, then build)" },
           model: { type: "string", description: "providerID/modelID (default: the configured model)" },
           ...(routing?.config.enabled ? { tier: tierProperty({ brief: true }) } : {}),
@@ -1725,7 +1814,7 @@ async function setup(context, attachSupervision) {
           directory: { type: "string", description: "Output folder inside your working directory; the worker still runs in your project" },
           team_size: { type: "integer", description: "Let this worker lead its own crew of up to this many workers (big multi-part jobs only)" },
         },
-        required: ["name", "mission"],
+        required: ["name"],
         additionalProperties: false,
       },
       execute: toolHire,
@@ -1810,6 +1899,11 @@ async function setup(context, attachSupervision) {
     toolDefs.push(...organization.tools);
   }
   if (crewNotes) toolDefs.push(...crewNotes.tools);
+  {
+    const assign = toolDefs.find((def) => def.name === "opencrew_assign").execute;
+    const hireAt = toolDefs.findIndex((def) => def.name === "opencrew_hire");
+    toolDefs[hireAt] = { ...toolDefs[hireAt], execute: hireWithTask(toolDefs[hireAt].execute, assign) };
+  }
 
   let disposeTool = null;
   try {

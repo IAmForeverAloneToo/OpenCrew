@@ -29,13 +29,14 @@ over its whole context, yours included.
 1. If you have `opencrew_workers`, call it once and reuse a worker whose
    context helps.
 2. `opencrew_hire` with `name`, `role`, a one-line `mission` (who it is, not
-   the task) and a `tier`: `light` for searches and checks, `standard` for
-   fixes, `strong` for reviews, design and hard bugs. Pass `model` only when
-   the user names one.
-3. In the same turn, `opencrew_assign` with `worker` and `text`: the whole
-   task, how to check it, where results go. A mission is untracked; an
-   assignment gets a report, your review and the stall watch. End your turn.
-4. `[opencrew] TRACKED REPORT` wakes you.
+   the task), a `tier` (`light` for searches and checks, `standard` for
+   fixes, `strong` for reviews, design and hard bugs) and `task`: the whole
+   task, how to check it, where results go. Pass `model` only when the user
+   names one.
+3. Later work goes to `opencrew_assign` with `worker` and `text`. A mission
+   is untracked; a task gets a report, your review and the stall watch. End
+   your turn.
+4. `[opencrew] TRACKED REPORT` wakes you; one wake can carry several.
    - `submitted`: check the real output, then `opencrew_assignment` with
      `assignment_id`, `action: "review"`, `attempt_id` and `decision:
      "accepted"`, or `"changes_requested"` with `text` saying what to fix.

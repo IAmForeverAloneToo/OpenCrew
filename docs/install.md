@@ -108,6 +108,7 @@ form. Invalid values fall back to the default instead of stopping OpenCrew.
 | `stallAfterMs` | `600000` (10 min) | Idle time after a task or report before the worker gets one reminder, and again before its manager is told. `0` turns the stall watch off. |
 | `pollIntervalMs` | `2000` | How often the mailbox is checked for mail to deliver. Retry backoff scales with it. |
 | `requestDeadlineMs` | `1800000` (30 min) | When a dispatch still missing answers wakes its sender once with what arrived. `0` is off. |
+| `reportBatchMs` | `30000` (30 s) | How long a submitted report waits for others when its manager is between turns and still has work out, so one wake reads several. `0` wakes the manager for every report. |
 | `retentionDays` | `30` | How long delivered or failed mail, finished conversations and ask answers are kept. Workers, assignments and anything they still point to are kept. `0` keeps everything. |
 | `panelActions` | `true` | `false` makes the [panel](panel.md) read-only. |
 | `organization` | `true` | `false` turns off goals, the queue and budgets. An object such as `{ "budgets": false }` turns off one part. |

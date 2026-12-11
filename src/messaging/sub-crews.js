@@ -180,7 +180,7 @@ export function recordLead(db, { session, manager, teamSize, depth, now }) {
 export function leadMissionLines(teamSize) {
   return [
     '',
-    `You lead a crew: you may hire up to ${teamSize} worker(s) of your own with opencrew_hire and give them tracked work with opencrew_assign. Load the opencrew-manager skill before you hire.`,
+    `You lead a crew: you may hire up to ${teamSize} worker(s) of your own with opencrew_hire, each with its part as the task. Load the opencrew-manager skill before you hire.`,
     'Their reports, stall notices and budget notices come to you, not to your manager. Review their work, then give your manager one combined result: do not forward each report.',
     'Your crew\'s spend counts toward your own budget. Fire your workers when the job is done.',
   ];

@@ -25,6 +25,10 @@ The first version to be published to npm.
   wrap-up needs no budget call.
 - The assignment envelope tells workers to name crew notes rather than repeat
   them in the report, and to end the turn after reporting.
+- Reports are batched: a submitted report to a manager that is between turns
+  and still has work out waits up to 30 seconds (`reportBatchMs`) for the
+  rest, and the waiting reports reach the manager in one wake. The last
+  report out goes at once.
 
 ### Added
 

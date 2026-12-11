@@ -9,8 +9,8 @@ parent/child relationship.
 ## Hiring
 
 `opencrew_hire` takes a `name`, a `role`, a `mission` (the worker's first
-turn) and optionally `agent`, `model`, `effort`, `directory` and `team_size`
-(see [sub-crews](#sub-crews)).
+turn) and optionally `task`, `agent`, `model`, `effort`, `directory` and
+`team_size` (see [sub-crews](#sub-crews)).
 
 - **Agent.** With no `agent`, the worker runs as OpenCode's built-in
   `general` agent. If a plugin removed `general` (oh-my-opencode-slim does),
@@ -36,9 +36,14 @@ turn) and optionally `agent`, `model`, `effort`, `directory` and `team_size`
   untracked: no report, review or stall notice. Keep it to who the worker is
   and give the work with `opencrew_assign`. A hire whose mission is longer
   than 400 characters says so in its reply.
+- **Hire with a first task.** `task` assigns the worker its first tracked
+  task in the same call, as `opencrew_assign` would (budgets, goals and
+  tiers apply), and the reply ends with the assignment. With a `task`, the
+  `mission` may be left out. A refused hire assigns nothing.
 - **One wake for mission and first task.** A hire made during the manager's
-  turn holds the mission. The first `opencrew_assign` to that worker carries
-  it, so the worker starts once, on tracked work. With no assignment, the
+  turn holds the mission. The first task, given with `task` or the first
+  `opencrew_assign` to that worker, carries it, so the worker starts once,
+  on tracked work. With no assignment, the
   mission goes out on its own when the manager's turn ends. A hire from the
   panel sends it at once.
 - **Failures.** If placement fails, the mission is not sent. OpenCrew tries

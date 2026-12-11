@@ -18,6 +18,12 @@ context again on every worker report.
 - Don't poll. After assigning, end the turn; OpenCrew wakes the manager when
   there is news.
 - Skip acknowledgements, thanks and progress pings. Each one is a turn.
+- Give a new worker its first task in the hire (`opencrew_hire` with `task`):
+  the worker starts once, on tracked work.
+
+OpenCrew also batches reports: those that reach a manager between turns while
+it still has work out wait up to 30 seconds for the rest and arrive in one
+wake (`reportBatchMs`).
 
 The bundled `opencrew-manager` skill already tells managers all of this, and
 `opencrew-messaging` tells any session the same about messages.

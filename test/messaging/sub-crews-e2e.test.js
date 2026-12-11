@@ -2,7 +2,7 @@
 // small crew. Drives the real plugin against the simulated OpenCode host.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ASSIGNMENT, ATTEMPT, createHost, diligentWorker, recordingManager } from './e2e-host.js';
+import { ASSIGNMENT, ATTEMPT, createHost, diligentWorker, recordingManager, reportsIn } from './e2e-host.js';
 import { descendantsOf, managersAbove, readSubCrewOptions, rootManagerOf } from '../../src/messaging/sub-crews.js';
 
 const TOP = 'ses_top';
@@ -36,6 +36,7 @@ function silentWorker() {
 function leadBrain(log) {
   return () => {
     let own = null;
+    let combined = false;
     const parts = new Map();
     return async (ctx, messages) => {
       for (const message of messages) {
@@ -50,13 +51,17 @@ function leadBrain(log) {
             const assigned = await ctx.call('opencrew_assign', { worker: id, text: `Search the ${part} logs for the error.` });
             assert.match(assigned, /asg_/, assigned);
           }
-        } else if (message.kind === 'assignment_report' && /State: submitted/.test(message.text)) {
-          const assignment = ASSIGNMENT.exec(message.text)[1];
-          const attempt = ATTEMPT.exec(message.text)[1];
-          const reviewed = await ctx.call('opencrew_assignment', { assignment_id: assignment, action: 'review', attempt_id: attempt, decision: 'accepted' });
-          assert.match(reviewed, /decision=accepted/, reviewed);
-          parts.set(assignment, /DONE: (.*)/.exec(message.text)?.[1] ?? 'done');
-          if (parts.size === 2) {
+        } else if (message.kind === 'assignment_report') {
+          // With report batching one wake can carry both reports.
+          for (const report of reportsIn(message.text).filter(r => /State: submitted/.test(r))) {
+            const assignment = ASSIGNMENT.exec(report)[1];
+            const attempt = ATTEMPT.exec(report)[1];
+            const reviewed = await ctx.call('opencrew_assignment', { assignment_id: assignment, action: 'review', attempt_id: attempt, decision: 'accepted' });
+            assert.match(reviewed, /decision=accepted/, reviewed);
+            parts.set(assignment, /DONE: (.*)/.exec(report)?.[1] ?? 'done');
+          }
+          if (parts.size === 2 && !combined) {
+            combined = true;
             await ctx.call('opencrew_report', { attempt_id: own, state: 'submitted', text: `Combined: ${[...parts.values()].sort().join(' | ')}` });
           }
         }
@@ -108,6 +113,21 @@ test('a lead runs its own crew and the top manager hears only the combined resul
 
   // The roster shows who leads a crew.
   assert.match(await call(host, 'opencrew_workers', {}), /lead \|.*leads 2 of up to 2 worker\(s\)/);
+});
+
+test('with report batching the lead reads its crew\'s reports together and still sends one result', async t => {
+  const received = [];
+  const log = [];
+  const host = await setup(t, { received, brains: { lead: leadBrain(log) }, reportBatchMs: 2000 });
+  const lead = workerId(await call(host, 'opencrew_hire', { name: 'lead', mission: 'You lead the log search.', team_size: 2 }));
+  await call(host, 'opencrew_assign', { worker: lead, text: 'Find the error in the logs.' });
+  await host.until(() => received.some(m => m.kind === 'assignment_report'), { what: 'the combined result' });
+  await host.settle();
+  const subReports = log.filter(m => m.kind === 'assignment_report');
+  assert.equal(subReports.flatMap(m => reportsIn(m.text)).length, 2, 'the lead got both sub-reports');
+  assert.equal(subReports.length, 1, 'in one wake');
+  assert.equal(received.filter(m => m.kind === 'assignment_report').length, 1);
+  assert.match(received.at(-1).text, /Combined: Search the north logs for the error\. \| Search the south logs for the error\./);
 });
 
 test('hiring rules: only leads hire, within team size and depth', async t => {
