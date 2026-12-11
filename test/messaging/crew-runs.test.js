@@ -215,10 +215,12 @@ async function reachReviews(t) {
   return { h, runID, authors, reviews };
 }
 
-test('start validates exactly three distinct workers/labels and writes nothing on rejection', async t => {
+test('start validates 2 to 6 distinct workers/labels and writes nothing on rejection', async t => {
   const h = harness(t);
   await assert.rejects(h.start({ brief: 'x'.repeat(10_001) }), /brief.*10000|at most 10000/i);
-  await assert.rejects(h.start({ workers: WORKERS.slice(0, 2).map((worker, index) => ({ worker, output: LABELS[index] })) }), /exactly three/i);
+  await assert.rejects(h.start({ workers: WORKERS.slice(0, 1).map((worker, index) => ({ worker, output: LABELS[index] })) }), /2 to 6 worker entries/i);
+  const seven = Array.from({ length: 7 }, (_, index) => ({ worker: `ses_w${index}`, output: `out-${index}` }));
+  await assert.rejects(h.start({ workers: seven }), /2 to 6 worker entries/i);
   await assert.rejects(h.start({
     workers: [{ worker: WORKERS[0], output: 'same' }, { worker: WORKERS[1], output: 'same' }, { worker: WORKERS[2], output: 'third' }],
   }), /output labels must be distinct/i);
@@ -642,3 +644,32 @@ test('blocked author is shown honestly and is not treated as output', async t =>
   assert.equal(h.step(runID, 'author', 1).state, 'attention');
   assert.equal(h.adapter.submitCalls.length, 3);
 });
+
+for (const size of [2, 5]) {
+  test(`a ${size}-worker run reviews in a ring and becomes ready for decision`, async t => {
+    const h = harness(t);
+    const ids = Array.from({ length: size }, (_, index) => WORKERS[index] ?? `ses_extra${index}`);
+    for (const id of ids) h.adapter.setWorker(id);
+    const { runID } = await h.start({ workers: ids.map((worker, index) => ({ worker, output: `output-${index + 1}` })) });
+    assert.equal(h.count('crew_run_steps'), size);
+    await h.advance(runID);
+    assert.equal(h.adapter.submitCalls.length, size);
+    const slots = Array.from({ length: size }, (_, index) => index + 1);
+    for (const slot of slots) h.adapter.markSubmitted(h.step(runID, 'author', slot).claim_key, `AUTHOR ${slot} text`);
+    await h.advance(runID);
+    assert.equal(h.runRow(runID).status, 'reviewing');
+    const reviews = slots.map(slot => h.step(runID, 'review', slot));
+    // Review slot N reads author N+1; the last reads the first. Nobody reviews their own work.
+    reviews.forEach((review, index) => {
+      const source = index + 1 === size ? 1 : index + 2;
+      assert.equal(review.worker, ids[index]);
+      assert.equal(review.source_sha256, sha(`AUTHOR ${source} text`));
+    });
+    for (const review of reviews) h.adapter.markSubmitted(review.claim_key, `review of ${review.slot}`);
+    await h.advance(runID);
+    assert.equal(h.runRow(runID).status, 'ready_for_decision');
+    assert.match(String((await h.read(runID)).content), /status: ready_for_decision/);
+    await assert.rejects(h.run('opencrew_run', { run_id: runID, action: 'replace', slot: size + 1, worker: ids[0], attempt_id: 'att_x' }),
+      new RegExp(`from 1 to ${size}`));
+  });
+}

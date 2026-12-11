@@ -19,10 +19,18 @@ One card per worker the session manages in this project:
 - **Latest reply**: the worker's most recent report or message to the manager,
   shortened to one paragraph. Read the whole report in the manager chat.
 - **Model**: the model and effort the worker's background turns use.
+- **Budget**: what the worker has spent this month (or in total), and its limit
+  with a bar that turns amber at 80% and red at the limit.
 
 Workers that need you (a report to review, a blocker, a stall, a failed
 delivery or requested changes) are listed first under **Needs you**. Fired
 workers are hidden unless you tick **Show fired workers**.
+
+Below the crew, **Goals** shows each active goal with its progress, and
+**Queue** shows tasks waiting for a free worker, failed tasks and schedules.
+A crew budget shows as a chip next to the worker counts. See [goals, queue,
+schedules and budgets](opencrew-organization.md). These are read-only in the
+panel; the manager changes them with its tools.
 
 The **Runs** tab lists review runs recorded by the run controller.
 

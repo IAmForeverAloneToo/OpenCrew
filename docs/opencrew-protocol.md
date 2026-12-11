@@ -71,6 +71,8 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   600000, 10 minutes; `0` turns the stall watch off) and `pollIntervalMs`
   (default 2000), and `panelActions` (default `true`; `false` makes the
   Desktop panel read-only, see [the OpenCrew panel](opencrew-panel.md)).
+  `organization`, `budgetCheckMs` and `budgetInterrupt` control goals, the
+  queue and budgets; see [goals, queue, schedules and budgets](opencrew-organization.md).
   Retry backoff scales with the poll interval: the first retry
   after five intervals, at most thirty times that apart. A native delivery that
   does not answer within 60 s is retried with the same message ID, which the

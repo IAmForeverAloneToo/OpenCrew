@@ -1,6 +1,6 @@
 # OpenCrew 0.4 run contract
 
-The first run type is a fixed three-worker text review. It is generic local
+The first run type is a cross-review of 2 to 6 workers' text. It is generic local
 coordination, not a case workflow or a human approval mechanism. No daemon,
 auto-retry, schedule, live-source connector, or automatic cross-project work.
 
@@ -11,14 +11,14 @@ auto-retry, schedule, live-source connector, or automatic cross-project work.
   The latter are synchronous, bounded projections for an already scoped read
   adapter, never dispatching or mutating. Result contains no brief/report text.
 - `opencrew_run_start({brief,workers:[{worker,output}],idempotency_key})`
-  prepares a run without sending messages. Exactly three distinct full worker
+  prepares a run without sending messages. 2 to 6 distinct full worker
   IDs and distinct single-line output labels; brief 10,000 characters. Key
   required, 1..120 chars, and scoped to authenticated host session. Reuse with
   identical payload returns the same run; different payload refuses. Verify
   caller and workers via the adapter; no writes on rejected create.
 - `opencrew_run({run_id, action?, slot?, worker?, attempt_id?})`: read by
   default; manager explicitly requests `advance`, or `replace` one author slot
-  (slot is 1, 2, or 3; exact old `attempt_id`; new exact `worker` ID). Replace
+  (slot is 1 to the number of workers; exact old `attempt_id`; new exact `worker` ID). Replace
   only a closed current author attempt before any review binding exists.
   No implicit sends from replace. Do not interrupt native work. Replacement
   distinct from current authors; immutable history for the old binding. Use
@@ -109,13 +109,14 @@ upgrade path is added.
 
 ## Review proof and read projections
 
-All three current author submissions must be exact nonempty immutable report
+All current author submissions must be exact nonempty immutable report
 records, each within a 12,000-character bound, before planning reviews. Review
-slot 1 reviews output 2, 2 reviews 3, 3 reviews 1, using the current workers.
+slot N reviews output N+1 and the last slot reviews output 1, using the current
+workers, so no author reviews its own output.
 Freeze author attempt ID, report ID and a SHA-256 of its exact UTF-8 submitted
 body. Send complete bounded source text as explicitly labelled peer data.
 No truncation. Recheck pins before each dispatch and before calling the run
-ready. Prove three distinct current reviewer submissions; these only mean
+ready. Prove a distinct current reviewer submission for every slot; these only mean
 **ready for decision**. The tool never creates a human decision or approves
 evidence. Do not include prompt or report bodies in a summary projection.
 
@@ -143,3 +144,6 @@ SQLite writer finishes.
 Restart qualification uses an isolated SQLite mailbox, real child-process
 boundaries and exact durable counts. A staged Desktop plugin tests native
 activation/GUI-RPC; it does not restart the current Desktop process.
+
+The frozen 0.5 automatic supervisor only drives three-worker runs; other
+sizes are advanced by the manager.

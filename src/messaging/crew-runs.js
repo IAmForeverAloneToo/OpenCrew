@@ -14,7 +14,19 @@ import { ManagerControlError, managerOf, requireInput } from './manager-controls
 
 const AUTHOR_PHASE = 'author';
 const REVIEW_PHASE = 'review';
-const SLOTS = [1, 2, 3];
+// A run has 2 to 6 authors. Review slot N reads author slot N+1, and the
+// last reads the first, so every author is reviewed by one other author.
+const MIN_RUN_WORKERS = 2;
+const MAX_RUN_WORKERS = 6;
+const slotsOf = size => Array.from({ length: size }, (_, index) => index + 1);
+const sourceSlotFor = (slot, size) => (slot === size ? 1 : slot + 1);
+
+// The number of author slots, fixed when the run was prepared: every slot gets
+// its generation-1 author step in the same transaction as the run row.
+function runSize(db, runID) {
+  const row = db.prepare(`SELECT MAX(slot) AS n FROM crew_run_steps WHERE run_id=? AND phase='author' AND generation=1`).get(runID);
+  return Number(row?.n ?? 0);
+}
 const RUN_STATUSES = ['prepared', 'authoring', 'reviewing', 'attention', 'ready_for_decision'];
 const MAX_BRIEF_CHARS = 10_000;
 const MAX_KEY_CHARS = 120;
@@ -328,10 +340,11 @@ function safeLookup(adapter, manager, worker, key) {
 // A ready projection is only as good as the exact current assignment attempts
 // and pinned proof records at read time. This is a read-only revalidation inside
 // the caller's snapshot; it never mutates state and never returns report text.
-function readyProjectionValid(adapter, row, steps) {
+function readyProjectionValid(db, adapter, row, steps) {
   const authors = steps.filter(step => step.phase === AUTHOR_PHASE);
   const reviews = steps.filter(step => step.phase === REVIEW_PHASE);
-  if (authors.length !== SLOTS.length || reviews.length !== SLOTS.length) return false;
+  const size = runSize(db, row.id);
+  if (size < MIN_RUN_WORKERS || authors.length !== size || reviews.length !== size) return false;
   const authorBySlot = new Map(authors.map(step => [step.slot, step]));
   for (const author of authors) {
     if (!author.attempt_id || !author.source_attempt_id ||
@@ -349,8 +362,7 @@ function readyProjectionValid(adapter, row, steps) {
   }
   for (const review of reviews) {
     if (!review.attempt_id || !review.proof_report_id || !review.proof_sha256) return false;
-    const sourceSlot = review.slot === 3 ? 1 : review.slot + 1;
-    const source = authorBySlot.get(sourceSlot);
+    const source = authorBySlot.get(sourceSlotFor(review.slot, size));
     if (!source || review.source_attempt_id !== source.source_attempt_id ||
       review.source_report_id !== source.source_report_id ||
       review.source_sha256 !== source.source_sha256) {
@@ -379,7 +391,7 @@ function projectRun(db, adapter, row) {
     return projectStep(step, projectedState);
   });
   let status = steps.some(step => step.state === 'attention') ? 'attention' : row.status;
-  if (status === 'ready_for_decision' && !readyProjectionValid(adapter, row, rows)) {
+  if (status === 'ready_for_decision' && !readyProjectionValid(db, adapter, row, rows)) {
     status = 'attention';
   }
   return {
@@ -416,14 +428,15 @@ function computeStatus(db, runID) {
   if (steps.some(step => step.state === 'attention')) return 'attention';
   const authors = steps.filter(step => step.phase === AUTHOR_PHASE);
   const reviews = steps.filter(step => step.phase === REVIEW_PHASE);
-  if (authors.length !== SLOTS.length) return 'attention';
+  const size = runSize(db, runID);
+  if (size < MIN_RUN_WORKERS || authors.length !== size) return 'attention';
   if (authors.some(step => step.state === 'attention')) return 'attention';
   if (reviews.some(step => step.state === 'attention')) return 'attention';
   if (authors.some(step => step.state !== 'submitted')) {
     return authors.some(step => step.state === 'claimed' || step.state === 'submitted') ? 'authoring' : 'prepared';
   }
   if (reviews.length === 0) return 'reviewing';
-  if (reviews.length === SLOTS.length && reviews.every(step => step.state === 'submitted')) {
+  if (reviews.length === size && reviews.every(step => step.state === 'submitted')) {
     return 'ready_for_decision';
   }
   return 'reviewing';
@@ -597,9 +610,10 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
     const options = requireInput(input, RUN_START_KEYS, 'opencrew_run_start');
     const brief = readText(options.brief, 'brief', MAX_BRIEF_CHARS);
     const key = readKey(options.idempotency_key);
-    if (!Array.isArray(options.workers) || options.workers.length !== SLOTS.length) {
-      throw new ManagerControlError('"workers" must be an array of exactly three worker entries.');
+    if (!Array.isArray(options.workers) || options.workers.length < MIN_RUN_WORKERS || options.workers.length > MAX_RUN_WORKERS) {
+      throw new ManagerControlError(`"workers" must be an array of ${MIN_RUN_WORKERS} to ${MAX_RUN_WORKERS} worker entries.`);
     }
+    const size = options.workers.length;
     const workers = options.workers.map((entry, index) => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
         throw new ManagerControlError(`workers[${index}] must be an object with worker and output.`);
@@ -609,12 +623,12 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
       return { worker: readWorkerID(entry.worker, index), output: readLabel(entry.output, index) };
     });
     const workerIDs = workers.map(entry => entry.worker);
-    if (new Set(workerIDs).size !== SLOTS.length) {
-      throw new ManagerControlError('all three worker IDs must be distinct.');
+    if (new Set(workerIDs).size !== size) {
+      throw new ManagerControlError('all worker IDs must be distinct.');
     }
     const labels = workers.map(entry => entry.output);
-    if (new Set(labels).size !== SLOTS.length) {
-      throw new ManagerControlError('all three output labels must be distinct.');
+    if (new Set(labels).size !== size) {
+      throw new ManagerControlError('all output labels must be distinct.');
     }
     const payloadHash = hashPayload({ brief, workers });
     const epoch = runMode?.begin();
@@ -644,7 +658,7 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
             (id, manager_session, idempotency_key, payload_hash, brief, status, last_error, created_at, updated_at)
            VALUES (?,?,?,?,?,'prepared',NULL,?,?)`
         ).run(id, manager, key, payloadHash, brief, now, now);
-        for (const slot of SLOTS) {
+        for (const slot of slotsOf(size)) {
           const binding = workers[slot - 1];
           db.prepare(
             `INSERT INTO crew_run_steps
@@ -804,7 +818,8 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
     const current = currentSteps(db, run.id);
     const authors = current.filter(step => step.phase === AUTHOR_PHASE);
     const reviews = current.filter(step => step.phase === REVIEW_PHASE);
-    if (authors.length !== SLOTS.length) {
+    const size = runSize(db, run.id);
+    if (size < MIN_RUN_WORKERS || authors.length !== size) {
       setRunError(db, run.id, 'author bindings are incomplete.');
       return { ok: false };
     }
@@ -919,8 +934,8 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
     }
 
     // Review planning and dispatch. Review slot N reads author slot N+1 (ring).
-    for (const slot of SLOTS) {
-      const sourceSlot = slot === 3 ? 1 : slot + 1;
+    for (const slot of slotsOf(size)) {
+      const sourceSlot = sourceSlotFor(slot, size);
       const source = sources.get(sourceSlot);
       const reviewer = freshAuthors.find(step => step.slot === slot);
       if (!source || !reviewer) {
@@ -1036,20 +1051,20 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
     }
 
     const freshReviews = currentSteps(db, run.id).filter(step => step.phase === REVIEW_PHASE);
-    if (freshReviews.length !== SLOTS.length) {
+    if (freshReviews.length !== size) {
       setRunError(db, run.id, 'review bindings are incomplete.');
       return { ok: false };
     }
     const reviewerWorkers = new Set(freshReviews.map(step => step.worker));
-    if (reviewerWorkers.size !== SLOTS.length) {
-      setRunError(db, run.id, 'review slots do not have three distinct reviewer workers.');
+    if (reviewerWorkers.size !== size) {
+      setRunError(db, run.id, 'review slots do not have distinct reviewer workers.');
       return { ok: false };
     }
     // Recheck every author pin once more before declaring the run ready.
     if (freshReviews.every(step => step.state === 'submitted')) {
       const authorBySlot = new Map(freshAuthors.map(step => [step.slot, step]));
       for (const reviewStep of freshReviews) {
-        const sourceSlot = reviewStep.slot === 3 ? 1 : reviewStep.slot + 1;
+        const sourceSlot = sourceSlotFor(reviewStep.slot, size);
         const authorStep = authorBySlot.get(sourceSlot);
         if (!authorStep) {
           setRunError(db, run.id, `review slot ${reviewStep.slot} lost its source author before ready.`);
@@ -1101,8 +1116,9 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
 
   async function replace(run, options, epoch) {
     const slot = options.slot;
-    if (!Number.isInteger(slot) || !SLOTS.includes(slot)) {
-      throw new ManagerControlError('"slot" must be 1, 2 or 3.');
+    const size = runSize(db, run.id);
+    if (!Number.isInteger(slot) || slot < 1 || slot > size) {
+      throw new ManagerControlError(`"slot" must be an author slot from 1 to ${size}.`);
     }
     const attemptID = readText(options.attempt_id, 'attempt_id', MAX_RUN_ID_CHARS).trim();
     const worker = readWorkerID(options.worker, 0);
@@ -1318,14 +1334,14 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
   const tools = [
     {
       name: 'opencrew_run_start',
-      description: 'Prepare a fixed three-author text review run without sending any message. Brief is bounded to 10,000 characters; workers must be three distinct full session IDs managed by this session.',
+      description: 'Prepare a cross-review run of 2 to 6 authors without sending any message; each author is reviewed by the next. Brief is bounded to 10,000 characters; workers must be distinct full session IDs managed by this session.',
       input: {
         type: 'object',
         properties: {
           brief: { type: 'string', description: 'Bounded local review brief, at most 10,000 characters' },
           workers: {
             type: 'array',
-            description: 'Exactly three distinct worker entries',
+            description: '2 to 6 distinct worker entries',
             items: {
               type: 'object',
               properties: {
@@ -1351,7 +1367,7 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
         properties: {
           run_id: { type: 'string', description: 'Run ID' },
           action: { type: 'string', enum: ['advance', 'replace'], description: 'Omit to read' },
-          slot: { type: 'integer', description: 'Author slot 1, 2 or 3 for replace' },
+          slot: { type: 'integer', description: 'Author slot (1 to the run size) for replace' },
           worker: { type: 'string', description: 'Replacement full worker session ID for replace' },
           attempt_id: { type: 'string', description: 'Exact old author attempt ID for replace' },
         },
