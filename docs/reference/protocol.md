@@ -1,6 +1,9 @@
-# OpenCrew coordination protocol
+# Coordination protocol
 
-Implementation contract for the tracked coordination phase. The local mailbox is not an OS or account isolation boundary.
+The exact contract of OpenCrew's assignment, messaging and request tools. For
+a gentler introduction, start with the [README](../../README.md) and the
+`opencrew-manager` skill. The local mailbox is not an operating system or
+account isolation boundary.
 
 ## Assignment control
 
@@ -34,8 +37,8 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   If `action:"review"`, only the recorded manager may record
   review of a submitted current attempt. Require its exact `attempt_id`. Where
   a trusted adapter links it to a workflow task, only the workflow reports
-  actual case review/completion; this tool never approves the task. Session
-  Crew must be useful without the adapter or any other installed skill.
+  actual case review/completion; this tool never approves the task. OpenCrew
+  must be useful without the adapter or any other installed skill.
   `changes_requested` requires `text`. In the same transaction it supersedes
   the submitted attempt and creates the next revision for the same worker,
   whose task is the note followed by the task as last assigned, and sends it:
@@ -80,22 +83,15 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   like a blocked one, or close it. Both steps are outbox rows (`nudge`,
   `stall`) written with their mail in one transaction, so restarts and several
   OpenCode windows on one mailbox never repeat them; no schema change.
-- Loop options (plugin options in `opencode.json`): `stallAfterMs` (default
-  600000, 10 minutes; `0` turns the stall watch off) and `pollIntervalMs`
-  (default 2000), and `panelActions` (default `true`; `false` makes the
-  Desktop panel read-only, see [the OpenCrew panel](opencrew-panel.md)).
-  `requestDeadlineMs` (default 1800000, 30 minutes; `0` off) is when a
-  dispatch still missing answers wakes its sender once with what arrived.
-  `retentionDays` (default 30; `0` off) is how long delivered or failed mail,
-  finished conversations and ask replies are kept; the poller deletes older
-  ones in bounded batches every six hours, starting ten minutes after start,
-  and never mail that tracked assignments or requests still point to.
-  `organization`, `budgetCheckMs` and `budgetInterrupt` control goals, the
-  queue and budgets; see [goals, queue, schedules and budgets](opencrew-organization.md).
-  Retry backoff scales with the poll interval: the first retry
-  after five intervals, at most thirty times that apart. A native delivery that
-  does not answer within 60 s is retried with the same message ID, which the
-  native inbox reconciles instead of duplicating.
+- Plugin options that tune this loop (`stallAfterMs`, `pollIntervalMs`,
+  `requestDeadlineMs`, `retentionDays` and others) are listed in
+  [plugin options](../install.md#plugin-options). Retry backoff scales with
+  the poll interval: the first retry after five intervals, at most thirty
+  times that apart. A native delivery that does not answer within 60 s is
+  retried with the same message ID, which the native inbox reconciles
+  instead of duplicating. Old mail is deleted in bounded batches every six
+  hours, starting ten minutes after start, and never mail that tracked
+  assignments or requests still point to.
 - Distinguish outbox pending, native admitted, acknowledgement, blocked,
   submitted, generic manager review, superseded, and delivery failure. An idle
   session cannot prove any of those states. Terminal attempts and receipts are
@@ -143,6 +139,26 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   stored conversation. Read an existing conversation using `to` and its exact
   `conversation_id` without `text`. Sending new text to a closed conversation
   is an error rather than an implicit read of an old answer.
+
+## Delivery into OpenCode
+
+OpenCrew delivers mail by adding a synthetic message to the target session's
+native inbox.
+
+- Messages (`send`, `ask`, `converse`) and assignment reports use `steer`
+  delivery: the message becomes eligible at the next step boundary while the
+  target is working. This does not interrupt a running tool or model step.
+- Task assignments and first hire missions use `queue` delivery, so they keep
+  their order as next-turn input. Unknown future mail kinds stay queued.
+- Each mail maps to a fixed `msg_session_link_<sha256>` message ID. OpenCode
+  reconciles a retry with the same ID instead of adding a second message, so
+  retries across the admission and receipt window are safe. The ID prefix
+  keeps its old name on purpose (see [upgrading](../upgrading.md#names-that-did-not-change)).
+- Envelopes show the mail's creation time. Receipts distinguish inbox
+  admission from reading, running and finishing. The mailbox status
+  `delivered` and column `delivered_at` mean **admitted**, not read or done.
+
+The delivery policy lives in `src/messaging/delivery.js`.
 
 ## Safety and replay
 

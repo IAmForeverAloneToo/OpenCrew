@@ -1,5 +1,5 @@
 // Offline operator signer for the OpenCrew supervisor grant
-// (docs/opencrew-supervision-grant.md). A deliberately small standalone
+// (docs/reference/supervision.md). A deliberately small standalone
 // tool for a separate trusted machine/account that OpenCode cannot reach:
 // it reads no OpenCode state, profile or default paths, opens no mailbox or
 // database, provisions nothing, and has no network access at all.

@@ -1,47 +1,187 @@
+<div align="center">
+
 # OpenCrew
 
-OpenCrew is an OpenCode plugin that lets sessions message each other and lets a manager session hire persistent worker sessions, assign tracked work to them, and collect their results.
+**Hire, assign and review a crew of persistent OpenCode sessions.**
 
-This repository builds the plugin. The repository itself is **not** a plugin directory. Do not add it directly to OpenCode's plugin configuration.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node 24.20+](https://img.shields.io/badge/node-%E2%89%A5%2024.20-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![OpenCode plugin](https://img.shields.io/badge/OpenCode-plugin-111111)](https://opencode.ai/)
+[![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](docs/roadmap.md)
+
+[Install](#install) · [Quick start](#quick-start) · [Configuration](#configuration) · [Docs](docs/README.md)
+
+<img src="docs/images/hero.png" alt="A manager session in OpenCode Desktop with the OpenCrew panel open, showing three workers on tracked assignments" width="900">
+
+</div>
+
+OpenCrew is an OpenCode plugin that turns one session into a manager. It hires
+**workers**, which are ordinary top-level sessions that keep their context
+between tasks, hands them **tracked assignments**, and is woken only when a
+report, a blocker or a stall needs it. A **live side panel** in OpenCode
+Desktop shows the whole crew and lets you act on it with a click.
+
+## Features
+
+| | |
+| --- | --- |
+| 🧑‍💼 **Persistent workers** | Each worker is a real OpenCode session you can open and talk to. Choose its model and reasoning effort per worker. |
+| 📋 **Tracked assignments** | Every task has an ID, attempts, reports and a review. Accept, ask for changes, retry, or hand it to another worker. |
+| ⏰ **Stall watch** | A worker that goes quiet gets one reminder. If it stays quiet, the manager is told once. |
+| 🖥️ **Live panel** | Cards for every worker, a **Needs you** list, and buttons to hire, assign, review, stop and fire. It refreshes on its own and costs no tokens. |
+| 🎯 **Goals, queue and budgets** | Goals with sub-goals and progress, a work queue with repeating schedules, and dollar budgets per worker or crew. |
+| 💬 **Session messaging** | One-way mail, questions, conversations, broadcasts, and fan-out requests whose answers wake you once. |
+
+No npm dependencies, no install scripts, and nothing outside your own OpenCode
+profile. The mailbox is a local SQLite file.
 
 ## Install
 
-Close OpenCode, then run:
+You need **Node.js 24.20 or newer** and OpenCode Desktop or the OpenCode CLI.
+Close OpenCode first, then run:
 
-```powershell
-npx opencrew install
+```sh
+git clone https://github.com/IAmForeverAloneToo/OpenCrew.git
+cd OpenCrew
+node scripts/install.mjs
 ```
 
-From a clone of this repository, `node scripts/install.mjs` does the same with the code in the clone. Either way it builds the plugin, installs it with the `opencrew-manager` skill into your OpenCode profile, adds it to `opencode.json`, and backs up anything it replaces. The same command upgrades an existing install, including one made under the earlier `opencode-session-link` name, and keeps your mailbox. See [installing OpenCrew](docs/install.md) for details, `status`, `uninstall` and turning review runs on.
+The installer builds the plugin, copies it and the `opencrew-manager` skill
+into your OpenCode profile, adds it to `opencode.json`, and backs up anything
+it replaces. Run the same command again to upgrade.
 
-## What it does
+| Command | What it does |
+| --- | --- |
+| `node scripts/install.mjs --dry-run` | Shows what it would change, without changing anything |
+| `node scripts/install.mjs status` | Installed version, config entry and mailbox in use |
+| `node scripts/install.mjs uninstall` | Removes the plugin and skill; keeps your mailbox |
 
-OpenCrew provides persistent worker sessions, manager-only worker controls, tracked assignments, goals, a work queue with schedules, dollar budgets (see [goals, queue, schedules and budgets](docs/opencrew-organization.md)), async reply collection, and a live Desktop panel to watch and direct the crew (see [the OpenCrew panel](docs/opencrew-panel.md)). The plugin ID is `opencrew` and its tools use `opencrew_*` names. Installs made under the earlier `opencode-session-link` name can upgrade in place: see [upgrading from opencode-session-link](docs/opencrew-rename-upgrade.md).
+> [!NOTE]
+> Coming from `opencode-session-link`? The same command upgrades it in place
+> and keeps your workers and mail. See [upgrading](docs/upgrading.md).
 
-To only build the package, run `node scripts/build-opencrew.mjs <new-output-directory>`. See the [coordination contract](docs/opencrew-protocol.md). The standalone `skills/opencrew-manager` directory is usable without other skills.
+Full details are in the [install guide](docs/install.md).
+
+## Quick start
+
+1. Start OpenCode and open a session in your project. This session is the manager.
+2. Tell it what you want done:
+
+   ```text
+   Load the opencrew-manager skill. Hire a "tester" to add tests for src/notes.js
+   and a "docs" worker to document every endpoint in README.md, then assign
+   each of them their task.
+   ```
+
+3. Open the panel: **OpenCrew** in the side panel's New tab list, or
+   **OpenCrew: open panel** in the command palette.
+4. When a worker submits, its card moves to **Needs you**. Read the report,
+   then **Accept** or **Ask for changes**, from the panel or by telling the
+   manager.
+
+<p align="center">
+  <img src="docs/images/review.png" alt="A worker card in the OpenCrew panel showing a report ready for review with Accept and Ask for changes buttons" width="640">
+</p>
+
+<details>
+<summary><b>The tools behind it</b></summary>
+
+<br>
+
+| Area | Tools |
+| --- | --- |
+| Crew | `opencrew_hire`, `opencrew_workers`, `opencrew_set_model`, `opencrew_stop_worker`, `opencrew_fire` |
+| Assignments | `opencrew_assign`, `opencrew_assignments`, `opencrew_assignment`, `opencrew_report` |
+| Organization | `opencrew_goal`, `opencrew_queue`, `opencrew_budget` |
+| Messaging | `opencrew_send`, `opencrew_ask`, `opencrew_converse`, `opencrew_reply`, `opencrew_final`, `opencrew_broadcast`, `opencrew_list` |
+| Fan-out requests | `opencrew_dispatch`, `opencrew_answer`, `opencrew_collect` |
+| Review runs | `opencrew_run_start`, `opencrew_run`, `opencrew_runs` |
+
+The bundled `opencrew-manager` skill teaches a session how to use them. See
+the [coordination protocol](docs/reference/protocol.md) for the exact contract.
+
+</details>
+
+## Goals, queue and budgets
+
+Give work a purpose, let OpenCrew hand out a backlog to whoever is free, and
+cap what each worker spends.
+
+<p align="center">
+  <img src="docs/images/organization.png" alt="The Goals, Queue and Budgets sections of the OpenCrew panel" width="640">
+</p>
+
+See [goals, queue, schedules and budgets](docs/organization.md).
+
+## Configuration
+
+Options go on the OpenCrew entry in `opencode.json`. Keep the path the
+installer wrote and switch the entry to the object form:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "file:///home/you/.config/opencode/plugins/opencrew",
+      "options": { "stallAfterMs": 300000, "panelActions": true }
+    }
+  ]
+}
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `stallAfterMs` | `600000` (10 min) | Idle time before a worker is reminded, and again before the manager is told. `0` turns the stall watch off. |
+| `pollIntervalMs` | `2000` | How often the mailbox is checked for mail to deliver. |
+| `requestDeadlineMs` | `1800000` (30 min) | When a fan-out request still missing answers wakes its sender with what arrived. `0` is off. |
+| `retentionDays` | `30` | How long delivered mail and finished conversations are kept. Workers and assignments are always kept. `0` keeps everything. |
+| `panelActions` | `true` | `false` makes the panel read-only. |
+| `organization` | `true` | `false` turns off goals, the queue and budgets; `{ "budgets": false }` turns off one part. |
+| `budgetCheckMs` | `60000` | How often worker spend is read. |
+| `budgetInterrupt` | `false` | Also interrupt a worker's running turn when it reaches its budget. |
+| `hireDelegations` | none | Lets a trusted session hire for another manager. See [workers](docs/workers.md#hiring-for-another-manager). |
 
 ## Keeping token costs down
 
-Each model call re-reads the session's whole context, so cost grows with context size times the number of turns. Every OpenCrew message, assignment or report also starts a turn in the session that receives it. Two settings help most:
+Every message, assignment and report starts a model turn in the session that
+receives it, and each turn re-reads that session's whole context.
 
-- Keep manager sessions small. A manager that reads files and runs long shell commands itself pays for that context again on every worker report. The bundled skill tells managers to delegate that work.
-- Shed context earlier. Context managers usually act at a share of the model's context window, which on a large-window model can mean several hundred thousand tokens per call before anything is dropped. Lower the threshold:
-  - With OpenCode's built-in compaction, a larger `compaction.buffer` in `opencode.json` starts compaction sooner. For example, `"buffer": "75%"` compacts once a quarter of the window is used. See OpenCode's [compaction settings](https://opencode.ai/docs/compaction/).
-  - With [Magic Context](https://github.com/cortexkit/magic-context), which replaces built-in compaction, set `execute_threshold_tokens` in `magic-context.jsonc`, for example `{ "default": 150000 }`. Queued `ctx_reduce` drops wait for that threshold or a cache expiry, so in a long tool loop they otherwise wait until the percentage threshold (65% by default) is reached.
+- **Keep the manager small.** Let workers read files and run long commands, and ask them for short results.
+- **Shed context sooner.** With OpenCode's built-in compaction, raise `compaction.buffer`. With [Magic Context](https://github.com/cortexkit/magic-context), set `execute_threshold_tokens`, for example `{ "default": 150000 }`.
 
-  Each time context is shed, the prompt cache is rebuilt once, and summaries cost a model call. Pick the lowest cap at which those stay rare compared with ordinary turns.
+More in [keeping token costs down](docs/costs.md).
 
-## Requirements and tests
+## Documentation
 
-Node.js 24.20.0 or newer. No npm dependencies or install scripts.
+| Guide | |
+| --- | --- |
+| [Install](docs/install.md) | Install, upgrade, options, uninstall and going back |
+| [Upgrading from opencode-session-link](docs/upgrading.md) | What was renamed and what carries over |
+| [The OpenCrew panel](docs/panel.md) | What the panel shows and what each button does |
+| [Workers](docs/workers.md) | Hiring, placement, models and delegation |
+| [Goals, queue and budgets](docs/organization.md) | Organizing work across the crew |
+| [Token costs](docs/costs.md) | Where the spend goes and how to cut it |
+| [Development](docs/development.md) | Building, testing and the repository layout |
+| [Reference](docs/README.md#reference) | Protocol, review runs and panel RPC contracts |
 
-```powershell
-npm test
-npm run test:coverage
+## Status
+
+OpenCrew is **pre-alpha**. The hire, assign and review loop is covered by
+end-to-end tests against a simulated OpenCode host, and the panel has been
+used in OpenCode Desktop 2.2.5. Next up is real multi-worker use. See the
+[roadmap](docs/roadmap.md).
+
+## Development
+
+```sh
+npm test                 # the whole suite
+npm run test:coverage    # with coverage
+node scripts/build-opencrew.mjs <new-output-directory>   # build without installing
 ```
 
-Tests use only synthetic local fixtures under a unique directory in the per-user temp folder. A few native-harness tests need Windows and are skipped or fail elsewhere.
+Tests use only synthetic fixtures in a temp folder. A few native-host checks
+need Windows. See [development](docs/development.md).
 
 ## License
 
-MIT
+[MIT](LICENSE)

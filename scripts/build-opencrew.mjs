@@ -32,7 +32,7 @@ export function buildOpenCrew(destination, { coreOnly = false, supervisionStage 
   const entries = new Map([
     ['index.js', Buffer.from('export { default, setup, server } from "./dist/index.js";\n')],
     ['LICENSE', readFileSync(join(root, 'LICENSE'))],
-    ['README.md', readFileSync(join(root, 'docs', 'opencrew-package.md'))],
+    ['README.md', readFileSync(join(root, 'docs', 'plugin-readme.md'))],
     ['package.json', json({
       name: 'opencrew', version: pkgVersion, type: 'module', license: 'MIT',
       description: 'OpenCrew: persistent workers and cross-session coordination for OpenCode',

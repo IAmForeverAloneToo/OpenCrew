@@ -18,7 +18,7 @@
     "src/messaging",
     "skills/opencrew-manager",
     "docs/install.md",
-    "docs/opencrew-package.md",
+    "docs/plugin-readme.md",
     "CHANGELOG.md"
   ],
   "scripts": {

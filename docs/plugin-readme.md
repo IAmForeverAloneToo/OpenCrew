@@ -8,10 +8,10 @@ The plugin ID is `opencrew`; the tools use `opencrew_*`.
 ## Install
 
 This folder is a built plugin. Install, upgrade and remove it with
-`npx opencrew install` (or `node scripts/install.mjs` in a clone of the
-OpenCrew repository) rather than by copying it by hand. The installer also copies the `opencrew-manager` skill,
-updates `opencode.json`, and keeps a backup of everything it replaces. See
-`docs/install.md` in the source repository.
+`node scripts/install.mjs` in a clone of the OpenCrew repository rather than
+by copying it by hand. The installer also copies the `opencrew-manager`
+skill, updates `opencode.json`, and keeps a backup of everything it replaces.
+See `docs/install.md` in the repository.
 
 Keep `opencrew-manifest.json` with the package files. OpenCrew checks every
 packaged file against it when OpenCode starts and refuses to run from a
@@ -41,8 +41,8 @@ sending messages. Use `opencrew_run` to read or explicitly advance it,
 and `opencrew_runs` to find past runs. A run with uncertain admission
 needs attention and is not replayed. Ready for decision is not acceptance.
 
-New run work starts paused. `npx opencrew runs resume` turns it
-on and `runs pause` stops new run work, not assignments already committed.
+New run work starts paused. `node scripts/install.mjs runs resume` turns
+it on and `runs pause` stops new run work, not assignments already committed.
 
 ## Boundaries
 

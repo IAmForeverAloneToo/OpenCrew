@@ -34,6 +34,8 @@ screenshots/
 *.gif
 *.webp
 *.mp4
+# ...except the reviewed images the docs use
+!docs/images/*.png
 
 # Secrets and credentials
 .env

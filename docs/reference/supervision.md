@@ -1,4 +1,39 @@
-# Supervisor grant contract
+# Automatic run supervision
+
+> [!IMPORTANT]
+> Not part of the installed plugin. The supervisor code is kept in the
+> repository but no normal build wires it in. Review runs are advanced by
+> their manager.
+
+The supervisor can move one [review run](review-runs.md) of one exact manager
+forward without a model turn: once all three author outputs are confirmed it
+dispatches the fixed review round, and once three reviews are confirmed it
+marks the run **ready for decision**. It never approves, replaces, cancels or
+starts runs.
+
+- It acts on assignment attempts, exact report proofs and native admission
+  receipts, not on transcripts, idle status or what workers say in chat.
+- A shared SQLite claim allows at most one automatic action per run and phase
+  across timers and restarts. A lost or expired claim is never reissued; the
+  manager can still reconcile by hand. A missing or inconsistent receipt, a
+  partial dispatch, a closed attempt, a reported block or a changed author
+  proof stops it and needs manual attention.
+- It records stalls, blocked or uncertain cases and ready-for-decision events
+  as passive notices, without copies for repeated observations. Notices show
+  as read-only history in the Runs view and never wake the manager.
+- Pausing stops new automatic dispatch, not work already committed.
+
+`node scripts/build-opencrew.mjs <new-output-directory> --supervision-stage`
+builds a separate development package with a stage supervisor that only runs
+against a dedicated synthetic `crew-supervisor-*` mailbox and an explicit
+opt-in file. `test/messaging/run-supervisor.test.js` covers concurrent
+supervisors, a crash after claiming work, stale proofs, admission failures and
+deduplication after reopen.
+
+The signed-grant supervisor in `src/messaging/supervision/production-host.js`
+is the intended release path. Its grant format follows.
+
+## Supervisor grant
 
 A supervisor grant authorizes the fixed review round for one run. It does not
 start the author round, choose new workers, approve work, or grant tool access.

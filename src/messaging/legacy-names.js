@@ -2,7 +2,7 @@
 //
 // Everything that still has to recognise an older install reads its old name
 // from this module, so the compatibility surface stays in one place. Nothing
-// new is ever written under these names. See docs/opencrew-rename-upgrade.md.
+// new is ever written under these names. See docs/upgrading.md.
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -55,7 +55,7 @@ export function defaultDataDirName(parent) {
   const current = hasMailbox(DATA_DIR_NAME), legacy = hasMailbox(LEGACY_DATA_DIR_NAME);
   if (current && legacy) {
     throw new Error(`OpenCrew found a mailbox in both ${join(parent, DATA_DIR_NAME)} and ${join(parent, LEGACY_DATA_DIR_NAME)}. ` +
-      'Keep only the one you use (see docs/opencrew-rename-upgrade.md). Nothing was opened, moved or deleted.');
+      'Keep only the one you use (see docs/upgrading.md). Nothing was opened, moved or deleted.');
   }
   if (current) return DATA_DIR_NAME;
   if (legacy) return LEGACY_DATA_DIR_NAME;

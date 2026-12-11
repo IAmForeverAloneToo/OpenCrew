@@ -1,8 +1,10 @@
-# OpenCrew 0.4 run contract
+# Review runs
 
-The first run type is a cross-review of 2 to 6 workers' text. It is generic local
-coordination, not a case workflow or a human approval mechanism. No daemon,
-auto-retry, schedule, live-source connector, or automatic cross-project work.
+A review run is a fixed cross-review of 2 to 6 workers' text: each worker
+writes an output, then each reviews another's. It is local coordination, not a
+human approval mechanism. Runs have no daemon, no automatic retry and no
+cross-project work. They start paused on a new mailbox; see
+[review runs](../install.md#review-runs) in the install guide to turn them on.
 
 ## Interfaces
 
@@ -79,7 +81,7 @@ node scripts/install.mjs runs resume
 node scripts/install.mjs runs pause
 ```
 
-For a synthetic development mailbox, point the development operator script at
+For a synthetic development mailbox, point the development script at
 the existing mailbox directory, not a database file:
 
 ```text
@@ -102,10 +104,8 @@ assignments, reports, reviews and closures still work. If pause interrupts an
 advance after it claims but before it creates the assignment receipt, the
 claim remains unresolved and is not automatically retried.
 
-Run pause is a same-mailbox compatibility mode, not a schema downgrade. Never
-launch old unguarded development bytes on the same mailbox. The operator script
-and existing startup guard are limited to stage fixtures. No installer or live
-upgrade path is added.
+Run pause is a same-mailbox mode, not a schema downgrade. The development
+script above only accepts synthetic fixture mailboxes.
 
 ## Review proof and read projections
 
@@ -145,5 +145,5 @@ Restart qualification uses an isolated SQLite mailbox, real child-process
 boundaries and exact durable counts. A staged Desktop plugin tests native
 activation/GUI-RPC; it does not restart the current Desktop process.
 
-The frozen 0.5 automatic supervisor only drives three-worker runs; other
-sizes are advanced by the manager.
+Runs are advanced by the manager. The unwired automatic supervisor described
+in [supervision](supervision.md) only handles three-worker runs.

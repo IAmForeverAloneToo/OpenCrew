@@ -2,7 +2,7 @@
 
 OpenCrew was previously published as `opencode-session-link` (also called
 Session Link and Session Crew). Every public name now uses OpenCrew. An
-existing install keeps its workers, assignments, runs and permits: the
+existing install keeps its workers, assignments, runs and mail: the
 mailbox is reused in place and no data is copied.
 
 ## What changed

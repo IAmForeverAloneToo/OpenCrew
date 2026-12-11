@@ -59,7 +59,7 @@ test('no profile ships production grant code or the offline signer', t => {
 test('a new core helper cannot enter a package without a package-boundary review', async t => {
   const home = fixture(t), clone = join(home, 'source'), scripts = join(clone, 'scripts');
   mkdirSync(scripts, { recursive: true });
-  for (const file of ['package.json', 'LICENSE', 'docs/opencrew-package.md', 'scripts/build-opencrew.mjs', 'src/messaging']) {
+  for (const file of ['package.json', 'LICENSE', 'docs/plugin-readme.md', 'scripts/build-opencrew.mjs', 'src/messaging']) {
     cpSync(new URL(`../../${file}`, import.meta.url), join(clone, file), { recursive: true });
   }
   const { buildOpenCrew: build } = await import(pathToFileURL(join(scripts, 'build-opencrew.mjs')).href);

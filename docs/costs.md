@@ -1,0 +1,50 @@
+# Keeping token costs down
+
+Each model call re-reads the session's whole context, so cost grows with
+**context size × number of turns**. OpenCrew adds turns: every message,
+assignment and report starts a turn in the session that receives it. Most of
+the spend therefore comes from big contexts being woken often, not from the
+plugin's own text.
+
+## Keep manager sessions small
+
+A manager that reads files and runs long shell commands itself pays for that
+context again on every worker report.
+
+- Let workers or native subagents do searching, file reading and long command
+  output, and ask them for short results.
+- Do one-off jobs (a quick search, one edit) yourself or with a native
+  subagent. Hire a worker only when it will get more work later.
+- Don't poll. After assigning, end the turn; OpenCrew wakes the manager when
+  there is news.
+- Skip acknowledgements, thanks and progress pings. Each one is a turn.
+
+The bundled `opencrew-manager` skill already tells managers all of this.
+
+## Shed context earlier
+
+Context managers usually act at a share of the model's context window. On a
+large-window model that can mean several hundred thousand tokens per call
+before anything is dropped. Lower the threshold:
+
+- **OpenCode's built-in compaction:** a larger `compaction.buffer` in
+  `opencode.json` starts compaction sooner. For example, `"buffer": "75%"`
+  compacts once a quarter of the window is used. See OpenCode's
+  [compaction settings](https://opencode.ai/docs/compaction/).
+- **[Magic Context](https://github.com/cortexkit/magic-context)**, which
+  replaces built-in compaction: set `execute_threshold_tokens` in
+  `magic-context.jsonc`, for example `{ "default": 150000 }`. Queued
+  `ctx_reduce` drops wait for that threshold or a cache expiry, so in a long
+  tool loop they otherwise wait until the percentage threshold (65% by
+  default) is reached.
+
+Each time context is shed, the prompt cache is rebuilt once, and summaries
+cost a model call. Pick the lowest cap at which those stay rare compared with
+ordinary turns.
+
+## Cap the spend
+
+Dollar budgets per worker or for the whole crew stop new work from being
+handed out once a limit is reached. See
+[budgets](organization.md#budgets). A cheaper model for routine workers also
+helps: see [models and reasoning effort](workers.md#models-and-reasoning-effort).

@@ -406,7 +406,7 @@ async function setup(context, attachSupervision) {
   // A pre-rename copy loaded in the same host would register a second set of
   // tools and a second poller on the same mailbox. Stay inert instead.
   if (globalThis[LEGACY_POLLERS_GLOBAL] instanceof Map) {
-    log(`setup() found the older ${LEGACY_PLUGIN_ID} plugin loaded in this host; OpenCrew stays inert. Remove the old plugin entry (docs/opencrew-rename-upgrade.md).`);
+    log(`setup() found the older ${LEGACY_PLUGIN_ID} plugin loaded in this host; OpenCrew stays inert. Remove the old plugin entry (docs/upgrading.md).`);
     return async () => {};
   }
   const instanceTag = `v2:${normDir(context.location?.directory ?? "").slice(-40)}`;

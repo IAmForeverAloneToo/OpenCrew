@@ -1,65 +1,94 @@
 # Installing OpenCrew
 
 OpenCrew installs into your own OpenCode profile with one command. The same
-command upgrades an existing OpenCrew install or one made under the earlier
+command upgrades an existing OpenCrew install, or one made under the earlier
 `opencode-session-link` name.
+
+- [What you need](#what-you-need)
+- [Install or upgrade](#install-or-upgrade)
+- [Check that it works](#check-that-it-works)
+- [Plugin options](#plugin-options)
+- [Review runs](#review-runs)
+- [Uninstall](#uninstall)
+- [Going back to a previous install](#going-back-to-a-previous-install)
+- [Custom locations](#custom-locations)
 
 ## What you need
 
 - Node.js 24.20 or newer (`node --version`).
 - OpenCode Desktop or the OpenCode CLI, closed while you install.
+- A clone of this repository.
 
 ## Install or upgrade
 
-Close OpenCode (Desktop, TUI and any `opencode serve`). Then run:
+Close OpenCode (Desktop, TUI and any `opencode serve`). Then, in the
+repository:
 
-```powershell
-npx opencrew install
+```sh
+node scripts/install.mjs
 ```
 
 To see what it would do first, without changing anything:
 
-```powershell
-npx opencrew install --dry-run
+```sh
+node scripts/install.mjs --dry-run
 ```
 
-`npx opencrew@0.7.0 install` installs that exact version. Every command in this
-guide also works from a clone of the repository as `node scripts/install.mjs`
-in place of `npx opencrew`, which installs the code in that clone.
+> [!NOTE]
+> An npm package (`npx opencrew install`) is prepared but not published yet.
+> Until it is, install from a clone as shown here.
 
-Do not add `opencrew` to the `plugins` list in `opencode.json` yourself. The
-npm package is the installer, not the plugin; the installer writes the right
-entry.
+Do not add the repository, or `opencrew`, to the `plugins` list in
+`opencode.json` yourself. The installer builds the plugin and writes the
+right entry.
 
 The installer:
 
-1. Builds the plugin from the package (or clone) and puts it in
-   `~/.config/opencode/plugins/opencrew` (on Windows,
-   `%USERPROFILE%\.config\opencode\plugins\opencrew`).
+1. Builds the plugin and puts it in `~/.config/opencode/plugins/opencrew`
+   (on Windows, `%USERPROFILE%\.config\opencode\plugins\opencrew`).
 2. Copies the `opencrew-manager` skill to
-   `~/.config/opencode/skills/opencrew-manager/SKILL.md`.
+   `~/.config/opencode/skills/opencrew-manager/`.
 3. Adds the plugin to the `plugins` list in `opencode.json` or
    `opencode.jsonc`, or creates `opencode.json` if you have no config.
-   Comments, other plugins and other settings are kept as they are. An OpenCrew
-   or opencode-session-link entry under the older `plugin` key is moved to
-   `plugins`, with its options.
+   Comments, other plugins and other settings are kept as they are. An
+   OpenCrew or opencode-session-link entry under the older `plugin` key is
+   moved to `plugins`, with its options.
 4. Uses your mailbox where it is: `~/.local/share/opencode/opencrew`, or the
    older `session-link` folder if that is the one with `mailbox.db`. A fresh
    install creates the mailbox the first time OpenCode starts.
 
 Before it replaces anything it moves the old copy to
-`~/.config/opencode/opencrew-backups/<date-time>/`: the previous plugin folder,
-the previous skill, the config file and a copy of the mailbox. Nothing is
-deleted. `install-record.json` in that folder lists what was moved.
+`~/.config/opencode/opencrew-backups/<date-time>/`: the previous plugin
+folder, the previous skill, the config file and a copy of the mailbox.
+Nothing is deleted. `install-record.json` in that folder lists what was moved.
 
 The installer stops if OpenCode is still running, because OpenCode loads
 plugins only when it starts and keeps the mailbox open. `--force` skips that
 check.
 
+Upgrading from `opencode-session-link` uses the same command. It also points
+the old plugin entry at OpenCrew with its options kept, renames
+`session_link_*` tool names and the old skill name in the config file, and
+moves the old plugin and skill folders to the backup folder so only one copy
+loads. See [upgrading from opencode-session-link](upgrading.md).
+
+## Check that it works
+
+1. Start OpenCode and open a session in any project.
+2. Ask it: "Call opencrew_workers." It should answer with an empty roster (or
+   your existing workers).
+3. Open the **OpenCrew** panel from the side panel's New tab list or the
+   command palette.
+4. `node scripts/install.mjs status` shows the installed version, the config
+   entry and which mailbox is in use.
+
+If OpenCrew does not load, its log is `opencrew.log` in the mailbox folder.
+
 ## Plugin options
 
-The installer adds OpenCrew as a plain path. To set options, change that entry
-to the object form OpenCode 2 reads, keeping the path the installer wrote:
+The installer adds OpenCrew as a plain path. To set options, change that
+entry to the object form OpenCode 2 reads, keeping the path the installer
+wrote:
 
 ```jsonc
 {
@@ -69,55 +98,42 @@ to the object form OpenCode 2 reads, keeping the path the installer wrote:
 }
 ```
 
-Options in a `{ "package", "options" }` entry under the older `plugin` key are
-not read. Running the installer again keeps the options and the object form.
+Options in a `{ "package", "options" }` entry under the older `plugin` key
+are not read. Running the installer again keeps the options and the object
+form. Invalid values fall back to the default instead of stopping OpenCrew.
 
-## Upgrading from opencode-session-link
-
-Run the same command. It also:
-
-- points your existing `opencode-session-link` plugin entry at OpenCrew and
-  keeps its options, such as `hireDelegations`,
-- renames `session_link_*` tool names and the `session-link-manager` skill name
-  wherever they appear in the config file,
-- moves the old plugin and skill folders to the backup folder, so only one
-  copy loads.
-
-Workers, assignments and mail carry over because the mailbox is reused in
-place. Rename tool names yourself in any other place you wrote them, such as
-custom prompts. See [upgrading from opencode-session-link](opencrew-rename-upgrade.md)
-for the full list of renamed names.
-
-## Check that it works
-
-1. Start OpenCode and open a session in any project.
-2. Ask it: "Call opencrew_workers." It should answer with an empty roster (or
-   your existing workers).
-3. Open the **OpenCrew** panel from the side panel menu or command palette.
-4. `npx opencrew status` shows the installed version, the config
-   entry and which mailbox is in use.
-
-If OpenCrew does not load, its log is `opencrew.log` in the mailbox folder.
+| Option | Default | What it does |
+| --- | --- | --- |
+| `stallAfterMs` | `600000` (10 min) | Idle time after a task or report before the worker gets one reminder, and again before its manager is told. `0` turns the stall watch off. |
+| `pollIntervalMs` | `2000` | How often the mailbox is checked for mail to deliver. Retry backoff scales with it. |
+| `requestDeadlineMs` | `1800000` (30 min) | When a dispatch still missing answers wakes its sender once with what arrived. `0` is off. |
+| `retentionDays` | `30` | How long delivered or failed mail, finished conversations and ask answers are kept. Workers, assignments and anything they still point to are kept. `0` keeps everything. |
+| `panelActions` | `true` | `false` makes the [panel](panel.md) read-only. |
+| `organization` | `true` | `false` turns off goals, the queue and budgets. An object such as `{ "budgets": false }` turns off one part. |
+| `budgetCheckMs` | `60000` | How often worker spend is read. |
+| `budgetInterrupt` | `false` | Also interrupt a worker's running turn when it reaches its budget. |
+| `hireDelegations` | none | Lets a trusted session hire for another manager. See [hiring for another manager](workers.md#hiring-for-another-manager). |
 
 ## Review runs
 
-The fixed three-author review runs (`opencrew_run_start`, `opencrew_run`)
-start paused on a new mailbox. Hiring, assignments and messages are not
-affected. To turn runs on or off:
+The fixed cross-review runs (`opencrew_run_start`, `opencrew_run`) start
+paused on a new mailbox. Hiring, assignments and messages are not affected.
+To turn runs on or off:
 
-```powershell
-npx opencrew runs status
-npx opencrew runs resume
-npx opencrew runs pause
+```sh
+node scripts/install.mjs runs status
+node scripts/install.mjs runs resume
+node scripts/install.mjs runs pause
 ```
 
 This works while OpenCode is running. OpenCode must have started once with
-OpenCrew installed so that the mailbox exists.
+OpenCrew installed so that the mailbox exists. See
+[review runs](reference/review-runs.md).
 
 ## Uninstall
 
-```powershell
-npx opencrew uninstall
+```sh
+node scripts/install.mjs uninstall
 ```
 
 This removes the plugin entry from the config and moves the plugin and skill

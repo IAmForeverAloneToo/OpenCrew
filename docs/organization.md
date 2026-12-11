@@ -1,8 +1,11 @@
 # Goals, queue, schedules and budgets
 
-These ship in the normal install and are on by default. Each manager has its
-own goals, queue and budgets; a worker that manages its own crew has its own
-too.
+These ship in the normal install and are on by default. In the
+[panel](panel.md) they appear below the crew as **Goals**, **Queue** and
+**Budgets**. Each manager has its own goals, queue and budgets; a worker
+that manages its own crew has its own too.
+
+![Goals, queue and budgets in the OpenCrew panel](images/organization.png)
 
 ## Goals
 
@@ -88,7 +91,7 @@ worker counts as earlier.
 
 ## Options
 
-In the plugin options of `opencode.json`:
+In the [plugin options](install.md#plugin-options) of `opencode.json`:
 
 | Option | Default | Effect |
 | --- | --- | --- |

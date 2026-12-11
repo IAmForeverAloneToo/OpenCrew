@@ -2,8 +2,10 @@
 
 The OpenCrew panel is a side panel in OpenCode Desktop. Open it from the
 side panel's New tab list (**OpenCrew**, with a checklist icon next to Review,
-Browser and Terminal) or the command palette (**OpenCrew: open panel**). It shows the crew of the session you are looking at and lets you act
-on it.
+Browser and Terminal) or the command palette (**OpenCrew: open panel**). It
+shows the crew of the session you are looking at and lets you act on it.
+
+![The OpenCrew panel with a report ready for review](images/review.png)
 
 ## What it shows
 
@@ -31,7 +33,7 @@ their progress, **Queue** shows tasks waiting for a free worker, failed tasks
 and schedules, and **Budgets** shows the crew budget, the per-worker default
 and each worker's own budget. A crew budget also shows as a chip next to the
 worker counts. See [goals, queue, schedules and
-budgets](opencrew-organization.md).
+budgets](organization.md).
 
 The **Runs** tab lists review runs recorded by the run controller.
 
@@ -102,40 +104,5 @@ A reply that arrives late for the previous session is dropped. While you type
 in a form, updates are held so the text box keeps its focus; they show as soon
 as the form closes.
 
-## RPC contract
-
-`opencrew.crew-panel` keeps `crewState`, `crewWorkPage` and `crewRunPage`
-unchanged (see [run panel](opencrew-run-panel.md)) and adds:
-
-| Method | Input | Reply |
-| --- | --- | --- |
-| `crewOverview` | `{manager, retired?}` | `{status:"ok", actions, now, counts, workers, more, notes}` |
-| `crewAct` | `{manager, action, requestID, ...}` | `{status:"ok"|"error", action, message, summary?}` |
-
-A worker is `{sessionID, name, role, state, retired, hiredAt, busySince,
-idleSince, model, task, reply}`. `task` is `null` or `{assignmentID, attemptID,
-revision, status, workState, admission, phase, needs, summary, createdAt,
-updatedAt, admittedAt, nudgedAt, stalledAt, canRetry, canHandOff, canClose,
-canReview}`. `reply` is `null` or `{kind: "report"|"message", state, excerpt,
-at}`. Text fields are one line: `summary` at most 140 characters, `role` 120,
-`excerpt` 240.
-
-`crewAct` actions and their fields: `hire` (`name`, `text`, optional `role`,
-`model`), `assign` (`worker`, `text`), `retry` (`worker`, `attemptID`,
-`text`), `handoff` (`worker` = the new worker, `attemptID`, `reason`, optional
-`text`: without it the attempt's own task text is used, read only from that
-manager's attempts),
-`review` (`assignmentID`, `attemptID`, `decision` accepted or
-changes_requested, `text` required for changes), `close` (`assignmentID`,
-`attemptID`, optional `text`), `stop` and `fire` (`worker`). `worker` is
-always the exact session ID. `requestID` is 8 to 80 letters, digits, `-` or
-`_`, and becomes the tool call ID.
-
-The `changed` event's data is `{reason, at}`.
-
-The manager ID is checked the same way as the read methods: it must be a
-session at this plugin instance's location and project, otherwise the reply is
-`{status:"unavailable"}`. Plugin RPC carries no caller identity, so anyone who
-can call the local OpenCode server can call `crewAct` for a manager at this
-location, just as they could call the server's own session APIs. Set
-`panelActions: false` if that is not acceptable on a shared machine.
+Developers: the panel's RPC methods are described in the
+[panel RPC reference](reference/panel-rpc.md).

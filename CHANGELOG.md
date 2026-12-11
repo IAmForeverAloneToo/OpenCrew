@@ -3,9 +3,9 @@
 All notable changes to OpenCrew. Versions follow [semantic versioning](https://semver.org/);
 before 1.0 a minor version may change behavior.
 
-## 0.7.0 - 2026-12-11
+## 0.7.0 - unreleased
 
-First version published to npm.
+The first version to be published to npm.
 
 ### Added
 
@@ -25,6 +25,9 @@ First version published to npm.
   default and at most 5 (was 5 and 10), and check for the answer less often the
   longer they wait.
 - The build takes its version from `package.json`.
+- The README and docs are reorganized: guides in `docs/`, contracts in
+  `docs/reference/`, and stale release notes removed. `docs/upgrading.md`
+  replaces `docs/opencrew-rename-upgrade.md`.
 
 ### Fixed
 
