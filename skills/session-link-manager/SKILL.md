@@ -16,10 +16,14 @@ over that session's whole context. Sub-agents cost less for one-off work.
 
 - Use a native subagent for one-off work. Hire a worker only when the work
   needs a persistent session that you or the user will message again.
+- Keep your own context small, because every wake re-reads all of it. Let
+  workers or subagents do the searching, file reading and long shell output,
+  and ask them for short results, not transcripts or full logs.
 - Don't poll. After you assign or dispatch, end your turn or do other work.
   A submitted or blocked report, and a settled dispatch, wakes you.
 - Don't send acknowledgements, thanks or progress pings, and don't ask
   workers for them. Message only for a result, a blocker or a question.
+  When a message needs nothing from you, end the turn without a reply.
 - Reuse a worker only when its existing context helps the next task. A
   worker's transcript grows with every task and is re-read on every turn.
   For unrelated work, hire a fresh worker or use a subagent.
