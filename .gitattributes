@@ -1,0 +1,11 @@
+# The release builder copies these inputs verbatim. Preserve the qualified
+# bytes across Git clients, including on Windows with core.autocrlf enabled.
+src/messaging/*.js -text
+src/messaging/*.cjs -text
+src/messaging/supervision/*.js -text
+src/messaging/playbooks/*.js -text
+src/messaging/organization/*.js -text
+docs/session-crew-package.md -text
+docs/session-crew-supervision-release-package.md -text
+skills/session-link-manager/SKILL.md -text
+LICENSE -text

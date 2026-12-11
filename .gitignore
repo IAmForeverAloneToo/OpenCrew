@@ -1,0 +1,93 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+out/
+release/
+*.tgz
+*.zip
+
+# Test and coverage output
+coverage/
+.nyc_output/
+.test-tmp/
+*.lcov
+test-results/
+
+# Local databases and mailboxes
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.jsonl
+
+# Session exports, transcripts and screenshots from live trials
+exports/
+transcripts/
+pilots/
+screenshots/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.mp4
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+*.asc
+*.gpg
+secrets/
+credentials*.json
+allowed_signers
+*.ppk
+*.kdbx
+.npmrc
+.netrc
+.pgpass
+*.har
+
+# Logs and temp files
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.bak
+*.swp
+*~
+npm-debug.log*
+*.dmp
+*.heapsnapshot
+*.cpuprofile
+.cache/
+.eslintcache
+
+# Stray Windows absolute-path folders created by misconfigured tests
+C:*/
+C:\\*
+
+# Editor and OS files
+.vscode/
+.idea/
+*.code-workspace
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local OpenCode project config
+.opencode/
+
+# Local patches for an installed plugin copy
+patches/

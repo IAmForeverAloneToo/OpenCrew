@@ -1,0 +1,13 @@
+{
+  "name": "opencode-session-link",
+  "version": "0.2.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "Session Crew: persistent worker sessions, hiring and tracked assignments for OpenCode",
+  "engines": { "node": ">=24.20.0" },
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "test:coverage": "node scripts/run-tests.mjs --experimental-test-coverage"
+  },
+  "license": "MIT"
+}
