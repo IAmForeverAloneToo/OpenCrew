@@ -180,7 +180,9 @@ test('a fresh install builds the plugin, copies the skill, writes the config and
   assert.equal(report.version, JSON.parse(read(join(REPO, 'package.json'))).version);
   assert(existsSync(join(paths.pluginDir, 'opencrew-manifest.json')));
   assert.equal(JSON.parse(read(join(paths.pluginDir, 'opencrew-manifest.json'))).profile, 'release');
-  assert.equal(read(join(paths.skillDir, 'SKILL.md')), read(join(REPO, 'skills', 'opencrew-manager', 'SKILL.md')));
+  for (const name of ['SKILL.md', 'references/organization.md', 'references/review-runs.md']) {
+    assert.equal(read(join(paths.skillDir, name)), read(join(REPO, 'skills', 'opencrew-manager', name)), name);
+  }
   const config = join(paths.configRoot, 'opencode.json');
   assert.deepEqual(pluginEntries(paths, config), [pathToFileURL(paths.pluginDir).href]);
   assert.equal(plainValue(read(config)).$schema, 'https://opencode.ai/config.json');

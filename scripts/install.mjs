@@ -451,8 +451,9 @@ export function install({ home, env = process.env, dryRun = false, force = false
       saveRecord();
     }
     fs.renameSync(staging, paths.pluginDir);
-    fs.mkdirSync(paths.skillDir, { recursive: true });
-    fs.copyFileSync(path.join(paths.pluginDir, 'skills', SKILL_NAME, 'SKILL.md'), path.join(paths.skillDir, 'SKILL.md'));
+    // Copy the whole skill folder: SKILL.md links reference files beside it.
+    fs.mkdirSync(path.dirname(paths.skillDir), { recursive: true });
+    fs.cpSync(path.join(paths.pluginDir, 'skills', SKILL_NAME), paths.skillDir, { recursive: true });
     if (configText !== null) {
       fs.copyFileSync(configFile, path.join(backupDir, path.basename(configFile)));
       record.config = { file: configFile, backup: path.join(backupDir, path.basename(configFile)) };

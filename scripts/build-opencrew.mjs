@@ -12,6 +12,14 @@ const CORE_MODULES = Object.freeze(`assignments crew-board crew-overview crew-pa
   hire-policy legacy-names manager-controls organization peer-text release-profile requests run-mode server stage-mailbox standalone-hire
   store-utils worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
 
+// Relative paths of every file in a skill folder, sorted, with / separators.
+function skillFiles(directory, prefix = '') {
+  return readdirSync(join(directory, prefix), { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap(entry => entry.isDirectory() ? skillFiles(directory, `${prefix}${entry.name}/`)
+      : entry.isFile() ? [`${prefix}${entry.name}`] : []);
+}
+
 // Build a relocatable plugin from source. No downloads, edits to the installed
 // plugin, or dependence on previously installed dist files. Fail if the output
 // already exists; installation is an independent, native qualification gate.
@@ -57,7 +65,8 @@ export default { ...core, setup };
     const skill = join(root, 'skills', 'opencrew-manager', 'SKILL.md');
     if (!existsSync(gui) || !existsSync(skill)) throw new Error('Release sources are incomplete. Use --core-only for synthetic server qualification, not installation.');
     entries.set('gui-experimental.cjs', readFileSync(gui));
-    entries.set('skills/opencrew-manager/SKILL.md', readFileSync(skill));
+    // The whole skill folder ships: SKILL.md plus the reference files it links.
+    for (const name of skillFiles(dirname(skill))) entries.set(`skills/opencrew-manager/${name}`, readFileSync(join(dirname(skill), name)));
   }
   const manifest = { displayName: 'OpenCrew', pluginID: 'opencrew', version: pkgVersion, schemaVersion: 1, mailboxSchemaVersion: 2,
     profile: coreOnly ? 'core-qualification' : supervisionStage ? 'supervision-stage' : 'release',

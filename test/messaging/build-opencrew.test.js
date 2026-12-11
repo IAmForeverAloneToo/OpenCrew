@@ -108,6 +108,14 @@ test('release either contains both self-contained client assets or refuses incom
   assert.equal(meta.exports['./gui-experimental'], './gui-experimental.cjs');
   assert.deepEqual(readFileSync(join(target, 'gui-experimental.cjs')), readFileSync(gui));
   assert.deepEqual(readFileSync(join(target, 'skills/opencrew-manager/SKILL.md')), readFileSync(skill));
+  // Every reference file that SKILL.md links ships beside it.
+  const skillText = readFileSync(skill, 'utf8');
+  const linked = [...skillText.matchAll(/\]\((references\/[a-z-]+\.md)\)/g)].map(match => match[1]);
+  assert(linked.length >= 2, 'SKILL.md links its reference files');
+  for (const name of linked) {
+    assert.deepEqual(readFileSync(join(target, 'skills/opencrew-manager', name)), readFileSync(new URL(name, skill)), name);
+    assert(release.manifest.files.some(file => file.path === `skills/opencrew-manager/${name}`), `${name} is in the manifest`);
+  }
   assert.equal(meta.dependencies, undefined);
 
   const prior = process.env.OPENCREW_DATA_DIR;
@@ -123,7 +131,9 @@ test('release either contains both self-contained client assets or refuses incom
   try {
     const text = readFileSync(skill, 'utf8');
     assert.match(text, /^---\r?\nname: opencrew-manager\r?\n/);
-    const documented = [...text.matchAll(/`(opencrew_[a-z_]+)`/g)].map(match => match[1]).filter(name => name !== 'opencrew_');
+    // Tools named in SKILL.md or its reference files must all be registered.
+    const allText = [text, ...readdirSync(new URL('references/', skill)).map(name => readFileSync(new URL(`references/${name}`, skill), 'utf8'))].join('\n');
+    const documented = [...allText.matchAll(/`(opencrew_[a-z_]+)`/g)].map(match => match[1]).filter(name => name !== 'opencrew_');
     assert(new Set(documented).size >= 14);
     assert.equal(names.size, 25);
     for (const name of ["opencrew_goal", "opencrew_queue", "opencrew_budget"]) assert(names.has(name), name);
