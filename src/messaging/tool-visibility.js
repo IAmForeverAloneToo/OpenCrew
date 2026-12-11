@@ -47,6 +47,14 @@ export const TOOL_GROUPS = Object.freeze([
 
 export const BASE_TOOLS = BASE;
 
+// A worker that was not hired to lead a crew cannot hire (sub-crews.js), so
+// opencrew_hire is left out of its requests. Hire creates the worker row (and
+// a lead's crew_leads row) before the worker's first step, so this is decided
+// once and never changes for the session.
+const HIRE = 'opencrew_hire';
+const NO_HIRE_SQL = `SELECT 1 FROM workers WHERE session_id=?1
+  AND NOT EXISTS (SELECT 1 FROM crew_leads WHERE session_id=?1) LIMIT 1`;
+
 // "auto" (default) shows each session the tools it needs; "all" shows every
 // tool to every session, as earlier versions did. Unknown values mean "auto".
 export function readToolVisibility(options) {
@@ -74,6 +82,21 @@ export function createToolVisibility({ db, toolNames, mode = 'auto', log = () =>
     catch (e) { log(`tool group ${group.id} always shown: ${e?.message ?? e}`); queries.push({ group, stmt: null }); }
   }
   const unlocked = new Map(); // sessionID -> Set of group ids (only grows)
+  let noHireStmt = null;
+  try { noHireStmt = db.prepare(NO_HIRE_SQL); }
+  catch (e) { log(`opencrew_hire stays shown to workers: ${e?.message ?? e}`); }
+  const noHire = new Map(); // sessionID -> boolean, decided at the first step
+
+  function hidesHire(sessionID) {
+    if (!noHireStmt) return false;
+    if (!noHire.has(sessionID)) {
+      let hide = false;
+      try { hide = noHireStmt.get(sessionID) !== undefined; }
+      catch (e) { log(`opencrew_hire shown after a failed lookup: ${e?.message ?? e}`); }
+      noHire.set(sessionID, hide);
+    }
+    return noHire.get(sessionID);
+  }
 
   function groupsFor(sessionID) {
     let groups = unlocked.get(sessionID);
@@ -95,6 +118,7 @@ export function createToolVisibility({ db, toolNames, mode = 'auto', log = () =>
     const visible = new Set([...registered].filter(name => !gated.has(name)));
     const groups = groupsFor(String(sessionID ?? ''));
     for (const group of TOOL_GROUPS) if (groups.has(group.id)) for (const name of group.tools) visible.add(name);
+    if (hidesHire(String(sessionID ?? ''))) visible.delete(HIRE);
     return [...registered].filter(name => visible.has(name));
   }
 

@@ -89,6 +89,16 @@ transcript calls it.
   like a blocked one, or close it. Both steps are outbox rows (`nudge`,
   `stall`) written with their mail in one transaction, so restarts and several
   OpenCode windows on one mailbox never repeat them; no schema change.
+- Model failures: when OpenCode reports that an active worker's turn failed
+  (`session.execution.failed`: out of credits, a usage limit, an unknown
+  model, a provider outage), the worker cannot continue and a reminder would
+  fail the same way. Its open tracked attempts are stalled at once with reason
+  `model-error` and the provider's error, with no reminder. With no open
+  tracked work (a hire mission or a message failed), the manager gets one
+  `[opencrew] WORKER FAILED` notice instead. Table `worker_failures` records
+  the failure once across instances; the worker's next successful turn clears
+  it, so a later failure is reported again. Without the event, the stall watch
+  still reads a failed last turn from the session and skips the reminder.
 - Plugin options that tune this loop (`stallAfterMs`, `pollIntervalMs`,
   `requestDeadlineMs`, `retentionDays` and others) are listed in
   [plugin options](../install.md#plugin-options). Retry backoff scales with

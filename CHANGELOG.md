@@ -51,7 +51,27 @@ The first version to be published to npm.
   the budget warning says so. The panel and roster show each worker's tier.
   See [model tiers](docs/workers.md#model-tiers).
 
+- A worker whose model call fails (out of credits, a usage limit, an unknown
+  or unavailable model, a provider outage) is reported to its manager at once
+  with the provider's error. Open tracked work becomes a `STALLED ASSIGNMENT`
+  with no reminder to the broken worker; a failed hire mission or message
+  gives one `WORKER FAILED` notice. Before, the manager heard nothing for two
+  stall windows and then read that the worker had gone idle, and a failed
+  mission was never reported.
+- The manager skill has a new reference file, `references/routing.md`, for
+  model tiers, budget step-downs and what to do when a model fails.
+
 ### Changed
+
+- The manager skill is shorter (3,851 characters, from 4,495). The core keeps
+  hiring, assigning, reviews, stalls and failures; tiers, sub-crews, notes,
+  goals, the queue, budgets and review runs are read from reference files
+  only when a job needs them. It now says to keep the mission to one line and
+  put the work in `opencrew_assign`.
+- A hire whose mission is longer than 400 characters says that the mission is
+  untracked and that work it needs back goes through `opencrew_assign`.
+- A worker that was not hired to lead a crew no longer sees `opencrew_hire`,
+  which it could not use. This shortens every model request of such workers.
 
 - A worker can hire only if it was hired as a lead with `team_size`. Before,
   any worker could hire without limits.
@@ -75,6 +95,10 @@ The first version to be published to npm.
 
 ### Fixed
 
+- Firing a worker reads its spend, and its crew's, one last time. Budgets read
+  only active workers, so spend after the last budget check (up to
+  `budgetCheckMs`, a minute by default) was never counted for a fired worker
+  and a crew budget came out low.
 - Mail that OpenCode admitted while the mailbox could not record it (for example
   a busy database) is recorded later instead of being delivered a second time.
 - A failed rollback in the review-run supervisor no longer hides the error that

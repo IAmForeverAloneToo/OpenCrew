@@ -313,6 +313,13 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
     if (info && info.cost != null && Number.isFinite(cost)) observe(worker, cost);
   }
 
+  // Workers being retired: read their spend one last time. The budget check
+  // only reads active workers, so spend between its last read and the fire
+  // would otherwise never count.
+  async function observeWorkers(ids) {
+    for (const id of ids) await observeWorker(id);
+  }
+
   // A worker and its own crew, at every depth.
   async function observeTree(worker) {
     await observeWorker(worker);
@@ -1055,6 +1062,6 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   });
 
   return Object.freeze({
-    config, tools, tick, pump, checkBudgets, overview, wrapAssign, wrapHire, budgetBlock, budgetPressure, observe,
+    config, tools, tick, pump, checkBudgets, overview, wrapAssign, wrapHire, budgetBlock, budgetPressure, observe, observeWorkers,
   });
 }

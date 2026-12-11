@@ -266,3 +266,18 @@ test('a parent goal counts the work of its sub-goals at any depth, but not of dr
   assert.deepEqual(await progress(), { Launch: 3, Docs: 2, 'API docs': 1 });
   assert.match(await call(host, 'opencrew_goal', { action: 'list' }), new RegExp(`- ${root} \\[active\\] Launch: 0/3 done, 3 queued`));
 });
+
+test('firing reads the spend of the worker and its crew one last time, so a crew budget counts it', async t => {
+  // A long check interval: only the fire itself can read the final spend.
+  const { host } = await setup(t, { workerBrain: () => silentWorker(), options: { budgetCheckMs: 3_600_000 } });
+  await call(host, 'opencrew_budget', { action: 'set', scope: 'crew', limit_usd: 10, period: 'total' });
+  const lead = /\((ses_worker\d+),/.exec(await call(host, 'opencrew_hire', { name: 'lead', mission: 'You lead.', team_size: 1 }))?.[1];
+  const sub = /\((ses_worker\d+),/.exec(await call(host, 'opencrew_hire', { name: 'sub', mission: 'You help.' }, lead))?.[1];
+  assert(lead && sub);
+  host.session(lead).info.cost = 1.25;
+  host.session(sub).info.cost = 0.5;
+  assert.match(await call(host, 'opencrew_fire', { worker: 'lead' }), /retired/);
+  assert.equal(host.row('SELECT cost FROM org_cost_seen WHERE worker_session=?', lead)?.cost, 1.25);
+  assert.equal(host.row('SELECT cost FROM org_cost_seen WHERE worker_session=?', sub)?.cost, 0.5);
+  assert.match(await call(host, 'opencrew_budget', { action: 'status' }), /\$1\.75 of \$10\.00/);
+});

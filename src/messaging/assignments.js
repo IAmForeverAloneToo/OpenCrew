@@ -427,6 +427,7 @@ const STALL_REASONS = Object.freeze({
   undeliverable: 'The task could not be delivered to the worker',
   archived: 'The worker session is archived, so it cannot work on this attempt.',
   missing: 'The worker session no longer exists in OpenCode.',
+  'model-error': 'The worker\'s model call failed, so its turn stopped and it cannot continue on its own. Switch its model with opencrew_set_model (tier or model) before a retry, or hand the work off',
 });
 
 function outboxMailText(kind, assignment, attempt, workerName, managerSession, report = null) {
@@ -2042,6 +2043,12 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       if (typeof idleAt !== 'number' || !Number.isFinite(idleAt)) continue;
       if (workerIsWaiting(attempt.worker_session, now, stallAfterMs)) continue;
       if (nudge && nudge.status !== 'admitted') continue;
+      // Its last turn failed (the model call errored) after the task or the
+      // reminder arrived: a reminder would fail the same way.
+      if (info.outcome === 'failed' && idleAt > Math.max(task.admitted_at ?? 0, nudge?.admitted_at ?? 0)) {
+        await send(row, 'stall', { reason: 'model-error', text: 'its last turn ended with an error.' });
+        continue;
+      }
       const last = Math.max(task.admitted_at ?? 0, idleAt, lastProgressAt(attempt.id), nudge?.admitted_at ?? 0);
       if (now - last < stallAfterMs) continue;
       if (!nudge) await send(row, 'nudge');
@@ -2049,6 +2056,22 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     }
     for (const session of missingSince.keys()) if (!seen.has(session)) missingSince.delete(session);
     return actions;
+  }
+
+  // The host reported that this worker's model call failed: its open tracked
+  // attempts are stalled now, with the error, and no reminder is sent.
+  // Returns how many attempts were reported.
+  async function reportWorkerFailure(workerSession, detail) {
+    let reported = 0;
+    for (const row of watchCandidates()) {
+      const attempt = attemptRow(db, row.attempt_id);
+      if (!attempt || attempt.worker_session !== workerSession) continue;
+      const created = recordWatchMail(row.assignment_id, row.attempt_id, 'stall', { reason: 'model-error', text: detail });
+      if (!created) continue;
+      await admitOutbox(db, admitMail, created);
+      reported += 1;
+    }
+    return reported;
   }
 
   const tools = [
@@ -2128,6 +2151,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     tools,
     latestAssignment: workerID => latestAssignment(db, workerID),
     watchStalls,
+    reportWorkerFailure,
     runAdapter: Object.freeze({ checkWorkers, submit: submitRun, lookup: lookupRunInput }),
   });
 }

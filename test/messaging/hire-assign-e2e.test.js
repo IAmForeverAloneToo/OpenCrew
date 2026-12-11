@@ -483,3 +483,12 @@ test('with the general agent present, a hire without an agent still uses general
   assert.match(content, /agent general/);
   assert.doesNotMatch(content, /not available/);
 });
+
+test('a hire whose mission is the whole job is told the mission is untracked; a short mission is not', async t => {
+  const { host } = await setup(t, { label: 'e2e-untracked' });
+  const long = await host.call('opencrew_hire', { name: 'investigator', mission: `Investigate the outage. ${'Read every log, list each error with its time and send me the result. '.repeat(8)}` }, { sessionID: MANAGER });
+  assert.match(long, /The mission is untracked \(no report, review or stall notice\); give work you need back with opencrew_assign\./);
+  const short = await host.call('opencrew_hire', { name: 'helper', mission: 'You help with the outage; tasks follow.' }, { sessionID: MANAGER });
+  assert.match(short, /Hired standalone worker "helper"/);
+  assert.doesNotMatch(short, /mission is untracked/);
+});

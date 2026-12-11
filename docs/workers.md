@@ -32,6 +32,10 @@ turn) and optionally `agent`, `model`, `effort`, `directory` and `team_size`
   and `deny` rules of the caller and manager are carried over to the worker;
   their `allow` rules are not. This is not a filesystem sandbox, and rules are
   copied once at hire time, not kept in sync.
+- **Mission or assignment.** The mission is the worker's first turn and is
+  untracked: no report, review or stall notice. Keep it to who the worker is
+  and give the work with `opencrew_assign`. A hire whose mission is longer
+  than 400 characters says so in its reply.
 - **Failures.** If placement fails, the mission is not sent. OpenCrew tries
   to archive the unstarted session and says whether that worked; it never
   deletes it. Two hires at once cannot take the same active worker name.
@@ -202,7 +206,7 @@ by default):
 | Has hired a worker | the crew tools: `opencrew_workers`, `opencrew_assign`, `opencrew_assignment`, `opencrew_assignments`, `opencrew_set_model`, `opencrew_stop_worker`, `opencrew_fire`, and goals, queue and budgets |
 | Has hired two workers, or started a run | the [review run](reference/review-runs.md) tools |
 | Has hired a worker, or works in a crew that uses notes | `opencrew_notes` (see [crew notes](notes.md)) |
-| Is a worker | `opencrew_report`, `opencrew_assignment`, `opencrew_assignments` |
+| Is a worker | `opencrew_report`, `opencrew_assignment`, `opencrew_assignments`, and no `opencrew_hire` unless it was hired to [lead a crew](#sub-crews) |
 | Received a conversation turn | `opencrew_reply`, `opencrew_final` |
 | Received a dispatched request | `opencrew_answer` |
 | Sent a dispatch | `opencrew_collect` |

@@ -86,6 +86,7 @@ class SimHost {
     this.agentModels = {};
     this.defaultModel = null;
     this.modelSwitches = [];     // [{ sessionID, model }] from session.switchModel
+    this.turnEvents = false;     // also emit session.execution.succeeded after each turn
   }
 
   // The tool definitions a model step of this session would be sent, after
@@ -204,16 +205,7 @@ class SimHost {
         return { id: input.id };
       },
     };
-    const panelSurface = !host.panel ? {} : {
-      rpc: {
-        async register(definition, handlers) {
-          host.rpc = { definition, handlers };
-          return {
-            dispose() { if (host.rpc?.handlers === handlers) host.rpc = null; },
-            events: { emit(name, data) { host.rpcEvents.push({ name, data }); } },
-          };
-        },
-      },
+    const eventSurface = {
       event: {
         subscribe({ types, signal } = {}) {
           let index = host.eventQueue.length;
@@ -235,9 +227,21 @@ class SimHost {
         },
       },
     };
+    const panelSurface = !host.panel ? {} : {
+      rpc: {
+        async register(definition, handlers) {
+          host.rpc = { definition, handlers };
+          return {
+            dispose() { if (host.rpc?.handlers === handlers) host.rpc = null; },
+            events: { emit(name, data) { host.rpcEvents.push({ name, data }); } },
+          };
+        },
+      },
+    };
     return {
       tools,
       context: {
+        ...eventSurface,
         ...panelSurface,
         location,
         options: { ...host.options },
@@ -280,13 +284,20 @@ class SimHost {
         s.info.time.busy = Date.now();
         s.turns += 1;
         const turn = s.turns;
+        let modelError = null;
         try {
           await s.brain(this.brainContext(s, turn), batch);
         } catch (error) {
-          this.toolErrors.push({ session: s.info.id, error });
+          // A brain that throws { modelError } plays a failed model call:
+          // OpenCode ends the turn with outcome "failed" and emits the error.
+          if (error?.modelError) modelError = error.modelError;
+          else this.toolErrors.push({ session: s.info.id, error });
         }
         // Idle strictly after busy so sessionState() reads idle.
         s.info.time.idle = Math.max(Date.now(), s.info.time.busy + 1);
+        s.info.outcome = modelError ? 'failed' : 'succeeded';
+        if (modelError) this.emitHostEvent({ type: 'session.execution.failed', data: { sessionID: s.info.id, error: modelError } });
+        else if (this.turnEvents) this.emitHostEvent({ type: 'session.execution.succeeded', data: { sessionID: s.info.id } });
       }
     } finally {
       s.running = false;

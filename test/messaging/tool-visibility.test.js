@@ -66,6 +66,8 @@ test('hiring shows the manager its crew tools and the worker its report tools, a
   const seen = await names(host, worker);
   for (const name of ['opencrew_report', 'opencrew_assignment', 'opencrew_assignments', 'opencrew_send']) assert(seen.includes(name), `worker misses ${name}`);
   for (const name of ['opencrew_assign', 'opencrew_fire', 'opencrew_goal', 'opencrew_run_start']) assert(!seen.includes(name), `worker sees ${name}`);
+  // It was not hired to lead a crew, so it cannot hire and is not offered to.
+  assert(!seen.includes('opencrew_hire'), 'a worker that is not a lead sees opencrew_hire');
 
   await hire(host, 'tester');
   assert((await names(host, MANAGER)).includes('opencrew_run_start'));
@@ -116,4 +118,19 @@ test('toolVisibility "all" shows every tool to every session, as before', async 
   const host = await setup(t, { options: { toolVisibility: 'all' } });
   assert.equal((await names(host, PEER)).length, host.instances[0].tools.size);
   assert.equal(host.sessionHooks.length, 0, 'no context hook is registered');
+});
+
+test('a lead keeps opencrew_hire; its own workers and a manager do not lose or gain it', async t => {
+  const host = await setup(t);
+  const content = await host.call('opencrew_hire', { name: 'lead', mission: 'You lead.', team_size: 2 }, { sessionID: MANAGER });
+  const lead = /\((ses_worker\d+),/.exec(content)?.[1];
+  assert(lead, content);
+  assert((await names(host, lead)).includes('opencrew_hire'));
+  assert((await names(host, MANAGER)).includes('opencrew_hire'));
+  const sub = await host.call('opencrew_hire', { name: 'helper', mission: 'You help.' }, { sessionID: lead });
+  const helper = /\((ses_worker\d+),/.exec(sub)?.[1];
+  assert(helper, sub);
+  assert(!(await names(host, helper)).includes('opencrew_hire'));
+  // A session that has not been hired keeps hire, even after it starts managing.
+  assert((await names(host, PEER)).includes('opencrew_hire'));
 });

@@ -18,6 +18,7 @@ import { registerCrewPanel } from "./crew-panel.js";
 import { createOrganization } from "./organization.js";
 import { createModelRouting, tierProperty } from "./model-routing.js";
 import { createCrewNotes } from "./crew-notes.js";
+import { createWorkerFailures } from "./worker-failures.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
@@ -43,6 +44,9 @@ const LOG_PATH = join(DATA_DIR, "opencrew.log");
 export { runStageMailboxAllowed };
 const POLL_MS = 2000;
 const DEFAULT_STALL_AFTER_MS = 600_000;
+// A hire mission longer than this is likely the whole job; the hire reply
+// then says that a mission is untracked.
+const UNTRACKED_MISSION_CHARS = 400;
 const DEFAULT_REQUEST_DEADLINE_MS = 1_800_000;
 const DEFAULT_RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -534,6 +538,17 @@ async function setup(context, attachSupervision) {
     log(`[${instanceTag}] FATAL: cannot initialize coordination: ${error?.message ?? error}`);
     db.close();
     throw error;
+  }
+
+  // A worker whose model call fails stops without a report; its manager is
+  // told once, with the error (worker-failures.js).
+  let workerFailures = null;
+  try {
+    workerFailures = createWorkerFailures({ db, insertMail: coordinationDeps.insertMail, admitMail: admitTrackedMail,
+      reportStalled: (worker, detail) => assignments.reportWorkerFailure(worker, detail),
+      log: (line) => log(`[${instanceTag}] ${line}`) });
+  } catch (e) {
+    log(`[${instanceTag}] worker failure notices were not started: ${e?.message ?? e}`);
   }
 
   // Sub-crews: a worker hired with team_size may lead its own small crew.
@@ -1331,8 +1346,12 @@ async function setup(context, attachSupervision) {
       : admission.status === 'pending' ? 'Pending automatic delivery; do not resend.'
       : `Delivery failed: ${oneLine(admission.error) || 'unknown error'}. No further retry is scheduled.`;
     const leads = crew.teamSize ? ` It may lead a crew of up to ${crew.teamSize} worker(s); you hear only its own reports.` : '';
+    // A long mission is usually the whole job. As a mission it is untracked:
+    // no reminder, stall notice, report or review. Say so once, here.
+    const untracked = String(mission ?? '').length > UNTRACKED_MISSION_CHARS
+      ? ' The mission is untracked (no report, review or stall notice); give work you need back with opencrew_assign.' : '';
     return {
-      content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}${tierText}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}${leads}${agentNote}${routeNote}`,
+      content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}${tierText}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}${leads}${untracked}${agentNote}${routeNote}`,
     };
   }
 
@@ -1436,6 +1455,11 @@ async function setup(context, attachSupervision) {
       return { w, closed, crew };
     });
     log(`[${instanceTag}] worker retired ${w.session_id} by ${manager}; closed ${closed.length} open assignment(s); crew retired ${crew.retired.length}, their assignments closed ${crew.closed}`);
+    // Count their spend up to now: budgets read only active workers.
+    if (organization?.config?.budgets) {
+      try { await organization.observeWorkers([w.session_id, ...crew.retired.map((m) => m.session_id)]); }
+      catch (e) { log(`[${instanceTag}] final spend of retired ${w.session_id} was not read: ${e?.message ?? e}`); }
+    }
     const lines = [`Worker "${w.name}" (${w.session_id}) retired. Fire does not stop or delete the session; it remains available and its transcript is kept.`];
     if (crew.retired.length) {
       const names = crew.retired.slice(0, 10).map((m) => `${oneLine(m.name, 60)} (${m.session_id})`).join(', ');
@@ -1817,6 +1841,29 @@ async function setup(context, attachSupervision) {
     })();
   }
 
+  // A worker turn that failed (model error) or finished, from the host's
+  // event stream. Hosts without one still get the stall watch's check.
+  const failureEvents = new AbortController();
+  function watchWorkerFailures() {
+    if (!workerFailures || typeof context.event?.subscribe !== "function") return;
+    void (async () => {
+      try {
+        const types = ["session.execution.failed", "session.execution.succeeded"];
+        const stream = context.event.subscribe({ types, signal: failureEvents.signal });
+        for await (const event of stream) {
+          if (failureEvents.signal.aborted) break;
+          const id = event?.data?.sessionID ?? event?.properties?.sessionID;
+          if (typeof id !== "string" || !id) continue;
+          if (event.type === "session.execution.succeeded") workerFailures.succeeded(id);
+          else if (event.type === "session.execution.failed") await workerFailures.failed(id, event?.data?.error ?? event?.properties?.error);
+        }
+      } catch (e) {
+        if (!failureEvents.signal.aborted) log(`[${instanceTag}] worker failure watch stopped: ${e?.message ?? e}`);
+      }
+    })();
+  }
+  watchWorkerFailures();
+
   // The manager is not woken by a panel action. A keyed instruction entry
   // tells it at its next step what the person did, so it does not redo or
   // undo the work. Best effort: older hosts have no instruction entries.
@@ -1872,6 +1919,7 @@ async function setup(context, attachSupervision) {
   return async () => {
     panelNotify = null;
     try { panelEvents.abort(); } catch {}
+    try { failureEvents.abort(); } catch {}
     unregisterModelScope();
     try { await disposeLoopGuard(); } catch {}
     try { await supervisor?.dispose(); } catch {}
