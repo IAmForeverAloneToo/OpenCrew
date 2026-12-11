@@ -22,7 +22,13 @@ One card per worker the session manages in this project:
   shortened to one paragraph. Read the whole report in the manager chat.
 - **Model**: the model and effort the worker's background turns use.
 - **Budget**: what the worker has spent this month (or in total), and its limit
-  with a bar that turns amber at 80% and red at the limit.
+  with a bar that turns amber at 80% and red at the limit. A lead's spend
+  includes its crew's.
+- **Sub-crew**: for a worker that [leads its own crew](workers.md#sub-crews),
+  its workers as an indented tree with their status and current task, and
+  their workers under them. What they need (a review, a blocker) is the
+  lead's to handle, so it is labelled that way and not counted as needing
+  you. Each has an **Open** button; the manager actions stay on the lead.
 
 Workers that need you (a report to review, a blocker, a stall, a failed
 delivery or requested changes) are listed first under **Needs you**. Fired

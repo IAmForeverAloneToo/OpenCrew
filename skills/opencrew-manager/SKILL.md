@@ -84,6 +84,7 @@ opencrew-messaging skill.
   `opencrew_queue`, `opencrew_budget`): read
   [references/organization.md](references/organization.md) first. Queue a
   list of tasks instead of assigning them one by one.
+- Leads (`team_size`): read [references/sub-crews.md](references/sub-crews.md).
 - Cross-review runs (`opencrew_run_start`, `opencrew_run`,
   `opencrew_runs`, shown once you have two workers): read
   [references/review-runs.md](references/review-runs.md).

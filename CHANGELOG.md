@@ -28,12 +28,20 @@ The first version to be published to npm.
   copies them to `~/.config/opencode/agents/` and never overwrites a copy you
   changed. Use them as native subagents for quick checks or as a worker's
   `agent`. See [role agents](docs/agents.md).
+- Sub-crews: `opencrew_hire` takes `team_size`, letting a worker lead a small
+  crew of its own for a big job. Its workers report to it and it sends its
+  manager one combined result. Depth and size are limited (plugin option
+  `subCrews`, default two levels and four workers per lead), budgets roll up,
+  stopping or firing a lead covers its crew, and the panel shows each lead's
+  crew as a tree. See [sub-crews](docs/workers.md#sub-crews).
 - A tool-loop guard: a session that repeats the same tool call with the same
   result gets a notice from the 3rd time, and the 6th identical `read`, `grep`,
   `glob` or `list` is refused. Plugin option `loopGuard` (default `true`).
 
 ### Changed
 
+- A worker can hire only if it was hired as a lead with `team_size`. Before,
+  any worker could hire without limits.
 - Each session is offered only the OpenCrew tools it needs: a session that
   runs no crew gets 7 tools instead of 25 (about 4,300 characters instead of
   18,000 on every model call). Crew tools appear after the first hire, report

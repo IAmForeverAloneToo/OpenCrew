@@ -20,6 +20,11 @@
 // raised or the month turns. Work already running is not stopped unless the
 // budgetInterrupt option is on.
 //
+// Spend rolls up a crew hierarchy: a worker that leads its own crew (see
+// sub-crews.js) is charged for its crew's spend too, a crew budget counts
+// every worker below the manager at any depth, and a sub-crew can take no
+// new work while a budget above it is used up.
+//
 // Every write is one SQLite transaction. Several OpenCode windows can share a
 // mailbox: a queued task is claimed with a compare-and-set before dispatch,
 // and dispatch reuses one idempotency key per task, so a crash or a second
@@ -27,6 +32,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { ManagerControlError, managerOf, requireInput, findOwnedWorker, recheckOwnedWorker } from './manager-controls.js';
+import { descendantsOf, managersAbove as managersAboveIn } from './sub-crews.js';
 
 export const ORGANIZATION_TABLES = Object.freeze(['org_goals', 'org_goal_links', 'org_queue', 'org_schedules', 'org_budgets', 'org_cost_seen', 'org_cost_baselines', 'org_budget_notices', 'org_queue_state']);
 
@@ -234,15 +240,7 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
 
   // Managers above a session, nearest first (a worker can manage its own crew).
   function managersAbove(session) {
-    const chain = [];
-    let current = session;
-    for (let depth = 0; depth < 8; depth++) {
-      const row = db.prepare(`SELECT manager FROM workers WHERE session_id=? AND status='active'`).get(current);
-      if (!row || chain.includes(row.manager)) break;
-      chain.push(row.manager);
-      current = row.manager;
-    }
-    return chain;
+    return managersAboveIn(db, session);
   }
 
   function goalRow(id) {
@@ -315,6 +313,12 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
     if (info && info.cost != null && Number.isFinite(cost)) observe(worker, cost);
   }
 
+  // A worker and its own crew, at every depth.
+  async function observeTree(worker) {
+    await observeWorker(worker);
+    for (const row of descendantsOf(db, worker)) await observeWorker(row.session_id);
+  }
+
   function spent(worker, period, time = now()) {
     const seen = db.prepare('SELECT * FROM org_cost_seen WHERE worker_session=?').get(worker);
     if (!seen) return 0;
@@ -329,6 +333,13 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
     return db.prepare('SELECT session_id FROM workers WHERE manager=?').all(manager).map(row => row.session_id);
   }
 
+  // A worker's spend including its own crew's, fired members too: the money
+  // was spent.
+  function spentTree(worker, period, time = now()) {
+    return descendantsOf(db, worker, { activeOnly: false })
+      .reduce((sum, row) => sum + spent(row.session_id, period, time), spent(worker, period, time));
+  }
+
   // The budgets that apply to one worker: its own (or the manager's "each"
   // default) and the crew total.
   function budgetsFor(manager, worker) {
@@ -339,8 +350,10 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   }
 
   function usageOf(budget, worker, time = now()) {
-    if (budget.scope === 'crew') return crewSessions(budget.manager_session).reduce((sum, id) => sum + spent(id, budget.period, time), 0);
-    return spent(worker, budget.period, time);
+    if (budget.scope === 'crew') {
+      return descendantsOf(db, budget.manager_session, { activeOnly: false }).reduce((sum, row) => sum + spent(row.session_id, budget.period, time), 0);
+    }
+    return spentTree(worker, budget.period, time);
   }
 
   // Null when the worker may take new work; otherwise why not.
@@ -359,9 +372,22 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   function crewBlock(manager) {
     if (!config.budgets) return null;
     const crew = db.prepare(`SELECT * FROM org_budgets WHERE manager_session=? AND scope='crew'`).get(manager);
-    if (!crew) return null;
-    const used = usageOf(crew, null);
-    return used >= crew.limit_usd ? `the crew has used ${usd(used)} of its ${usd(crew.limit_usd)} ${crew.period === 'monthly' ? 'monthly ' : ''}budget` : null;
+    const used = crew ? usageOf(crew, null) : 0;
+    if (crew && used >= crew.limit_usd) return `the crew has used ${usd(used)} of its ${usd(crew.limit_usd)} ${crew.period === 'monthly' ? 'monthly ' : ''}budget`;
+    return aboveBlock(manager);
+  }
+
+  // A crew lead's own work is limited by every budget above it: its
+  // manager's budget for it, and so on up to the top manager.
+  function aboveBlock(session) {
+    if (!config.budgets) return null;
+    let current = session;
+    for (const manager of managersAbove(session)) {
+      const block = budgetBlock(manager, current);
+      if (block) return `${block} (a budget set above your crew)`;
+      current = manager;
+    }
+    return null;
   }
 
   // Record each 80% and 100% crossing once per budget, subject and period,
@@ -408,8 +434,14 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
     lastBudgetCheck = time;
     const managers = db.prepare('SELECT DISTINCT manager_session FROM org_budgets').all().map(row => row.manager_session);
     if (!managers.length) return [];
+    const observed = new Set();
     for (const manager of managers) {
-      for (const row of db.prepare(`SELECT session_id FROM workers WHERE manager=? AND status='active'`).all(manager)) await observeWorker(row.session_id);
+      // A crew lead's budget also counts its crew, at every depth.
+      for (const row of descendantsOf(db, manager)) {
+        if (observed.has(row.session_id)) continue;
+        observed.add(row.session_id);
+        await observeWorker(row.session_id);
+      }
     }
     const { created, stops } = budgetNotices(time);
     await admit(created);
@@ -578,11 +610,13 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
       actions.push(...await failOrphans());
       const managers = db.prepare(`SELECT DISTINCT manager_session FROM org_queue WHERE status='queued'`).all().map(row => row.manager_session);
       for (const manager of managers) {
+        const above = aboveBlock(manager);
+        if (above) { actions.push(`queue of ${manager} held: ${above}`); continue; }
         for (let n = 0; n < 20; n++) {
           const job = claimNext(manager);
           if (!job) break;
           if (config.budgets && budgetsFor(manager, job.worker_session).length) {
-            await observeWorker(job.worker_session);
+            await observeTree(job.worker_session);
             const block = budgetBlock(manager, job.worker_session);
             if (block) {
               db.prepare(`UPDATE org_queue SET status='queued', worker_session=NULL, dispatch_text=NULL, updated_at=? WHERE id=? AND status='dispatching'`).run(now(), job.id);
@@ -860,7 +894,7 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
     }
     if (action === 'status') {
       const workers = db.prepare(`SELECT session_id, name FROM workers WHERE manager=? AND status='active' ORDER BY name`).all(manager);
-      for (const w of workers) await observeWorker(w.session_id);
+      for (const w of workers) await observeTree(w.session_id);
       const budgets = db.prepare('SELECT * FROM org_budgets WHERE manager_session=?').all(manager);
       const lines = [];
       const crew = budgets.find(b => b.scope === 'crew');
@@ -868,7 +902,7 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
       for (const w of workers) {
         const own = budgetsFor(manager, w.session_id).find(b => b.scope !== 'crew');
         const seen = db.prepare('SELECT 1 FROM org_cost_seen WHERE worker_session=?').get(w.session_id);
-        const usage = own ? `${usd(usageOf(own, w.session_id))} of ${usd(own.limit_usd)} ${own.period}` : `${usd(spent(w.session_id, 'monthly'))} this month, no limit`;
+        const usage = own ? `${usd(usageOf(own, w.session_id))} of ${usd(own.limit_usd)} ${own.period}` : `${usd(spentTree(w.session_id, 'monthly'))} this month, no limit`;
         lines.push(`- ${w.name}: ${seen ? usage : 'cost not reported by OpenCode yet'}${budgetBlock(manager, w.session_id) ? ' [STOPPED: no new work]' : ''}`);
       }
       if (!budgets.length) lines.push('No budgets set. Use action "set" with limit_usd (scope each, worker or crew).');
@@ -898,8 +932,8 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
         if (config.budgets && typeof rest?.worker === 'string') {
           const row = findOwnedWorker(db, manager, rest.worker.trim());
           if (row && !row.ambiguous) {
-            if (budgetsFor(manager, row.session_id).length) await observeWorker(row.session_id);
-            const block = budgetBlock(manager, row.session_id);
+            if (budgetsFor(manager, row.session_id).length) await observeTree(row.session_id);
+            const block = budgetBlock(manager, row.session_id) ?? aboveBlock(manager);
             if (block) throw new ManagerControlError(`${block}; no assignment was created. Raise the limit with opencrew_budget, or ask the user.`);
           }
         }
@@ -936,7 +970,7 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
       for (const w of db.prepare(`SELECT session_id FROM workers WHERE manager=? AND status='active'`).all(manager)) {
         const own = budgetsFor(manager, w.session_id).find(b => b.scope !== 'crew');
         const seen = db.prepare('SELECT 1 FROM org_cost_seen WHERE worker_session=?').get(w.session_id);
-        budgets[w.session_id] = { spent: seen ? (own ? usageOf(own, w.session_id) : spent(w.session_id, 'monthly')) : null, limit: own?.limit_usd ?? null, period: own?.period ?? 'monthly', stopped: !!budgetBlock(manager, w.session_id), own: own?.scope === 'worker' };
+        budgets[w.session_id] = { spent: seen ? (own ? usageOf(own, w.session_id) : spentTree(w.session_id, 'monthly')) : null, limit: own?.limit_usd ?? null, period: own?.period ?? 'monthly', stopped: !!budgetBlock(manager, w.session_id), own: own?.scope === 'worker' };
       }
     }
     const crew = config.budgets ? db.prepare(`SELECT * FROM org_budgets WHERE manager_session=? AND scope='crew'`).get(manager) : null;

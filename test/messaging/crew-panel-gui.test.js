@@ -196,6 +196,35 @@ test('a worker card lists the worker\'s other live tasks under the one that need
   } finally { m.restore(); }
 });
 
+test('a lead\'s card shows its crew as a read-only tree with open buttons', async () => {
+  const sub = (sessionID, name, extra = {}) => ({ sessionID, name, role: '', state: 'idle', busySince: null, idleSince: Date.now() - 60_000, task: null, crew: null, ...extra });
+  const crew = {
+    teamSize: 3, more: 1, total: 4,
+    members: [
+      sub('ses_sub01', 'north-hunter', { state: 'running', busySince: Date.now() - 30_000, task: { phase: 'working', needs: null, summary: 'Search the north logs', updatedAt: Date.now() } }),
+      sub('ses_sub02', 'south-hunter', {
+        task: { phase: 'review', needs: 'review', summary: 'Search the south logs', updatedAt: Date.now() },
+        crew: { teamSize: 1, more: 0, total: 1, members: [sub('ses_sub03', 'deep-diver')] },
+      }),
+    ],
+  };
+  const m = mount({ rpc: { crewOverview: async () => overview([worker({ crew })], { counts: { workers: 1, running: 1, idle: 0, needsYou: 0, stalled: 0, retired: 0, subWorkers: 4 } }) } });
+  try {
+    await settle();
+    const card = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0001');
+    const tree = byAttr(card, 'data-crew-sub');
+    assert.equal(tree.attrs['data-crew-sub'], '3');
+    const text = allText(tree);
+    for (const expected of ['Leads 3 workers \\(up to 3\\)\\. You hear only from this lead\\.', 'north-hunter', 'In progress', 'Search the north logs',
+      'Lead to review', 'deep-diver', 'Leads 1 of up to 1', 'and 1 more']) assert.match(text, new RegExp(expected), expected);
+    assert(find(tree, el => el.attrs['data-crew-sub-worker'] === 'ses_sub03'), 'the second level is nested');
+    assert.equal(findAll(tree, el => el.attrs['data-crew-act']).length, 0, 'no manager actions on another lead\'s workers');
+    assert.match(allText(m.root), /4 in sub-crews/);
+    click(find(tree, el => el.attrs['data-crew-open'] === 'ses_sub01'));
+    assert.deepEqual(m.tabCalls, [[{ server: 'srv_panel', id: 'ses_sub01' }, { focus: true }]]);
+  } finally { m.restore(); }
+});
+
 test('hostile record text is shown verbatim and never becomes markup', async () => {
   const hostile = '<img src=x onerror=alert(1)><script>bad()</script>';
   const m = mount({ rpc: { crewOverview: async () => overview([worker({ name: hostile, role: hostile, task: { ...worker().task, summary: hostile }, reply: { kind: 'message', excerpt: hostile, at: Date.now() } })]) } });

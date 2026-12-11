@@ -311,6 +311,13 @@ const CSS = `
 .ocw-goal>.ocw-row>.ocw-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ocw-budget{display:grid;gap:3px;padding:6px 9px;border:1px solid var(--oc-line);border-radius:8px}
 .ocw-form-row{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.ocw-sub{display:grid;gap:4px;border-left:2px solid var(--oc-line);padding:1px 0 1px 9px;min-width:0}
+.ocw-sub-row{display:grid;gap:2px;min-width:0}
+.ocw-sub-row>.ocw-row{font-size:12px}
+.ocw-sub-row .ocw-name{font-weight:600}
+.ocw-sub-task{display:flex;gap:6px;align-items:baseline;font-size:12px;min-width:0}
+.ocw-sub-task>.ocw-badge{flex:none;white-space:nowrap}
+.ocw-sub-task>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 @media (prefers-reduced-motion:no-preference){.ocw-card{transition:border-color .2s}}
 `;
 
@@ -341,6 +348,14 @@ const NEEDS_HINTS = {
   delivery: 'The task never reached the worker. Hand it off or close it.',
 };
 const REPLY_LABELS = { submitted: 'Report', blocked: 'Blocker', picked_up: 'Note' };
+// A sub-crew worker's needs belong to its lead, so they are worded that way.
+const LEAD_NEEDS = {
+  review: 'Lead to review',
+  blocked: 'Blocked, lead told',
+  changes: 'Lead asked for changes',
+  stalled: 'Stalled, lead told',
+  delivery: 'Not delivered, lead told',
+};
 
 function phaseOf(task) {
   if (!task) return null;
@@ -752,6 +767,8 @@ module.exports.default = gui.Plugin.define({
             lines.push(h('div', { cls: 'ocw-warn', text: `No report after a reminder${task.stalledAt ? ` · flagged ${ago(task.stalledAt, now)}` : ''}.` }));
           } else if (task.nudgedAt) {
             lines.push(h('div', { cls: 'ocw-meta', text: `Went quiet without reporting; reminded ${ago(task.nudgedAt, now)}.` }));
+          } else if (task.phase === 'working' && worker.state === 'idle' && worker.crew && Array.isArray(worker.crew.members) && worker.crew.members.length) {
+            lines.push(h('div', { cls: 'ocw-meta', text: 'Waiting on its crew.' }));
           } else if (task.phase === 'working' && worker.state === 'idle' && worker.idleSince) {
             lines.push(h('div', { cls: 'ocw-meta', text: `Idle for ${span(worker.idleSince, now)} with this task open.` }));
           }
@@ -783,6 +800,46 @@ module.exports.default = gui.Plugin.define({
           return h('div', { cls: 'ocw-reply', 'data-crew-reply': reply.kind }, [
             h('div', { text: `${label} · ${ago(reply.at, now)}` }),
             h('div', { text: reply.excerpt }),
+          ]);
+        }
+
+        // A lead's own crew, as a read-only tree. Its workers report to the
+        // lead, so what they need is the lead's to handle, not yours.
+        function subCrewBlock(crew, now, level) {
+          if (!crew || typeof crew !== 'object') return null;
+          const members = Array.isArray(crew.members) ? crew.members : [];
+          const more = Number.isSafeInteger(crew.more) && crew.more > 0 ? crew.more : 0;
+          const size = members.length + more;
+          const head = level === 1
+            ? `Leads ${size} worker${size === 1 ? '' : 's'}${crew.teamSize ? ` (up to ${crew.teamSize})` : ''}. You hear only from this lead.`
+            : `Leads ${size}${crew.teamSize ? ` of up to ${crew.teamSize}` : ''}`;
+          const rows = members.map((member) => {
+            const stateLabel = STATE_LABELS[member.state] || 'Unknown';
+            const since = member.state === 'running' ? member.busySince : member.state === 'idle' ? member.idleSince : null;
+            const task = member.task;
+            const phase = task ? phaseOf(task) : null;
+            return h('div', { cls: 'ocw-sub-row', 'data-crew-sub-worker': member.sessionID }, [
+              h('div', { cls: 'ocw-row' }, [
+                h('div', { cls: 'ocw-name' }, [
+                  h('span', { cls: 'ocw-dot', 'data-tone': STATE_TONES[member.state] || 'gray' }),
+                  h('span', { text: member.name, title: member.sessionID }),
+                ]),
+                h('div', { cls: 'ocw-mini-row' }, [
+                  h('span', { cls: 'ocw-state', text: `${stateLabel}${since ? ` ${span(since, now)}` : ''}` }),
+                  mini('Open', () => openWorker(member.sessionID), null, { 'data-crew-open': member.sessionID, 'aria-label': `Open worker ${member.name}` }),
+                ]),
+              ]),
+              task ? h('div', { cls: 'ocw-sub-task' }, [
+                h('span', { cls: 'ocw-badge', 'data-tone': phase[1], 'data-crew-phase': text(task.phase), text: (task.needs && LEAD_NEEDS[task.needs]) || phase[0] }),
+                h('span', { text: task.summary || '(no task text)', title: task.summary || '' }),
+              ]) : h('div', { cls: 'ocw-meta', text: 'No task yet.' }),
+              subCrewBlock(member.crew, now, level + 1),
+            ]);
+          });
+          return h('div', { cls: 'ocw-sub', 'data-crew-sub': String(size) }, [
+            h('div', { cls: 'ocw-meta', text: head }),
+            ...rows,
+            more ? h('div', { cls: 'ocw-meta', text: `and ${more} more` }) : null,
           ]);
         }
 
@@ -1069,6 +1126,7 @@ module.exports.default = gui.Plugin.define({
             replyBlock(worker, now),
             modelLine(worker.model),
             budgetLine(budgetOf(worker.sessionID)),
+            worker.retired ? null : subCrewBlock(worker.crew, now, 1),
           ]);
 
           const formHere = state.form && state.form.worker === worker.sessionID ? workerForm(worker, others) : null;
@@ -1141,6 +1199,7 @@ module.exports.default = gui.Plugin.define({
             h('span', { cls: 'ocw-chip', 'data-crew-count': 'running' }, [h('span', { cls: 'ocw-dot', 'data-tone': 'green' }), h('span', { text: `${counts.running || 0} working` })]),
             h('span', { cls: 'ocw-chip', 'data-crew-count': 'idle', text: `${counts.idle || 0} idle` }),
           ];
+          if (counts.subWorkers) chips.push(h('span', { cls: 'ocw-chip', 'data-crew-count': 'sub', text: `${counts.subWorkers} in sub-crews` }));
           if (counts.needsYou) chips.push(h('span', { cls: 'ocw-chip', 'data-tone': 'amber', 'data-crew-count': 'needs', text: `${counts.needsYou} need${counts.needsYou === 1 ? 's' : ''} you` }));
           const org = organization();
           if (org && org.crewBudget && org.crewBudget.limit) {

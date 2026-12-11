@@ -9,7 +9,8 @@ parent/child relationship.
 ## Hiring
 
 `opencrew_hire` takes a `name`, a `role`, a `mission` (the worker's first
-turn) and optionally `agent`, `model`, `effort` and `directory`.
+turn) and optionally `agent`, `model`, `effort`, `directory` and `team_size`
+(see [sub-crews](#sub-crews)).
 
 - **Agent.** With no `agent`, the worker runs as OpenCode's built-in
   `general` agent. If a plugin removed `general` (oh-my-opencode-slim does),
@@ -81,13 +82,59 @@ but it is refused unless a trusted operator allowed that pairing with
 Each entry needs the exact `caller`, `manager` and `projectID`. Wildcards are
 not accepted, and identities written in mission text are ignored.
 
+## Sub-crews
+
+For a big job with separate parts, a worker can lead a small crew of its own,
+like a team lead in an org chart. Hire it with `team_size`, the most workers
+it may keep:
+
+```jsonc
+{ "name": "triage-lead", "role": "Leads the log search", "mission": "...", "team_size": 3 }
+```
+
+- **Who may hire.** A session that is not a worker hires as before. A worker
+  hires only if its manager gave it a `team_size`, and only up to that many
+  active workers; firing one frees its place. Any other worker's
+  `opencrew_hire` is refused with a short reason, so it does the work itself
+  or tells its manager.
+- **How deep.** Crews go at most two levels of workers below the top manager
+  by default: your workers, and their workers. A lead's own workers cannot be
+  given a `team_size` unless the `subCrews` option allows more levels.
+- **Who hears what.** Each worker reports to the session that hired it. A
+  sub-worker's reports, reminders, stall notices and its lead's budget notices
+  go to the lead. The lead's mission tells it to review its crew's work and
+  send you one combined result, so you are woken once per lead, not once per
+  sub-worker. A lead waiting on its crew is not nudged as stalled.
+- **Budgets** roll up: a lead's budget includes its crew's spend, and a used
+  up budget above a lead stops its crew from getting new work. See
+  [budgets](organization.md#budgets).
+- **Stop and fire.** Stopping a lead also interrupts its crew's running turns.
+  Firing a lead retires its whole crew with it, at every depth, in the same
+  step: their unfinished and submitted work is closed (nobody is left to
+  review it) and the lead's queued tasks and schedules are cancelled. The
+  lead's own submitted work still waits for your review. Nobody is woken.
+- **Seeing it.** `opencrew_workers` shows `leads N of up to M worker(s)` for a
+  lead. In the [panel](panel.md), a lead's card shows its crew as a tree.
+
+The `subCrews` plugin option sets the limits:
+
+```jsonc
+{ "options": { "subCrews": { "maxDepth": 2, "maxTeamSize": 4 } } }
+```
+
+`maxDepth` is 1 to 4 (1 means no sub-crews) and `maxTeamSize` is 1 to 10.
+`"subCrews": false` turns sub-crews off: no worker can hire. Before this
+version any worker could hire without limits; now only a lead can.
+
 ## Stopping and firing
 
 - `opencrew_stop_worker` interrupts the worker's current model turn. Work it
-  already did and programs it started are not undone.
+  already did and programs it started are not undone. For a lead, its crew's
+  running turns are interrupted too.
 - `opencrew_fire` retires the worker. Its session and transcript are kept. Its
   unfinished assignments are closed in the same step and listed in the reply;
-  submitted work still waits for your review.
+  submitted work still waits for your review. Firing a lead retires its crew
+  too (see [sub-crews](#sub-crews)).
 
 ## Which tools a session sees
 

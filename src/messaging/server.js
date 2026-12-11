@@ -21,6 +21,10 @@ import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
 import { authorizeHire, chooseWorkerAgent, readHireGrants, resolveHirePermissions } from './hire-policy.js';
 import { registerLoopGuard } from './loop-guard.js';
+import {
+  applySubCrewSchema, checkSubCrewHire, descendantsOf, leadMissionLines, readSubCrewOptions, readTeamSize,
+  recheckTeamRoom, recordLead, retireSubCrew, teamOf,
+} from './sub-crews.js';
 import { changeManagedWorkerModel, describeWorkerModel, getWorkerModelScope, makeWorkerModelView, parseWorkerModel, registerWorkerModelScope, selectWorkerModel } from "./worker-model.js";
 import {
   ManagerControlError, discoverSessions, findOwnedWorker, fireOwnedWorker, managerOf, readWorkerKey,
@@ -530,6 +534,11 @@ async function setup(context, attachSupervision) {
     throw error;
   }
 
+  // Sub-crews: a worker hired with team_size may lead its own small crew.
+  // Plugin option subCrews: false turns them off.
+  const subCrews = readSubCrewOptions(context.options ?? {});
+  applySubCrewSchema(db);
+
   // Goals, the work queue with schedules, and budgets. Plugin option
   // organization: false turns them off.
   let organization = null;
@@ -538,7 +547,7 @@ async function setup(context, attachSupervision) {
       organization = createOrganization({
         db, getSessionInfo, insertMail: coordinationDeps.insertMail, admitMail: admitTrackedMail,
         assign: assignments.tools.find((def) => def.name === "opencrew_assign").execute,
-        stopWorker: (manager, worker) => stopOwnedWorker({ db, manager, input: { worker }, session }),
+        stopWorker: (manager, worker) => stopWithCrew(manager, worker),
         options: context.options ?? {}, log: (line) => log(`[${instanceTag}] ${line}`),
       });
     } catch (e) {
@@ -1196,7 +1205,7 @@ async function setup(context, attachSupervision) {
   // ---- hire layer (workers: hire / roster / assign / fire / stop) ----
 
   async function toolHire(input, call) {
-    const fields = requireInput(input, ['name', 'role', 'mission', 'agent', 'model', 'effort', 'variant', 'parent', 'directory'], 'opencrew_hire');
+    const fields = requireInput(input, ['name', 'role', 'mission', 'agent', 'model', 'effort', 'variant', 'parent', 'directory', 'team_size'], 'opencrew_hire');
     const caller = managerOf(call);
     const label = (key, max, fallback = '') => {
       const value = fields[key];
@@ -1215,6 +1224,8 @@ async function setup(context, attachSupervision) {
     const parentInfo = await getSessionInfo(parent);
     authorizeHire(grants, caller, parent, parentInfo?.projectID);
     if (!parentInfo || isArchived(parentInfo)) return { content: `Error: manager session ${parent} not found or archived.` };
+    // A worker hires only as a lead, within its team size and the depth limit.
+    const crew = checkSubCrewHire(db, subCrews, { manager: parent, teamSize: readTeamSize(fields) });
     const dupe = db.prepare(`SELECT session_id FROM workers WHERE manager=? AND name=? AND status='active' LIMIT 1`).get(parent, name);
     if (dupe) {
       const prior = db.prepare("SELECT id, status FROM mail WHERE to_session=? AND kind='hire_mission' ORDER BY created_at DESC LIMIT 1").get(dupe.session_id);
@@ -1240,15 +1251,20 @@ async function setup(context, attachSupervision) {
             ...(actual.outputDirectory ? [`Requested output folder: ${JSON.stringify(actual.outputDirectory)} (the working directory stays unchanged).`] : []),
             '', 'Your first instructions:', quoteBody(mission), '',
             `Message the manager with opencrew_send (to: ${parent}) only for a result, a blocker or a question it must answer. Each message wakes the manager, so send no acknowledgements or progress updates. For tracked work use opencrew_report with the exact attempt ID and put results in the report text.`,
+            ...(crew.teamSize ? leadMissionLines(crew.teamSize) : []),
           ].join('\n');
           const candidate = { id: newMailId(), created_at: nowMs(), from_session: caller, from_agent: call.agent ?? mine.agent,
             from_title: mine.title ?? '', from_dir: mine.location?.directory ?? '', to_session: id, to_title: `worker: ${name}`, text, kind: 'hire_mission' };
           db.exec('BEGIN IMMEDIATE');
           try {
+            recheckTeamRoom(db, parent);
             const inserted = db.prepare(`INSERT INTO workers (session_id, name, title, role, manager, hired_at, status)
               SELECT ?,?,?,?,?,?,'active' WHERE NOT EXISTS (SELECT 1 FROM workers WHERE manager=? AND name=? AND status='active')`)
               .run(id, name, `worker: ${name}`, role || '(no role description)', parent, nowMs(), parent, name).changes === 1;
-            if (inserted) insertMail(db, candidate);
+            if (inserted) {
+              recordLead(db, { session: id, manager: parent, teamSize: crew.teamSize, depth: crew.depth, now: nowMs() });
+              insertMail(db, candidate);
+            }
             db.exec('COMMIT');
             if (inserted) missionRow = candidate;
             return inserted;
@@ -1269,8 +1285,9 @@ async function setup(context, attachSupervision) {
     const status = admission.status === 'admitted' ? 'Inbox admitted, not execution confirmed.'
       : admission.status === 'pending' ? 'Pending automatic delivery; do not resend.'
       : `Delivery failed: ${oneLine(admission.error) || 'unknown error'}. No further retry is scheduled.`;
+    const leads = crew.teamSize ? ` It may lead a crew of up to ${crew.teamSize} worker(s); you hear only its own reports.` : '';
     return {
-      content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}${agentNote}`,
+      content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}${leads}${agentNote}`,
     };
   }
 
@@ -1279,6 +1296,9 @@ async function setup(context, attachSupervision) {
   // the session was created is not: retrying only leaves more archived
   // sessions. The full detail goes to the OpenCrew log.
   function hireFailureText(e) {
+    if (e?.code === "team_full") {
+      return `Error: your crew filled up while the worker was being created, so no worker was hired and no mission was sent.${e.archived ? ` The unstarted session ${e.workerID} was archived.` : ''} Give the work to one of your workers instead.`;
+    }
     if (e?.code === "name_taken") {
       return "Error: another hire took this worker name at the same moment, so no worker was created and no mission was sent. Check opencrew_workers before hiring again under a different name.";
     }
@@ -1302,7 +1322,9 @@ async function setup(context, attachSupervision) {
       const assignment = assignments.latestAssignment(w.session_id);
       const lastTask = assignment ? ` | assignment: ${JSON.stringify(assignment)}` : (w.last_task_at ? ` | legacy assignment sent ${relTime(w.last_task_at)}` : "");
       const cost = info?.cost != null && Number.isFinite(Number(info.cost)) ? ` | cost $${Number(info.cost).toFixed(2)}` : "";
-      lines.push(`${oneLine(w.name, 100)} | state: ${state} | ledger: ${w.status} | role: ${oneLine(w.role, 500)} | manager: ${mgr} | project: ${project} | model: ${model} | hired ${relTime(w.hired_at)}${lastTask}${cost} | ${w.session_id}`);
+      const team = w.status === 'active' ? teamOf(db, w.session_id) : null;
+      const leads = team ? ` | leads ${team.workers}${team.teamSize ? ` of up to ${team.teamSize}` : ''} worker(s)` : "";
+      lines.push(`${oneLine(w.name, 100)} | state: ${state} | ledger: ${w.status} | role: ${oneLine(w.role, 500)} | manager: ${mgr} | project: ${project} | model: ${model} | hired ${relTime(w.hired_at)}${lastTask}${cost}${leads} | ${w.session_id}`);
     }
     const notes = result.notes.length ? `\n\n${result.notes.join("\n")}` : "";
     if (lines.length === 0) {
@@ -1346,12 +1368,23 @@ async function setup(context, attachSupervision) {
     // The roster change and the closing of the worker's unfinished tracked
     // work commit together, so no assignment is left open with nobody able
     // to report on it.
-    const { w, closed } = writeTransaction(() => {
+    // A lead's crew goes with it, at every depth, in the same transaction:
+    // nobody would be left to review its work or give it more.
+    const { w, closed, crew } = writeTransaction(() => {
       const w = fireOwnedWorker({ db, manager, input });
-      return { w, closed: closeRetiredWorkerAssignments(db, manager, w.session_id) };
+      const closed = closeRetiredWorkerAssignments(db, manager, w.session_id);
+      const crew = retireSubCrew(db, w.session_id, {
+        now: nowMs(),
+        closeWork: (lead, worker) => closeRetiredWorkerAssignments(db, lead, worker, { includeSubmitted: true, text: 'Closed automatically: the lead of this crew was fired.' }),
+      });
+      return { w, closed, crew };
     });
-    log(`[${instanceTag}] worker retired ${w.session_id} by ${manager}; closed ${closed.length} open assignment(s)`);
+    log(`[${instanceTag}] worker retired ${w.session_id} by ${manager}; closed ${closed.length} open assignment(s); crew retired ${crew.retired.length}, their assignments closed ${crew.closed}`);
     const lines = [`Worker "${w.name}" (${w.session_id}) retired. Fire does not stop or delete the session; it remains available and its transcript is kept.`];
+    if (crew.retired.length) {
+      const names = crew.retired.slice(0, 10).map((m) => `${oneLine(m.name, 60)} (${m.session_id})`).join(', ');
+      lines.push(`Its crew was retired with it: ${crew.retired.length} worker(s): ${names}${crew.retired.length > 10 ? ', …' : ''}. ${crew.closed} of their assignment(s) were closed${crew.cancelled ? ` and ${crew.cancelled} queued task(s) cancelled` : ''}.`);
+    }
     if (closed.length) {
       lines.push(`Closed ${closed.length} unfinished assignment(s) of this worker. To get the work done, assign it to another worker:`);
       for (const item of closed.slice(0, 20)) {
@@ -1380,7 +1413,30 @@ async function setup(context, attachSupervision) {
     const manager = managerOf(call);
     const result = await stopOwnedWorker({ db, manager, input, session });
     log(`[${instanceTag}] stop requested for ${result.worker.session_id} by ${manager}: attempted=${result.attempted} before=${result.before} after=${result.after}`);
-    return { content: result.message };
+    const crew = await stopSubCrew(result.worker.session_id);
+    return { content: crew ? `${result.message}\nIts crew: interrupted ${crew} running worker(s).` : result.message };
+  }
+
+  // Stopping a lead also interrupts the running workers of its crew, so a
+  // stopped branch does not keep spending. Each stop runs as that worker's
+  // own manager, with the usual ownership checks.
+  async function stopSubCrew(lead) {
+    let stopped = 0;
+    for (const member of descendantsOf(db, lead)) {
+      try {
+        const r = await stopOwnedWorker({ db, manager: member.manager, input: { worker: member.session_id }, session });
+        if (r.attempted) stopped += 1;
+      } catch (e) {
+        log(`[${instanceTag}] crew stop of ${member.session_id} failed: ${e?.message ?? e}`);
+      }
+    }
+    return stopped;
+  }
+
+  async function stopWithCrew(manager, worker) {
+    const result = await stopOwnedWorker({ db, manager, input: { worker }, session });
+    await stopSubCrew(result.worker.session_id);
+    return result;
   }
 
   // Deadlock guard: refuse a blocking call (ask/converse/broadcast) that would close a wait cycle,
@@ -1542,6 +1598,7 @@ async function setup(context, attachSupervision) {
           effort: { type: "string", description: "Variant such as high; 'default' for none" },
           parent: { type: "string", description: "Manager session ID (default: you)" },
           directory: { type: "string", description: "Output folder inside your working directory; the worker still runs in your project" },
+          team_size: { type: "integer", description: "Let this worker lead its own crew of up to this many workers (big multi-part jobs only)" },
         },
         required: ["name", "mission"],
         additionalProperties: false,

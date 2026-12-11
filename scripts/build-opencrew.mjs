@@ -12,7 +12,7 @@ const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 export const SKILLS = Object.freeze(['opencrew-manager', 'opencrew-messaging']);
 const CORE_MODULES = Object.freeze(`assignments crew-board crew-overview crew-panel crew-runs delivery
   hire-policy legacy-names loop-guard manager-controls organization peer-text release-profile requests run-mode server stage-mailbox standalone-hire
-  store-utils tool-visibility worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
+  store-utils sub-crews tool-visibility worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
 
 export const ROLE_AGENTS = Object.freeze(['opencrew-explorer.md', 'opencrew-fixer.md', 'opencrew-reviewer.md']);
 

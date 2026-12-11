@@ -2137,13 +2137,16 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
 // work stays open for the manager's review; run-owned attempts are left to
 // the run recovery path (the board flags them). Call inside the caller's
 // write transaction, together with the roster change.
-export function closeRetiredWorkerAssignments(db, manager, workerSession) {
+// includeSubmitted also closes work waiting for review: used when the
+// reviewing manager (a crew lead) is retired with its crew.
+export function closeRetiredWorkerAssignments(db, manager, workerSession, { includeSubmitted = false, text = 'Closed automatically: the worker was fired.' } = {}) {
   if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='assignments'`).get()) return [];
+  const statuses = includeSubmitted ? [...RETIRE_CLOSES_STATUSES, 'submitted'] : RETIRE_CLOSES_STATUSES;
   const rows = db.prepare(
     `SELECT a.id AS assignment_id, t.id AS attempt_id
      FROM assignments a
      JOIN assignment_attempts t ON t.id=a.current_attempt_id AND t.assignment_id=a.id
-     WHERE a.manager_session=? AND a.worker_session=? AND a.status IN (${RETIRE_CLOSES_STATUSES.map(v => `'${v}'`).join(',')})
+     WHERE a.manager_session=? AND a.worker_session=? AND a.status IN (${statuses.map(v => `'${v}'`).join(',')})
        AND t.state NOT IN ('closed','superseded') AND t.idempotency_source<>?
        AND NOT EXISTS (SELECT 1 FROM assignment_closures c WHERE c.attempt_id=t.id)
      ORDER BY a.created_at ASC, a.id ASC`
@@ -2152,7 +2155,7 @@ export function closeRetiredWorkerAssignments(db, manager, workerSession) {
   for (const row of rows) {
     const assignment = assignmentRow(db, row.assignment_id);
     const attempt = attemptRow(db, row.attempt_id);
-    recordClosure(db, assignment, attempt, manager, 'Closed automatically: the worker was fired.');
+    recordClosure(db, assignment, attempt, manager, text);
     closed.push({ assignmentId: assignment.id, attemptId: attempt.id, status: assignment.status, text: attempt.text });
   }
   return closed;

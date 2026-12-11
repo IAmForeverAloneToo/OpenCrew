@@ -12,14 +12,23 @@
 // directory. Text that leaves this module is bounded: a one-line task summary,
 // a short role and a short reply excerpt, never a whole brief or report.
 // Nothing here writes, wakes or dispatches.
+//
+// A worker that leads its own crew (sub-crews.js) carries that crew as a
+// nested, read-only tree: names, state and the task each one is on. Its
+// workers report to it, so their needs are the lead's, not the manager's,
+// and they are not counted as needing the manager.
 
-import { readWorkerRoster } from './manager-controls.js';
+import { readWorkerRoster, sessionState } from './manager-controls.js';
 import { atPanelDirectory } from './crew-board.js';
 import { makeWorkerModelView } from './worker-model.js';
+import { leadOf } from './sub-crews.js';
 
 export const OVERVIEW_MAX_WORKERS = 60;
 // Live tasks listed per worker; the rest are counted.
 export const OVERVIEW_MAX_TASKS = 8;
+// Sub-crew members shown across the whole panel, and how deep.
+export const OVERVIEW_MAX_SUB_WORKERS = 40;
+const SUB_CREW_LEVELS = 3;
 const LIVE_STATUSES = ['open', 'picked_up', 'blocked', 'changes_requested', 'submitted'];
 const SUMMARY_CHARS = 140;
 const ROLE_CHARS = 120;
@@ -175,6 +184,39 @@ function sessionTime(info, key) {
   return finite(info?.time?.[key]);
 }
 
+// The active crew a worker leads, as a tree. room.left bounds the total.
+async function readSubCrew(db, lead, { getSessionInfo, tables, room, level }) {
+  if (level > SUB_CREW_LEVELS) return null;
+  const rows = db.prepare(`SELECT * FROM workers WHERE manager=? AND status='active' ORDER BY hired_at ASC, session_id ASC LIMIT 50`).all(lead);
+  let teamSize = null;
+  try { teamSize = leadOf(db, lead)?.team_size ?? null; } catch { teamSize = null; }
+  if (!rows.length && !teamSize) return null;
+  const members = [];
+  let more = 0;
+  for (const row of rows) {
+    if (room.left <= 0) { more += 1; continue; }
+    room.left -= 1;
+    let info = null;
+    try { info = await getSessionInfo(row.session_id); } catch { info = null; }
+    const state = sessionState(info);
+    let task = null;
+    try { ({ task } = readTasks(db, row.session_id, tables.assignments)); } catch { task = null; }
+    members.push({
+      sessionID: row.session_id,
+      name: oneLineText(row.name, 100) || 'unnamed',
+      role: oneLineText(row.role === '(no role description)' ? '' : row.role, ROLE_CHARS),
+      state,
+      busySince: state === 'running' ? sessionTime(info, 'busy') : null,
+      idleSince: state === 'idle' ? sessionTime(info, 'idle') : null,
+      task: task ? { phase: task.phase, needs: task.needs, summary: task.summary, updatedAt: task.updatedAt } : null,
+      crew: await readSubCrew(db, row.session_id, { getSessionInfo, tables, room, level: level + 1 }),
+    });
+  }
+  const count = node => (node?.members ?? []).reduce((n, m) => n + 1 + count(m.crew), 0);
+  const crew = { teamSize, members, more };
+  return { ...crew, total: count(crew) + more };
+}
+
 export async function readCrewOverview({
   db, manager, managerProject, getSessionInfo, getModelScope, location, retired = false, now = Date.now(),
 }) {
@@ -191,6 +233,7 @@ export async function readCrewOverview({
     mail: tableExists(db, 'mail'),
   };
   const modelView = makeWorkerModelView(getModelScope);
+  const subRoom = { left: OVERVIEW_MAX_SUB_WORKERS };
   const workers = [];
   let omitted = 0;
   for (const row of roster.rows) {
@@ -212,6 +255,11 @@ export async function readCrewOverview({
     }
     let model = null;
     try { model = await modelView(row.info); } catch { model = null; }
+    let crew = null;
+    if (row.worker.status === 'active') {
+      try { crew = await readSubCrew(db, id, { getSessionInfo, tables, room: subRoom, level: 1 }); }
+      catch { notes.push('A sub-crew could not be read; the rest of the crew is shown.'); }
+    }
     workers.push({
       sessionID: id,
       name: oneLineText(row.worker.name, 100) || 'unnamed',
@@ -226,6 +274,7 @@ export async function readCrewOverview({
       tasks,
       moreTasks,
       reply,
+      crew,
     });
   }
   if (omitted > 0) notes.push(`${omitted} worker(s) outside this project or view were left out.`);
@@ -243,6 +292,7 @@ export async function readCrewOverview({
     needsYou: workers.filter(worker => worker.task?.needs).length,
     stalled: workers.filter(worker => worker.tasks.some(task => task.needs === 'stalled')).length,
     retired: workers.length - active.length,
+    subWorkers: active.reduce((n, worker) => n + (worker.crew?.total ?? 0), 0),
   };
   return { now, counts, workers, more: roster.nextCursor !== null, notes };
 }

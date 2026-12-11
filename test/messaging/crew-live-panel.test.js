@@ -40,7 +40,7 @@ test('hire, assign and review from the panel; the overview shows each step in pl
   await host.settle();
   let view = await crew(host);
   assert.equal(view.actions, true);
-  assert.deepEqual(view.counts, { workers: 1, running: 0, idle: 1, needsYou: 0, stalled: 0, retired: 0 });
+  assert.deepEqual(view.counts, { workers: 1, running: 0, idle: 1, needsYou: 0, stalled: 0, retired: 0, subWorkers: 0 });
   assert.equal(view.workers[0].name, 'alpha');
   assert.equal(view.workers[0].role, 'alpha role');
   assert.equal(view.workers[0].task, null);

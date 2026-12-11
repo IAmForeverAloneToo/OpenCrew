@@ -83,7 +83,14 @@ releases waiting tasks. Work already running continues unless the plugin
 option `budgetInterrupt: true` is set, which also interrupts the worker's
 running turn when it reaches its limit.
 
-Cost comes only from the worker's own session. Subagent sessions a worker
+Spend rolls up a [sub-crew](workers.md#sub-crews): a lead's own budget counts
+what its crew spends too, a crew budget counts every worker below you at any
+depth, and fired workers' spend still counts. While a budget above a lead is
+used up, the lead can neither hire nor assign, and its queued tasks wait. The
+notices go to the manager who set the budget. A lead can set budgets for its
+own crew; those notices go to the lead.
+
+Apart from sub-crews, cost comes only from the worker's own session. Subagent sessions a worker
 starts are not counted, and nothing is charged for a session whose cost
 OpenCode does not report. Monthly spend is counted from the first time the
 worker is seen in that month, so spend from before OpenCrew first saw a
