@@ -1,0 +1,99 @@
+# Role agents and quick checks
+
+OpenCrew installs three OpenCode agents for jobs that are too small to hire a
+worker for. They are ordinary agent files, so you can use them as native
+subagents for one-off work, or as the agent behind a hired worker.
+
+| Agent | What it does | Can edit files |
+| --- | --- | --- |
+| `opencrew-explorer` | Quick read-only checks: finds code, reads files, runs read-only commands and looks up docs, then answers in a few lines with `path:line` evidence. | No |
+| `opencrew-fixer` | One clearly scoped change across one or a few files, checked with the related tests or build. | Yes |
+| `opencrew-reviewer` | A second opinion on a plan, a diff or a worker's report: bugs, regressions and simpler alternatives, with a one-line verdict. | No |
+
+## Quick checks: use a subagent, not an assignment
+
+A native subagent runs in the background in its own child session and reports
+back once, so it costs the asking session about one extra turn. A tracked
+assignment costs the manager several turns (assign, report, review), which is
+worth it only for work that needs tracking, review or a worker that keeps its
+context.
+
+- Ask in plain words: "use the opencrew-explorer subagent to check whether
+  `parseDate` handles time zones". OpenCode lists each agent with its
+  description, so a session usually picks the right one by itself.
+- The `opencrew-manager` skill tells managers to do one-off work this way and
+  to hire only when the worker will get more work later.
+- A worker can use these subagents too, for example a fixer worker asking the
+  explorer to find every caller before it edits.
+
+## Choose a model per role
+
+Without a `model` line, a subagent uses the model of the session that called
+it, and a worker uses the project's default. To give a role its own model, add
+a line to the agent's front matter in `~/.config/opencode/agents/`:
+
+```markdown
+---
+description: Quick read-only checks. ...
+mode: all
+model: providerID/modelID#variant
+steps: 40
+```
+
+A fast, cheap model suits the explorer; your strongest model suits the
+reviewer. `opencode models` lists what you can use.
+
+The installer never overwrites a copy you changed. On upgrade, an agent file is
+replaced only while it still matches what OpenCrew shipped, and a file of the
+same name that OpenCrew did not install is left alone. `uninstall` removes only
+unchanged copies. The install report says what it did with each one.
+
+## Hire a worker as a role agent
+
+`opencrew_hire` takes an `agent`. For example, hire a coding worker with
+`agent: "opencrew-fixer"`, or a standing reviewer with
+`agent: "opencrew-reviewer"`. The role agents allow every `opencrew_*` tool,
+so a worker hired as the explorer or the reviewer can still report its work.
+
+With no `agent`, a hire uses OpenCode's built-in `general` agent. Some plugins
+remove `general` (oh-my-opencode-slim does by default); the hire then runs as
+`opencrew-fixer`, or as `build` if that is missing too, and its reply says so.
+A named agent that the project does not have is refused before anything is
+created.
+
+## Tool-loop guard
+
+A worker on a small model can get stuck repeating the same tool call. It is
+busy, not idle, so the [stall watch](workers.md) never fires, and every
+repeat re-reads the worker's whole context.
+
+OpenCrew watches every session for the same tool call with the same arguments
+returning the same result:
+
+- From the 3rd identical result in a row, the tool output ends with a short
+  `[opencrew]` notice telling the model to change approach.
+- After the 5th, the next identical `read`, `grep`, `glob` or `list` call is
+  refused. Other tools only get the notice.
+- A call that returns something new, such as a file that changed, starts the
+  count again.
+
+Set the plugin option `loopGuard` to `false` to turn it off. It needs an
+OpenCode version with tool hooks; on older versions it does nothing.
+
+## Replacing oh-my-opencode-slim
+
+oh-my-opencode-slim's specialists run on OpenCode's native subagents, which
+stay when you remove it. The role agents cover its explorer, fixer and oracle
+roles, and the loop guard covers its tool-loop guard. While both are
+installed:
+
+- Hiring without an `agent` works: OpenCrew falls back as described above.
+  Setting `"replaceBuiltinSubagents": false` in `oh-my-opencode-slim.json`
+  keeps `general` available.
+- Its Orchestrator becomes the default agent and has its own delegation rules.
+  Start manager sessions on `build`, or set `"setDefaultAgent": false`.
+- Both plugins warn about tool loops. Turn one guard off: `loopGuard: false`
+  here, or `"disabled_hooks": ["tool-loop-guard"]` there.
+- Its `context7` and `gh_grep` MCP servers can be added to `mcp` in
+  `opencode.json` directly, and any of its skills you use can be copied into
+  `~/.config/opencode/skills/`.

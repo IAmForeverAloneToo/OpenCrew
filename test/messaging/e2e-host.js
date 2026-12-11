@@ -232,7 +232,11 @@ class SimHost {
         location,
         options: { ...host.options },
         model: { async list() { return { location, data: [] }; } },
-        agent: { async get({ agentID }) { return { location, data: { id: agentID, permissions: [{ action: '*', resource: '*', effect: 'allow' }] } }; } },
+        agent: { async get({ agentID }) {
+          // host.missingAgents simulates a plugin (oh-my-opencode-slim) that removed an agent.
+          if (host.missingAgents?.has(agentID)) throw new Error(`Agent not found: ${agentID}`);
+          return { location, data: { id: agentID, permissions: [{ action: '*', resource: '*', effect: 'allow' }] } };
+        } },
         session: sessionApi,
         tool: { transform(edit) { edit({ add: def => tools.set(def.name, def) }); } },
       },
@@ -335,12 +339,12 @@ class SimHost {
     return this.start();
   }
 
-  async call(name, input, { sessionID, id, messageID, instance = 0 }) {
+  async call(name, input, { sessionID, id, messageID, instance = 0, agent = 'general' }) {
     const live = this.instances[instance];
     if (!live) throw new Error('OpenCrew is not running');
     const tool = live.tools.get(name);
     if (!tool) throw new Error(`unknown tool ${name}`);
-    const result = await tool.execute(input, { agent: 'general', sessionID, id: id ?? `call_${++this.callSeq}`, messageID: messageID ?? `msg_${this.callSeq}` });
+    const result = await tool.execute(input, { agent, sessionID, id: id ?? `call_${++this.callSeq}`, messageID: messageID ?? `msg_${this.callSeq}` });
     return result.content;
   }
 

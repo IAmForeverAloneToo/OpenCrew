@@ -31,6 +31,7 @@ Desktop shows the whole crew and lets you act on it with a click.
 | 🖥️ **Live panel** | Cards for every worker, a **Needs you** list, and buttons to hire, assign, review, stop and fire. It refreshes on its own and costs no tokens. |
 | 🎯 **Goals, queue and budgets** | Goals with sub-goals and progress, a work queue with repeating schedules, and dollar budgets per worker or crew. |
 | 💬 **Session messaging** | One-way mail, questions, conversations, broadcasts, and fan-out requests whose answers wake you once. |
+| 🔎 **Role agents** | Explorer, fixer and reviewer agents for quick checks as native subagents, each with its own model if you like. A guard stops sessions that loop on the same tool call. |
 
 No npm dependencies, no install scripts, and nothing outside your own OpenCode
 profile. The mailbox is a local SQLite file.
@@ -46,9 +47,10 @@ cd OpenCrew
 node scripts/install.mjs
 ```
 
-The installer builds the plugin, copies it and the `opencrew-manager` and
-`opencrew-messaging` skills into your OpenCode profile, adds it to `opencode.json`, and backs up anything
-it replaces. Run the same command again to upgrade.
+The installer builds the plugin, copies it, the `opencrew-manager` and
+`opencrew-messaging` skills and the role agents into your OpenCode profile,
+adds it to `opencode.json`, and backs up anything it replaces. Run the same
+command again to upgrade.
 
 | Command | What it does |
 | --- | --- |
@@ -145,6 +147,7 @@ installer wrote and switch the entry to the object form:
 | `budgetCheckMs` | `60000` | How often worker spend is read. |
 | `budgetInterrupt` | `false` | Also interrupt a worker's running turn when it reaches its budget. |
 | `hireDelegations` | none | Lets a trusted session hire for another manager. See [workers](docs/workers.md#hiring-for-another-manager). |
+| `loopGuard` | `true` | Warns a session stuck repeating the same tool call, and refuses repeated reads. `false` turns it off. See [tool-loop guard](docs/agents.md#tool-loop-guard). |
 
 ## Keeping token costs down
 
@@ -164,6 +167,7 @@ More in [keeping token costs down](docs/costs.md).
 | [Upgrading from opencode-session-link](docs/upgrading.md) | What was renamed and what carries over |
 | [The OpenCrew panel](docs/panel.md) | What the panel shows and what each button does |
 | [Workers](docs/workers.md) | Hiring, placement, models and delegation |
+| [Role agents](docs/agents.md) | Explorer, fixer and reviewer agents for quick checks, and the tool-loop guard |
 | [Goals, queue and budgets](docs/organization.md) | Organizing work across the crew |
 | [Token costs](docs/costs.md) | Where the spend goes and how to cut it |
 | [Development](docs/development.md) | Building, testing and the repository layout |

@@ -15,8 +15,10 @@ hire, assignment or message that a tool did not confirm.
 Every assignment, report and message wakes its recipient for a model turn
 over its whole context, yours included.
 
-- Do one-off work (a search, a quick answer, one edit) yourself or with a
-  native subagent. Hire only when the worker will get more work later.
+- Do one-off work yourself or with a native subagent: `opencrew-explorer`
+  for a quick read-only check, `opencrew-fixer` for one bounded edit,
+  `opencrew-reviewer` for a second opinion before a risky step. Hire only
+  when the worker will get more work later; these agents can back a hire.
 - Let workers or subagents do searching, file reading and long shell output,
   and ask for short results.
 - Never poll. After you assign, queue or dispatch, end your turn. OpenCrew

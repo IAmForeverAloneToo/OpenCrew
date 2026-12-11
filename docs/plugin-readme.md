@@ -10,7 +10,7 @@ The plugin ID is `opencrew`; the tools use `opencrew_*`.
 This folder is a built plugin. Install, upgrade and remove it with
 `node scripts/install.mjs` in a clone of the OpenCrew repository rather than
 by copying it by hand. The installer also copies the `opencrew-manager`
-and `opencrew-messaging` skills, updates `opencode.json`, and keeps a backup of everything it replaces.
+and `opencrew-messaging` skills and the role agents in `agents/`, updates `opencode.json`, and keeps a backup of everything it replaces.
 See `docs/install.md` in the repository.
 
 Keep `opencrew-manifest.json` with the package files. OpenCrew checks every

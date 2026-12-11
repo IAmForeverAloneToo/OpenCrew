@@ -9,7 +9,14 @@ parent/child relationship.
 ## Hiring
 
 `opencrew_hire` takes a `name`, a `role`, a `mission` (the worker's first
-turn) and optionally `model`, `effort` and `directory`.
+turn) and optionally `agent`, `model`, `effort` and `directory`.
+
+- **Agent.** With no `agent`, the worker runs as OpenCode's built-in
+  `general` agent. If a plugin removed `general` (oh-my-opencode-slim does),
+  it runs as `opencrew-fixer`, or `build` if that is missing too, and the
+  reply says so. A named agent the project does not have is refused. See
+  [role agents](agents.md) for the explorer, fixer and reviewer agents that
+  OpenCrew installs.
 
 - **Where the worker runs.** The worker uses the manager's project and exact
   working directory. If the manager is at another location than the session

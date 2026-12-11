@@ -115,6 +115,7 @@ form. Invalid values fall back to the default instead of stopping OpenCrew.
 | `budgetInterrupt` | `false` | Also interrupt a worker's running turn when it reaches its budget. |
 | `toolVisibility` | `"auto"` | `"auto"` shows each session only the tools it needs (see [which tools a session sees](workers.md#which-tools-a-session-sees)). `"all"` shows every tool to every session, as earlier versions did. |
 | `hireDelegations` | none | Lets a trusted session hire for another manager. See [hiring for another manager](workers.md#hiring-for-another-manager). |
+| `loopGuard` | `true` | Warns a session that repeats the same tool call with the same result, and refuses the 6th identical `read`, `grep`, `glob` or `list`. `false` turns it off. See [tool-loop guard](agents.md#tool-loop-guard). |
 
 ## Review runs
 

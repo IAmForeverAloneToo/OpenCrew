@@ -185,6 +185,11 @@ test('a fresh install builds the plugin, copies the skill, writes the config and
   }
   assert.equal(read(join(paths.configRoot, 'skills', 'opencrew-messaging', 'SKILL.md')), read(join(REPO, 'skills', 'opencrew-messaging', 'SKILL.md')));
   assert.equal(report.skills.length, 2);
+  for (const name of ['opencrew-explorer.md', 'opencrew-fixer.md', 'opencrew-reviewer.md']) {
+    assert.equal(read(join(paths.agentsDir, name)), read(join(REPO, 'agents', name)), name);
+  }
+  assert.deepEqual(dry.agents.map(a => a.action), ['install', 'install', 'install']);
+  assert.deepEqual(status({ home, env: ENV }).agents, ['opencrew-explorer', 'opencrew-fixer', 'opencrew-reviewer']);
   const config = join(paths.configRoot, 'opencode.json');
   assert.deepEqual(pluginEntries(paths, config), [pathToFileURL(paths.pluginDir).href]);
   assert.equal(plainValue(read(config)).$schema, 'https://opencode.ai/config.json');
@@ -319,6 +324,37 @@ test('uninstall removes the entry, plugin and skill but keeps the mailbox and ot
   assert(existsSync(join(report.backupDir, 'plugins', 'opencrew', 'opencrew-manifest.json')));
   assert(existsSync(join(paths.dataDir, 'mailbox.db')));
   assert.equal(status({ home, env: ENV }).installed, false);
+});
+
+test('role agents: an edited copy and an unrelated same-name file are kept, an unchanged one is updated and removed on uninstall', t => {
+  const home = fakeHome(t, 'install-agents');
+  const paths = installPaths({ home, env: ENV });
+  mkdirSync(paths.agentsDir, { recursive: true });
+  const mine = join(paths.agentsDir, 'opencrew-reviewer.md');
+  writeFileSync(mine, '---\ndescription: my own reviewer\n---\nMine.\n');
+  const first = run(home);
+  assert.deepEqual(first.agents.map(a => [a.name, a.action]),
+    [['opencrew-explorer.md', 'install'], ['opencrew-fixer.md', 'install'], ['opencrew-reviewer.md', 'kept']]);
+  assert.match(read(mine), /Mine\./, 'a file OpenCrew did not install is never replaced');
+
+  // The person sets a model on the explorer. A reinstall keeps it.
+  const explorer = join(paths.agentsDir, 'opencrew-explorer.md');
+  writeFileSync(explorer, read(explorer).replace('mode: all', 'mode: all\nmodel: opencode/big-pickle'));
+  // The fixer is unchanged but the installed plugin shipped an older copy of it.
+  const fixer = join(paths.agentsDir, 'opencrew-fixer.md');
+  const older = read(fixer).replace('You are the fixer', 'You were the fixer');
+  writeFileSync(fixer, older);
+  writeFileSync(join(paths.pluginDir, 'agents', 'opencrew-fixer.md'), older);
+  const second = run(home, { force: true });
+  assert.deepEqual(second.agents.map(a => a.action), ['kept', 'update', 'kept']);
+  assert.match(read(explorer), /model: opencode\/big-pickle/);
+  assert.equal(read(fixer), read(join(REPO, 'agents', 'opencrew-fixer.md')));
+  assert.equal(read(join(second.backupDir, 'agents', 'opencrew-fixer.md')), older, 'the replaced copy is backed up');
+
+  const removed = uninstall({ home, env: ENV, running: [] });
+  assert(!existsSync(fixer), 'an unchanged role agent is removed');
+  assert(existsSync(join(removed.backupDir, 'agents', 'opencrew-fixer.md')));
+  assert(existsSync(explorer) && existsSync(mine), 'edited and unrelated agents stay');
 });
 
 test('runs status, resume and pause change only the run mode of the installed mailbox', async t => {

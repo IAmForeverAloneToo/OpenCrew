@@ -449,3 +449,37 @@ test('a worker may submit without a separate picked_up, but not without results'
   assert.equal(reportsTo(host, MANAGER, 'submitted').length, 1);
   assert.match(reportsTo(host, MANAGER, 'submitted')[0].text, /the result/);
 });
+
+test('with OpenCode\'s general agent removed (as oh-my-opencode-slim does), a hire falls back to a role agent and says so', async t => {
+  const { host } = await setup(t);
+  host.missingAgents = new Set(['general']);
+  host.session(MANAGER).info.agent = 'build';
+  const content = await host.call('opencrew_hire', { name: 'fallback', mission: 'You are fallback.' }, { sessionID: MANAGER, agent: 'build' });
+  const id = /\((ses_worker\d+),/.exec(content)?.[1];
+  assert(id, content);
+  assert.match(content, /agent opencrew-fixer/);
+  assert.match(content, /general agent is not available/);
+  assert.equal(host.session(id).info.agent, 'opencrew-fixer');
+
+  // Without the role agents either, build stands in.
+  host.missingAgents = new Set(['general', 'opencrew-fixer']);
+  const second = await host.call('opencrew_hire', { name: 'second', mission: 'You are second.' }, { sessionID: MANAGER, agent: 'build' });
+  assert.match(second, /agent build/);
+
+  // A named agent that is missing is refused with a clear message and creates nothing.
+  const before = host.nextWorker;
+  const refused = await host.call('opencrew_hire', { name: 'third', mission: 'x', agent: 'general' }, { sessionID: MANAGER, agent: 'build' });
+  assert.match(refused, /Agent general is not available in this project/);
+  assert.equal(host.nextWorker, before, 'no session was created');
+
+  // The worker hired as a role agent still takes tracked work.
+  const { assignmentId } = await assign(host, 'fallback', 'Parse the file.');
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+});
+
+test('with the general agent present, a hire without an agent still uses general and adds no note', async t => {
+  const { host } = await setup(t);
+  const content = await host.call('opencrew_hire', { name: 'plain', mission: 'You are plain.' }, { sessionID: MANAGER });
+  assert.match(content, /agent general/);
+  assert.doesNotMatch(content, /not available/);
+});

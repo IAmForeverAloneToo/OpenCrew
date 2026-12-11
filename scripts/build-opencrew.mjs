@@ -11,8 +11,10 @@ const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 // Skill folders shipped with the release build and copied by the installer.
 export const SKILLS = Object.freeze(['opencrew-manager', 'opencrew-messaging']);
 const CORE_MODULES = Object.freeze(`assignments crew-board crew-overview crew-panel crew-runs delivery
-  hire-policy legacy-names manager-controls organization peer-text release-profile requests run-mode server stage-mailbox standalone-hire
+  hire-policy legacy-names loop-guard manager-controls organization peer-text release-profile requests run-mode server stage-mailbox standalone-hire
   store-utils tool-visibility worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
+
+export const ROLE_AGENTS = Object.freeze(['opencrew-explorer.md', 'opencrew-fixer.md', 'opencrew-reviewer.md']);
 
 // Relative paths of every file in a skill folder, sorted, with / separators.
 function skillFiles(directory, prefix = '') {
@@ -40,7 +42,7 @@ export function buildOpenCrew(destination, { coreOnly = false, supervisionStage 
       description: 'OpenCrew: persistent workers and cross-session coordination for OpenCode',
       engines: { node: '>=24.20.0' }, main: './index.js',
       exports: { '.': './index.js', ...(withDesktop ? { './gui-experimental': './gui-experimental.cjs' } : {}) },
-      files: ['index.js', 'dist', 'LICENSE', 'opencrew-manifest.json', ...(withDesktop ? ['gui-experimental.cjs', 'skills'] : [])],
+      files: ['index.js', 'dist', 'LICENSE', 'opencrew-manifest.json', ...(withDesktop ? ['gui-experimental.cjs', 'skills', 'agents'] : [])],
     })],
   ]);
   const discovered = readdirSync(source).filter(name => /^[a-z][a-z0-9-]*\.js$/.test(name)).sort();
@@ -71,6 +73,9 @@ export default { ...core, setup };
     SKILLS.forEach((skill, i) => {
       for (const name of skillFiles(skillDirs[i])) entries.set(`skills/${skill}/${name}`, readFileSync(join(skillDirs[i], name)));
     });
+    // Role agents (explorer, fixer, reviewer). The installer copies them into
+    // the OpenCode agents folder without overwriting a copy the user edited.
+    for (const name of ROLE_AGENTS) entries.set(`agents/${name}`, readFileSync(join(root, 'agents', name)));
   }
   const manifest = { displayName: 'OpenCrew', pluginID: 'opencrew', version: pkgVersion, schemaVersion: 1, mailboxSchemaVersion: 2,
     profile: coreOnly ? 'core-qualification' : supervisionStage ? 'supervision-stage' : 'release',

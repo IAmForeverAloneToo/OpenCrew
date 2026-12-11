@@ -18,6 +18,7 @@
     "src/messaging",
     "skills/opencrew-manager",
     "skills/opencrew-messaging",
+    "agents",
     "docs/install.md",
     "docs/plugin-readme.md",
     "CHANGELOG.md"

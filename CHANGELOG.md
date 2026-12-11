@@ -23,6 +23,14 @@ The first version to be published to npm.
   next to `opencrew-manager`.
 - The `toolVisibility` option. `"all"` shows every tool to every session, as
   earlier versions did.
+- Role agents `opencrew-explorer` (read-only checks), `opencrew-fixer`
+  (bounded edits) and `opencrew-reviewer` (second opinions). The installer
+  copies them to `~/.config/opencode/agents/` and never overwrites a copy you
+  changed. Use them as native subagents for quick checks or as a worker's
+  `agent`. See [role agents](docs/agents.md).
+- A tool-loop guard: a session that repeats the same tool call with the same
+  result gets a notice from the 3rd time, and the 6th identical `read`, `grep`,
+  `glob` or `list` is refused. Plugin option `loopGuard` (default `true`).
 
 ### Changed
 
@@ -31,7 +39,11 @@ The first version to be published to npm.
   18,000 on every model call). Crew tools appear after the first hire, report
   tools once a session is hired, and reply, answer and collect once they
   apply. Shown tools stay shown. Shorter tool descriptions throughout.
-
+- A hire without `agent` falls back to `opencrew-fixer`, then `build`, when
+  OpenCode's `general` agent is missing (oh-my-opencode-slim removes it), and
+  says so. A named agent the project does not have is refused with a clear
+  message instead of a permission-policy error.
+- The `opencrew-manager` skill names the role agents for one-off work.
 - `opencrew_ask`, `opencrew_converse` and `opencrew_broadcast` wait 2 minutes by
   default and at most 5 (was 5 and 10), and check for the answer less often the
   longer they wait.

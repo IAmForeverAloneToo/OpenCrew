@@ -19,7 +19,8 @@ import { createOrganization } from "./organization.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
-import { authorizeHire, readHireGrants, resolveHirePermissions } from './hire-policy.js';
+import { authorizeHire, chooseWorkerAgent, readHireGrants, resolveHirePermissions } from './hire-policy.js';
+import { registerLoopGuard } from './loop-guard.js';
 import { changeManagedWorkerModel, describeWorkerModel, getWorkerModelScope, makeWorkerModelView, parseWorkerModel, registerWorkerModelScope, selectWorkerModel } from "./worker-model.js";
 import {
   ManagerControlError, discoverSessions, findOwnedWorker, fireOwnedWorker, managerOf, readWorkerKey,
@@ -1222,9 +1223,10 @@ async function setup(context, attachSupervision) {
 
     const mine = parent === caller ? parentInfo : await getSessionInfo(caller);
     if (!mine || isArchived(mine)) return { content: "Error: could not verify an active calling session. No worker was created." };
-    const agent = label('agent', 100, 'general');
-    let workerID, placement, model, missionRow;
+    const requestedAgent = label('agent', 100);
+    let agent, agentNote, workerID, placement, model, missionRow;
     try {
+      ({ agent, note: agentNote } = await chooseWorkerAgent({ getScope: modelScope, manager: parentInfo, requested: requestedAgent }));
       const verifiedPermissions = await resolveHirePermissions({ getScope: modelScope, caller: mine, callerAgent: call.agent, manager: parentInfo, workerAgent: agent });
       model = await selectWorkerModel({ selection: parseWorkerModel(input), target: { location: parentInfo.location, directory: parentInfo.directory, agent }, getScope: modelScope });
       ({ workerID, placement } = await createStandaloneWorker(session, {
@@ -1268,7 +1270,7 @@ async function setup(context, attachSupervision) {
       : admission.status === 'pending' ? 'Pending automatic delivery; do not resend.'
       : `Delivery failed: ${oneLine(admission.error) || 'unknown error'}. No further retry is scheduled.`;
     return {
-      content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}`,
+      content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}${agentNote}`,
     };
   }
 
@@ -1535,7 +1537,7 @@ async function setup(context, attachSupervision) {
           name: { type: "string", description: "Short name, unique among your workers" },
           role: { type: "string", description: "What the worker does" },
           mission: { type: "string", description: "First instructions" },
-          agent: { type: "string", description: "Agent ID (default general)" },
+          agent: { type: "string", description: "Agent ID (default general; else opencrew-fixer, then build)" },
           model: { type: "string", description: "providerID/modelID (default: the configured model)" },
           effort: { type: "string", description: "Variant such as high; 'default' for none" },
           parent: { type: "string", description: "Manager session ID (default: you)" },
@@ -1665,6 +1667,7 @@ async function setup(context, attachSupervision) {
     }
   }
   const unregisterModelScope = registerWorkerModelScope(MODEL_SCOPES, context);
+  const disposeLoopGuard = await registerLoopGuard({ context, enabled: context.options?.loopGuard !== false, log: (message) => log(`[${instanceTag}] ${message}`) });
   let disposePanel;
 
   // A worker that starts or finishes a turn changes the panel without any
@@ -1744,6 +1747,7 @@ async function setup(context, attachSupervision) {
     panelNotify = null;
     try { panelEvents.abort(); } catch {}
     unregisterModelScope();
+    try { await disposeLoopGuard(); } catch {}
     try { await supervisor?.dispose(); } catch {}
     try {
       if (typeof disposePanel === "function") await disposePanel();
