@@ -70,9 +70,17 @@ before their delivery. No original attempt is erased.
 
 ## Pause without restoring an old mailbox
 
-The schema-2 development build starts with new run work paused. The development
-operator script is not an agent tool or panel action. Point it at an existing
-synthetic mailbox directory, not a database file:
+New run work starts paused. On an installed OpenCrew, change it with the
+installer (this is not an agent tool or panel action):
+
+```text
+node scripts/install.mjs runs status
+node scripts/install.mjs runs resume
+node scripts/install.mjs runs pause
+```
+
+For a synthetic development mailbox, point the development operator script at
+the existing mailbox directory, not a database file:
 
 ```text
 node scripts/opencrew-run-mode.mjs status --stage-mailbox <absolute-fixture-directory>

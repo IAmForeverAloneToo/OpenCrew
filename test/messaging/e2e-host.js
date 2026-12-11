@@ -20,22 +20,42 @@ import { TMP_ROOT } from '../helpers.js';
 
 let moduleCopy = 0;
 
-export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallAfterMs = 400, panel = false, options = {} } = {}) {
+// By default the plugin is loaded from source with OPENCREW_DATA_DIR set to a
+// fresh temp folder. To exercise an installed package instead, pass
+// `plugin: { moduleUrl, home, dataDir }`: the package's index.js is loaded with
+// HOME/USERPROFILE pointing at `home` and no data dir override, so it picks
+// its mailbox exactly as it would on a real machine (`dataDir` is where the
+// test expects that mailbox to be).
+export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallAfterMs = 400, panel = false, options = {}, plugin = null } = {}) {
   mkdirSync(TMP_ROOT, { recursive: true });
-  const dataDir = mkdtempSync(join(TMP_ROOT, `${label}-`));
-  const projectDir = join(dataDir, 'project');
+  const scratch = mkdtempSync(join(TMP_ROOT, `${label}-`));
+  const dataDir = plugin?.dataDir ?? scratch;
+  const projectDir = join(scratch, 'project');
   mkdirSync(projectDir, { recursive: true });
-  const host = new SimHost({ dataDir, projectDir, options: { pollIntervalMs, stallAfterMs, ...options }, panel });
+  const host = new SimHost({ dataDir, projectDir, options: { pollIntervalMs, stallAfterMs, ...options }, panel, plugin });
   t.after(async () => {
     await host.stopAll();
     host.closeDb();
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
   });
   return host;
 }
 
+function withEnv(values, fn) {
+  const prior = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+  return Promise.resolve().then(fn).finally(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+}
+
 class SimHost {
-  constructor({ dataDir, projectDir, options, panel = false }) {
+  constructor({ dataDir, projectDir, options, panel = false, plugin = null }) {
+    this.plugin = plugin;
     this.dataDir = dataDir;
     this.projectDir = projectDir;
     this.options = options;
@@ -254,16 +274,23 @@ class SimHost {
   // ---- plugin instances ----
 
   async start({ directory = this.projectDir } = {}) {
-    const previous = process.env.OPENCREW_DATA_DIR;
-    process.env.OPENCREW_DATA_DIR = this.dataDir;
-    let setup;
-    try { ({ setup } = await import(`../../src/messaging/server.js?e2e_${++moduleCopy}`)); }
-    finally {
-      if (previous === undefined) delete process.env.OPENCREW_DATA_DIR;
-      else process.env.OPENCREW_DATA_DIR = previous;
-    }
     const { tools, context } = this.context(directory);
-    const dispose = await setup(context);
+    let dispose;
+    if (this.plugin) {
+      const { home, moduleUrl } = this.plugin;
+      // The module reads its home at import time and checks its own package
+      // files during setup, so both run with the redirected home.
+      dispose = await withEnv({ HOME: home, USERPROFILE: home, OPENCREW_DATA_DIR: undefined, SESSION_LINK_DATA_DIR: undefined }, async () => {
+        const plugin = await import(`${moduleUrl}?e2e_${++moduleCopy}`);
+        return plugin.default.setup(context);
+      });
+    } else {
+      let setup;
+      await withEnv({ OPENCREW_DATA_DIR: this.dataDir }, async () => {
+        ({ setup } = await import(`../../src/messaging/server.js?e2e_${++moduleCopy}`));
+      });
+      dispose = await setup(context);
+    }
     if (!tools.size) throw new Error('OpenCrew registered no tools');
     const instance = { tools, dispose, stopped: false };
     this.instances.push(instance);

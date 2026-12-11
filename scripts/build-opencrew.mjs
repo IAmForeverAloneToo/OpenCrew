@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const version = '0.4.0-dev';
+const version = '0.6.0';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 const CORE_MODULES = Object.freeze(`activation-permit activation-schema assignments crew-board crew-overview crew-panel crew-runs delivery

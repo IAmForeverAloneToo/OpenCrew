@@ -4,11 +4,21 @@ OpenCrew is an OpenCode plugin that lets sessions message each other and lets a 
 
 This repository builds the plugin. The repository itself is **not** a plugin directory. Do not add it directly to OpenCode's plugin configuration.
 
+## Install
+
+Close OpenCode, then run this in the repository folder:
+
+```powershell
+node scripts/install.mjs
+```
+
+It builds the plugin, installs it with the `opencrew-manager` skill into your OpenCode profile, adds it to `opencode.json`, and backs up anything it replaces. The same command upgrades an existing install, including one made under the earlier `opencode-session-link` name, and keeps your mailbox. See [installing OpenCrew](docs/install.md) for details, `status`, `uninstall` and turning review runs on.
+
 ## What it does
 
 OpenCrew provides persistent worker sessions, manager-only worker controls, tracked assignments, async reply collection, and a live Desktop panel to watch and direct the crew (see [the OpenCrew panel](docs/opencrew-panel.md)). The plugin ID is `opencrew` and its tools use `opencrew_*` names. Installs made under the earlier `opencode-session-link` name can upgrade in place: see [upgrading from opencode-session-link](docs/opencrew-rename-upgrade.md).
 
-Build a release with `node scripts/build-opencrew.mjs <new-output-directory>`. See [package and skill installation](docs/opencrew-package.md) and the [coordination contract](docs/opencrew-protocol.md). The standalone `skills/opencrew-manager` directory is usable without other skills.
+To only build the package, run `node scripts/build-opencrew.mjs <new-output-directory>`. See the [coordination contract](docs/opencrew-protocol.md). The standalone `skills/opencrew-manager` directory is usable without other skills.
 
 ## Keeping token costs down
 
@@ -30,7 +40,7 @@ npm test
 npm run test:coverage
 ```
 
-Tests use only synthetic local fixtures under a unique directory in the per-user temp folder. Some install, release and supervision tests exercise Windows-only paths and are expected to fail or skip elsewhere.
+Tests use only synthetic local fixtures under a unique directory in the per-user temp folder. A few native-harness tests need Windows and are skipped or fail elsewhere.
 
 ## License
 

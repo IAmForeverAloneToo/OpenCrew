@@ -780,6 +780,30 @@ async function prepareProductionSupervisionRuntime(context) {
   return { db, manifest, permit, activationPermit, release, isVerifiedMailbox };
 }
 
+// ---------- local release (the normal install) ----------
+
+// A package built with the default "release" profile is the normal install:
+// scripts/install.mjs puts it in the OpenCode plugins folder and it uses the
+// default mailbox (or OPENCREW_DATA_DIR). Its manifest must still match every
+// packaged file, so a half-copied or edited install is refused with a clear
+// message instead of running mixed code. Returns null for a source tree and
+// for every other profile, which keep their own startup rules.
+export const LOCAL_RELEASE_PROFILE = "release";
+
+function readLocalRelease() {
+  const profile = readReleaseProfile();
+  if (profile?.profile !== LOCAL_RELEASE_PROFILE) return null;
+  if (profile.mailboxSchemaVersion !== MAILBOX_SCHEMA_VERSION) {
+    throw new Error(`OpenCrew ${profile.version} expects mailbox schema ${profile.mailboxSchemaVersion}, but this code uses schema ${MAILBOX_SCHEMA_VERSION}. Reinstall with scripts/install.mjs. No mailbox was opened.`);
+  }
+  try {
+    verifyManifestFiles(profile);
+  } catch (e) {
+    throw new Error(`OpenCrew install at ${profile.packageDirectory} is incomplete or was changed (${e?.message ?? e}). Reinstall with scripts/install.mjs. No mailbox was opened.`);
+  }
+  return profile;
+}
+
 async function setup(context, attachSupervision, attachProductionSupervision, attachPlaybooks) {
   if (attachPlaybooks !== undefined) {
     if (typeof attachPlaybooks !== 'function' || attachSupervision || attachProductionSupervision ||
@@ -814,7 +838,8 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   if (attachProductionSupervision && !production) {
     throw new Error('Production supervision can only be attached by the verified supervision-release runtime. No mailbox was opened.');
   }
-  if (!guarded && !runStageMailboxAllowed(DATA_DIR)) throw new Error('OpenCrew 0.4 development builds require a separate synthetic test mailbox. No mailbox was opened.');
+  const localRelease = guarded || attachPlaybooks || attachSupervision ? null : readLocalRelease();
+  if (!guarded && !localRelease && !runStageMailboxAllowed(DATA_DIR)) throw new Error('OpenCrew development builds require a separate synthetic test mailbox. Install a release with scripts/install.mjs to use your real mailbox. No mailbox was opened.');
   if (!isOpenCode2HostContext(context)) {
     log("setup() called on a host without session.hook; staying inert");
     try { guarded?.db.close(); } catch {}

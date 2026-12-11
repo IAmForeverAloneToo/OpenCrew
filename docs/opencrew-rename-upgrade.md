@@ -49,25 +49,20 @@ Every tool keeps its suffix, so `session_link_assign` is now
 ## Steps
 
 1. Close OpenCode Desktop.
-2. Build a release with `node scripts/build-opencrew.mjs <new-output-directory>`
-   and copy it to `~/.config/opencode/plugins/opencrew`.
-3. In `opencode.json` or `opencode.jsonc`, change the plugin entry that points
-   at `plugins/opencode-session-link` so it points at `plugins/opencrew`. Keep
-   its options, such as `hireDelegations`. Leave only one entry: if OpenCrew
-   finds the old plugin loaded in the same host, it stays inert and writes the
-   reason to its log.
-4. Replace `session_link_*` with `opencrew_*` anywhere you name tools
-   yourself, such as agent `tools` or `permission` settings and custom
-   prompts.
-5. Replace the `session-link-manager` skill folder with
-   `skills/opencrew-manager` from the build, and update anything that loads
-   the skill by name.
-6. Optionally rename `SESSION_LINK_DATA_DIR` and the model variables to their
+2. Run `node scripts/install.mjs` in the OpenCrew repository (see
+   [installing OpenCrew](install.md)). It installs `plugins/opencrew` and the
+   `opencrew-manager` skill, points the `opencode-session-link` plugin entry at
+   OpenCrew with its options kept, renames `session_link_*` tool names and the
+   old skill name in the config file, and moves the old plugin and skill
+   folders to `opencrew-backups`. Only one entry is left: if OpenCrew finds the
+   old plugin loaded in the same host, it stays inert and writes the reason to
+   its log.
+3. Replace `session_link_*` with `opencrew_*` anywhere else you name tools
+   yourself, such as custom prompts or project-level `opencode.json` files.
+4. Optionally rename `SESSION_LINK_DATA_DIR` and the model variables to their
    `OPENCREW_*` names.
-7. Start OpenCode, open a manager session and check that `opencrew_workers`
+5. Start OpenCode, open a manager session and check that `opencrew_workers`
    lists your existing workers and that the **OpenCrew** panel opens.
-8. Once you are satisfied, delete `plugins/opencode-session-link`, or keep it
-   outside the plugins folder as a rollback copy.
 
 Workers that were hired before the upgrade keep working. Their transcripts
 still mention `session_link_*` tools, but they are offered only the
@@ -76,7 +71,8 @@ do not change.
 
 ## Rolling back
 
-Put the old plugin entry back and remove the new one. If a supervisor write
+Close OpenCode and copy the old plugin folder and config file back from the
+backup folder the installer printed. If a supervisor write
 already renamed the notices column, an older build refuses that table. With
 OpenCode closed, rename it back first:
 
@@ -98,10 +94,3 @@ break stored data. None of them is shown in the UI or used as a tool name.
 
 The old names that OpenCrew still has to recognise live in
 `src/messaging/legacy-names.js`.
-
-## Scripted installers
-
-The installer and cutover scripts that verify an exact earlier release
-artifact by its pinned SHA-256 still describe those earlier artifacts, which
-were built under the old names. They need new pins from a fresh OpenCrew
-build before they can install it. Until then, use the steps above.

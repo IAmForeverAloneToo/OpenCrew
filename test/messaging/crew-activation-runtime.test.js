@@ -161,10 +161,10 @@ test('the activation build is exactly 0.4.0 activation-release with schema1 mani
 test('dev and core builds keep their versions and the development stage fence', t => {
   const base = fixture(t, 'activation-devbuild-');
   const dev = buildOpenCrew(join(base, 'dev'));
-  assert.equal(dev.manifest.version, '0.4.0-dev');
+  assert.equal(dev.manifest.version, '0.6.0');
   assert.equal(dev.manifest.profile, 'release');
   const core = buildOpenCrew(join(base, 'core'), { coreOnly: true });
-  assert.equal(core.manifest.version, '0.4.0-dev');
+  assert.equal(core.manifest.version, '0.6.0');
   assert.equal(core.manifest.profile, 'core-qualification');
   // The development source tree is not an activation code tree.
   assert.equal(readActivationProfile(), null);

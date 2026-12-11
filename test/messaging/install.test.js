@@ -1,0 +1,301 @@
+// Tests for scripts/install.mjs: the one-command local install, the upgrade
+// from opencode-session-link, uninstall and the run-mode command. Every test
+// uses a fake home under the per-user temp folder; the real profile is never
+// touched. The installed package is then loaded the way OpenCode loads it
+// and driven through a full hire -> assign -> report loop.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import test from 'node:test';
+import { TMP_ROOT } from '../helpers.js';
+import { ASSIGNMENT, createHost, diligentWorker, recordingManager } from './e2e-host.js';
+import { editConfig, install, installPaths, mailboxPlan, parseJsonc, plainValue, runs, status, uninstall } from '../../scripts/install.mjs';
+
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
+const MANAGER = 'ses_manager';
+const ENV = {}; // no XDG_CONFIG_HOME, no OPENCREW_DATA_DIR
+
+function fakeHome(t, label = 'install') {
+  mkdirSync(TMP_ROOT, { recursive: true });
+  const home = mkdtempSync(join(TMP_ROOT, `${label}-`));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+}
+
+const run = (home, options = {}) => install({ home, env: ENV, running: [], ...options });
+const read = file => readFileSync(file, 'utf8');
+const pluginEntries = (paths, file) => (plainValue(read(file)).plugin ?? []);
+
+async function startInstalled(t, home, label) {
+  const paths = installPaths({ home, env: ENV });
+  const plan = mailboxPlan(paths);
+  const host = await createHost(t, {
+    label,
+    plugin: { home, moduleUrl: pathToFileURL(join(paths.pluginDir, 'dist', 'index.js')).href, dataDir: plan.dir },
+  });
+  host.addSession(MANAGER, { title: 'Manager', brain: recordingManager() });
+  host.brainFor = () => diligentWorker();
+  await host.start();
+  return host;
+}
+
+async function hireAndAssign(host, name) {
+  const hired = await host.call('opencrew_hire', { name, mission: `You are ${name}.` }, { sessionID: MANAGER });
+  assert.match(hired, /ses_worker\d+/, hired);
+  const assigned = await host.call('opencrew_assign', { worker: name, text: `Task for ${name}.` }, { sessionID: MANAGER });
+  const assignmentId = /Assignment (asg_\S+)/.exec(assigned)?.[1];
+  assert(assignmentId, assigned);
+  await host.until(() => host.row('SELECT status FROM assignments WHERE id=?', assignmentId)?.status === 'submitted', { what: 'submission' });
+  await host.settle();
+  return assignmentId;
+}
+
+// ---------- config editing ----------
+
+test('editConfig adds an entry and keeps comments, trailing commas and other plugins', t => {
+  const paths = installPaths({ home: fakeHome(t), env: ENV });
+  const url = pathToFileURL(paths.pluginDir).href;
+  const text = '// my config\n{\n  /* keep */ "plugin": ["other-plugin", ],\n  "model": "x/y", // trailing\n}\n';
+  const { text: next, changes } = editConfig(text, paths);
+  assert.match(next, /\/\/ my config/);
+  assert.match(next, /\/\* keep \*\//);
+  assert.match(next, /\/\/ trailing/);
+  assert.deepEqual(plainValue(next).plugin, ['other-plugin', url]);
+  assert.equal(plainValue(next).model, 'x/y');
+  assert.deepEqual(changes, ['added the OpenCrew plugin entry']);
+  // Running it again changes nothing.
+  assert.equal(editConfig(next, paths).text, next);
+  assert.deepEqual(editConfig(next, paths).changes, []);
+});
+
+test('editConfig creates the plugin list when there is none, and handles an empty list', t => {
+  const paths = installPaths({ home: fakeHome(t), env: ENV });
+  const url = pathToFileURL(paths.pluginDir).href;
+  assert.deepEqual(plainValue(editConfig('{}', paths).text), { plugin: [url] });
+  assert.deepEqual(plainValue(editConfig('{ "a": 1 }', paths).text), { plugin: [url], a: 1 });
+  assert.deepEqual(plainValue(editConfig('{ "plugin": [] }', paths).text), { plugin: [url] });
+  assert.throws(() => editConfig('{ "plugin": "x" }', paths), /not a list/);
+  assert.throws(() => editConfig('{ "plugin": [', paths), /not valid JSON/);
+});
+
+test('editConfig moves a session-link entry to OpenCrew, keeps its options, renames tools and drops duplicates', t => {
+  const paths = installPaths({ home: fakeHome(t), env: ENV });
+  const url = pathToFileURL(paths.pluginDir).href;
+  const legacy = pathToFileURL(paths.legacyPluginDir).href;
+  const text = `{
+  "plugin": [
+    "a",
+    [${JSON.stringify(legacy)}, { "hireDelegations": [{ "caller": "c", "manager": "m", "projectID": "p" }] }], // old
+    ${JSON.stringify(`${url}/`)},
+    "b"
+  ],
+  "agent": { "build": { "tools": { "session_link_send": true, "session_link_hire": false } } },
+  "instructions": ["Load the session-link-manager skill."]
+}`;
+  const { text: next, changes } = editConfig(text, paths);
+  const value = plainValue(next);
+  assert.deepEqual(value.plugin, ['a', [url, { hireDelegations: [{ caller: 'c', manager: 'm', projectID: 'p' }] }], 'b']);
+  assert.deepEqual(value.agent.build.tools, { opencrew_send: true, opencrew_hire: false });
+  assert.deepEqual(value.instructions, ['Load the opencrew-manager skill.']);
+  assert.match(next, /\/\/ old/);
+  assert.equal(changes.length, 3);
+});
+
+test('editConfig with remove takes out every OpenCrew entry and nothing else', t => {
+  const paths = installPaths({ home: fakeHome(t), env: ENV });
+  const url = pathToFileURL(paths.pluginDir).href;
+  const legacy = pathToFileURL(paths.legacyPluginDir).href;
+  const only = editConfig(`{ "plugin": [${JSON.stringify(url)}] }`, paths, { remove: true }).text;
+  assert.deepEqual(plainValue(only).plugin, []);
+  for (const order of [['x', url, 'y', legacy], [url, legacy, 'x'], ['x', url, legacy], [url, 'x', legacy, 'y']]) {
+    const text = `{ "plugin": [${order.map(e => JSON.stringify(e)).join(', ')}] }`;
+    assert.deepEqual(plainValue(editConfig(text, paths, { remove: true }).text).plugin, order.filter(e => e !== url && e !== legacy), order.join());
+  }
+});
+
+test('parseJsonc rejects broken input with a readable message', () => {
+  assert.throws(() => parseJsonc('{ "a": 1 } x'), /trailing content/);
+  assert.throws(() => parseJsonc('[1]'), /must be a JSON object/);
+  assert.throws(() => parseJsonc('{ "a": /* x }'), /unterminated comment/);
+});
+
+// ---------- install ----------
+
+test('a fresh install builds the plugin, copies the skill, writes the config and runs the real loop', async t => {
+  const home = fakeHome(t, 'install-fresh');
+  const paths = installPaths({ home, env: ENV });
+  const dry = run(home, { dryRun: true });
+  assert.equal(dry.mailbox.state, 'new');
+  assert(!existsSync(paths.configRoot), 'a dry run writes nothing');
+
+  const report = run(home);
+  assert.equal(report.upgrade, null);
+  assert.equal(report.version, JSON.parse(read(join(REPO, 'package.json'))).version);
+  assert(existsSync(join(paths.pluginDir, 'opencrew-manifest.json')));
+  assert.equal(JSON.parse(read(join(paths.pluginDir, 'opencrew-manifest.json'))).profile, 'release');
+  assert.equal(read(join(paths.skillDir, 'SKILL.md')), read(join(REPO, 'skills', 'opencrew-manager', 'SKILL.md')));
+  const config = join(paths.configRoot, 'opencode.json');
+  assert.deepEqual(pluginEntries(paths, config), [pathToFileURL(paths.pluginDir).href]);
+  assert.equal(plainValue(read(config)).$schema, 'https://opencode.ai/config.json');
+  assert.deepEqual(readdirSync(paths.configRoot).filter(n => n.startsWith('.opencrew-install-')), [], 'no staging folder is left');
+
+  const host = await startInstalled(t, home, 'install-fresh-run');
+  const asg = await hireAndAssign(host, 'parser');
+  assert.match(host.inbox(MANAGER, 'assignment_report')[0].text, /State: submitted/);
+  assert.equal(ASSIGNMENT.exec(host.inbox(MANAGER, 'assignment_report')[0].text)[1], asg);
+  // The installed package opened the default mailbox under the home, at schema 2.
+  assert.equal(host.dataDir, join(home, '.local', 'share', 'opencode', 'opencrew'));
+  assert.equal(host.row('PRAGMA user_version').user_version, 2);
+  assert.equal(status({ home, env: ENV }).installed, true);
+});
+
+test('reinstalling upgrades in place, keeps the mailbox and backs up the previous install', async t => {
+  const home = fakeHome(t, 'install-again');
+  const paths = installPaths({ home, env: ENV });
+  run(home);
+  const host = await startInstalled(t, home, 'install-again-run');
+  await hireAndAssign(host, 'first');
+  await host.stopAll();
+  host.closeDb();
+  const config = join(paths.configRoot, 'opencode.json');
+  const configBefore = read(config);
+
+  const report = run(home);
+  assert.equal(report.upgrade, 'opencrew');
+  assert.equal(report.mailbox.state, 'existing');
+  assert.deepEqual(report.configChanges, []);
+  assert.equal(read(config), configBefore);
+  assert(existsSync(join(report.backupDir, 'plugins', 'opencrew', 'opencrew-manifest.json')));
+  assert(existsSync(join(report.backupDir, 'mailbox', 'mailbox.db')));
+  const record = JSON.parse(read(join(report.backupDir, 'install-record.json')));
+  assert.equal(record.mailboxCopy.from, paths.dataDir);
+
+  const again = await startInstalled(t, home, 'install-again-run2');
+  assert.match(await again.call('opencrew_workers', {}, { sessionID: MANAGER }), /first/);
+});
+
+test('an opencode-session-link install is upgraded: old plugin and skill backed up, entry moved, mailbox reused', async t => {
+  const home = fakeHome(t, 'install-legacy');
+  const paths = installPaths({ home, env: ENV });
+  // The old install: plugin folder, skill and a jsonc config with options.
+  mkdirSync(paths.legacyPluginDir, { recursive: true });
+  writeFileSync(join(paths.legacyPluginDir, 'index.js'), 'export default {};\n');
+  mkdirSync(paths.legacySkillDir, { recursive: true });
+  writeFileSync(join(paths.legacySkillDir, 'SKILL.md'), 'old skill\n');
+  const jsonc = join(paths.configRoot, 'opencode.jsonc');
+  writeFileSync(jsonc, `// mine\n{\n  "plugin": [[${JSON.stringify(pathToFileURL(paths.legacyPluginDir).href)}, { "pollIntervalMs": 1000 }]],\n  "permission": { "session_link_broadcast": "deny" },\n}\n`);
+  // Its mailbox lives in the old session-link folder: make a real one.
+  mkdirSync(paths.legacyDataDir, { recursive: true });
+  const first = await createHost(t, { label: 'install-legacy-seed', plugin: null });
+  first.addSession(MANAGER, { title: 'Manager', brain: recordingManager() });
+  first.brainFor = () => diligentWorker();
+  await first.start();
+  await hireAndAssign(first, 'veteran');
+  await first.stopAll();
+  first.closeDb();
+  for (const name of ['mailbox.db', 'mailbox.db-wal', 'mailbox.db-shm']) {
+    if (existsSync(join(first.dataDir, name))) writeFileSync(join(paths.legacyDataDir, name), readFileSync(join(first.dataDir, name)));
+  }
+
+  const report = run(home);
+  assert.equal(report.upgrade, 'opencode-session-link');
+  assert.equal(report.config, jsonc);
+  assert.deepEqual(report.mailbox, { dir: paths.legacyDataDir, state: 'existing', legacy: true });
+  assert(!existsSync(paths.legacyPluginDir));
+  assert(!existsSync(paths.legacySkillDir));
+  assert(existsSync(join(report.backupDir, 'plugins', 'opencode-session-link', 'index.js')));
+  assert.equal(read(join(report.backupDir, 'skills', 'session-link-manager', 'SKILL.md')), 'old skill\n');
+  assert(existsSync(join(report.backupDir, 'opencode.jsonc')));
+  const text = read(jsonc);
+  assert.match(text, /^\/\/ mine/);
+  const value = plainValue(text);
+  assert.deepEqual(value.plugin, [[pathToFileURL(paths.pluginDir).href, { pollIntervalMs: 1000 }]]);
+  assert.deepEqual(value.permission, { opencrew_broadcast: 'deny' });
+  assert(!existsSync(join(paths.configRoot, 'opencode.json')), 'no second config is created');
+
+  // The new plugin opens the old mailbox in place and sees the old worker.
+  const host = await startInstalled(t, home, 'install-legacy-run');
+  assert.equal(host.dataDir, paths.legacyDataDir);
+  assert.match(await host.call('opencrew_workers', {}, { sessionID: MANAGER }), /veteran/);
+  assert(!existsSync(join(paths.dataDir, 'mailbox.db')), 'no second mailbox was started');
+});
+
+test('install refuses while OpenCode is running and when two mailboxes exist, changing nothing', t => {
+  const home = fakeHome(t, 'install-refuse');
+  const paths = installPaths({ home, env: ENV });
+  assert.throws(() => run(home, { running: ['OpenCode.exe'] }), /Close OpenCode first \(running: OpenCode\.exe\)/);
+  assert(!existsSync(paths.configRoot));
+  for (const dir of [paths.dataDir, paths.legacyDataDir]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'mailbox.db'), '');
+  }
+  assert.throws(() => run(home), /mailbox in both/);
+  assert(!existsSync(paths.configRoot));
+  // --force skips only the running check.
+  assert.throws(() => run(home, { running: ['opencode'], force: true }), /mailbox in both/);
+});
+
+test('an installed package whose files were changed refuses to start and opens no mailbox', async t => {
+  const home = fakeHome(t, 'install-tamper');
+  const paths = installPaths({ home, env: ENV });
+  run(home);
+  appendFileSync(join(paths.pluginDir, 'dist', 'assignments.js'), '\n// edited\n');
+  const host = await createHost(t, {
+    label: 'install-tamper-run',
+    plugin: { home, moduleUrl: pathToFileURL(join(paths.pluginDir, 'dist', 'index.js')).href, dataDir: paths.dataDir },
+  });
+  await assert.rejects(host.start(), /incomplete or was changed[\s\S]*No mailbox was opened/);
+  assert(!existsSync(join(paths.dataDir, 'mailbox.db')));
+});
+
+test('uninstall removes the entry, plugin and skill but keeps the mailbox and other plugins', async t => {
+  const home = fakeHome(t, 'install-remove');
+  const paths = installPaths({ home, env: ENV });
+  mkdirSync(paths.configRoot, { recursive: true });
+  writeFileSync(join(paths.configRoot, 'opencode.json'), '{ "plugin": ["keep-me"] }\n');
+  run(home);
+  const host = await startInstalled(t, home, 'install-remove-run');
+  await host.stopAll();
+  host.closeDb();
+
+  const report = uninstall({ home, env: ENV, running: [] });
+  assert.deepEqual(pluginEntries(paths, join(paths.configRoot, 'opencode.json')), ['keep-me']);
+  assert(!existsSync(paths.pluginDir));
+  assert(!existsSync(paths.skillDir));
+  assert(existsSync(join(report.backupDir, 'plugins', 'opencrew', 'opencrew-manifest.json')));
+  assert(existsSync(join(paths.dataDir, 'mailbox.db')));
+  assert.equal(status({ home, env: ENV }).installed, false);
+});
+
+test('runs status, resume and pause change only the run mode of the installed mailbox', async t => {
+  const home = fakeHome(t, 'install-runs');
+  run(home);
+  await assert.rejects(runs('status', { home, env: ENV }), /No mailbox yet/);
+  const host = await startInstalled(t, home, 'install-runs-run');
+  await host.stopAll();
+  host.closeDb();
+  assert.equal((await runs('status', { home, env: ENV })).mode, 'paused');
+  assert.deepEqual(await runs('resume', { home, env: ENV }), { mailbox: host.dataDir, mode: 'active', changed: true });
+  assert.equal((await runs('resume', { home, env: ENV })).changed, false);
+  assert.equal((await runs('pause', { home, env: ENV })).mode, 'paused');
+  await assert.rejects(runs('stop', { home, env: ENV }), /runs status\|pause\|resume/);
+});
+
+test('the command line installs into the given home and reports status as JSON', t => {
+  const home = fakeHome(t, 'install-cli');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: '', OPENCREW_DATA_DIR: '', SESSION_LINK_DATA_DIR: '' };
+  for (const key of ['XDG_CONFIG_HOME', 'OPENCREW_DATA_DIR', 'SESSION_LINK_DATA_DIR']) delete env[key];
+  const script = join(REPO, 'scripts', 'install.mjs');
+  const out = execFileSync(process.execPath, [script, 'install', '--force', '--json'], { env, encoding: 'utf8' });
+  assert.equal(JSON.parse(out).pluginDir, join(home, '.config', 'opencode', 'plugins', 'opencrew'));
+  const state = JSON.parse(execFileSync(process.execPath, [script, 'status'], { env, encoding: 'utf8' }));
+  assert.equal(state.installed, true);
+  assert.equal(state.profile, 'release');
+  let failed = null;
+  try { execFileSync(process.execPath, [script, 'nonsense'], { env, encoding: 'utf8', stdio: 'pipe' }); } catch (error) { failed = error; }
+  assert.equal(failed?.status, 1);
+  assert.match(String(failed.stderr), /Usage/);
+});
