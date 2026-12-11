@@ -30,8 +30,13 @@ canReview}`. `reply` is `null` or `{kind: "report"|"message", state, excerpt,
 at}`. Text fields are one line: `summary` at most 140 characters, `role` 120,
 `excerpt` 240.
 
+With model tiers on (the default), the `crewOverview` reply also has
+`routing: {enabled, tiers, workers}`: `tiers` maps `light`, `standard` and
+`strong` to the model set in the `routing` option (or `null`), and `workers`
+maps a worker's session ID to `{tier, asked, stepped}` for routed workers.
+
 `crewAct` actions and their fields: `hire` (`name`, `text`, optional `role`,
-`model`), `assign` (`worker`, `text`), `retry` (`worker`, `attemptID`,
+and `model` or `tier`), `assign` (`worker`, `text`, optional `tier`), `retry` (`worker`, `attemptID`,
 `text`), `handoff` (`worker` = the new worker, `attemptID`, `reason`, optional
 `text`: without it the attempt's own task text is used, read only from that
 manager's attempts),

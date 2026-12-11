@@ -227,7 +227,7 @@ function describeEvery(ms) {
   return `${minutes}m`;
 }
 
-export function createOrganization({ db, getSessionInfo, insertMail, admitMail, assign, stopWorker = null, options = {}, log = () => {} }) {
+export function createOrganization({ db, getSessionInfo, insertMail, admitMail, assign, stopWorker = null, budgetSteps = null, options = {}, log = () => {} }) {
   if (typeof assign !== 'function') throw new TypeError('createOrganization requires the opencrew_assign executor.');
   const config = readOrganizationOptions(options);
   applyOrganizationSchema(db);
@@ -369,6 +369,25 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
     return null;
   }
 
+  // How close the nearest budget over a worker is to its limit, as
+  // { fraction, whose }, or null without budgets. With no worker (a new
+  // hire), only the crew budget counts. Model routing steps down a tier from
+  // this.
+  function budgetPressure(manager, worker = null) {
+    if (!config.budgets) return null;
+    const budgets = worker ? budgetsFor(manager, worker)
+      : db.prepare(`SELECT * FROM org_budgets WHERE manager_session=? AND scope='crew'`).all(manager);
+    let worst = null;
+    for (const budget of budgets) {
+      if (!(budget.limit_usd > 0)) continue;
+      const fraction = usageOf(budget, worker) / budget.limit_usd;
+      if (!worst || fraction > worst.fraction) {
+        worst = { fraction, whose: budget.scope === 'crew' ? 'the crew' : `worker ${workerRow(worker)?.name ?? worker}` };
+      }
+    }
+    return worst;
+  }
+
   function crewBlock(manager) {
     if (!config.budgets) return null;
     const crew = db.prepare(`SELECT * FROM org_budgets WHERE manager_session=? AND scope='crew'`).get(manager);
@@ -392,8 +411,19 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
 
   // Record each 80% and 100% crossing once per budget, subject and period,
   // and tell the manager in the same transaction.
-  function budgetNotices(time = now()) {
+  function budgetNotices(time = now(), steps = new Map()) {
     const created = [];
+    // Model routing step-downs ride on the notice for the budget that caused
+    // them, each once.
+    const stepText = (manager, subject) => {
+      const ids = subject ? [subject] : crewSessions(manager);
+      const lines = [];
+      for (const id of ids) {
+        if (steps.has(id)) lines.push(steps.get(id));
+        steps.delete(id);
+      }
+      return lines.length ? ` ${lines.join(' ')}` : '';
+    };
     const stops = [];
     const budgets = db.prepare('SELECT * FROM org_budgets').all();
     for (const budget of budgets) {
@@ -414,8 +444,8 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
           const whose = subject ? `Worker ${workerRow(subject)?.name ?? subject} (${subject})` : 'Your crew';
           const span = budget.period === 'monthly' ? 'monthly budget' : 'budget';
           const body = level === 100
-            ? `BUDGET REACHED: ${whose} has used ${usd(used)} of its ${usd(budget.limit_usd)} ${span}. OpenCrew gives ${subject ? 'it' : 'the crew'} no new tracked work until you raise the limit with opencrew_budget${budget.period === 'monthly' ? ' or the month ends' : ''}. ${config.budgetInterrupt ? 'Its running turn was interrupted.' : 'Work already running was not stopped.'}`
-            : `BUDGET WARNING: ${whose} has used ${usd(used)} of its ${usd(budget.limit_usd)} ${span} (80%). No reply needed.`;
+            ? `BUDGET REACHED: ${whose} has used ${usd(used)} of its ${usd(budget.limit_usd)} ${span}. OpenCrew gives ${subject ? 'it' : 'the crew'} no new tracked work until you raise the limit with opencrew_budget${budget.period === 'monthly' ? ' or the month ends' : ''}. ${config.budgetInterrupt ? 'Its running turn was interrupted.' : 'Work already running was not stopped.'}${stepText(budget.manager_session, subject)}`
+            : `BUDGET WARNING: ${whose} has used ${usd(used)} of its ${usd(budget.limit_usd)} ${span} (80%).${stepText(budget.manager_session, subject)} No reply needed.`;
           created.push(sendNotice(budget.manager_session, body));
           if (level === 100 && config.budgetInterrupt) {
             const targets = subject ? [subject] : crewSessions(budget.manager_session);
@@ -443,7 +473,11 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
         await observeWorker(row.session_id);
       }
     }
-    const { created, stops } = budgetNotices(time);
+    let steps = new Map();
+    if (typeof budgetSteps === 'function') {
+      try { steps = await budgetSteps(time) ?? new Map(); } catch (e) { log(`model tier step-down failed: ${e?.message ?? e}`); }
+    }
+    const { created, stops } = budgetNotices(time, steps);
     await admit(created);
     for (const stop of stops) {
       try { await stopWorker?.(stop.manager, stop.worker); } catch (e) { log(`budget stop of ${stop.worker} failed: ${e?.message ?? e}`); }
@@ -1021,6 +1055,6 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   });
 
   return Object.freeze({
-    config, tools, tick, pump, checkBudgets, overview, wrapAssign, wrapHire, budgetBlock, observe,
+    config, tools, tick, pump, checkBudgets, overview, wrapAssign, wrapHire, budgetBlock, budgetPressure, observe,
   });
 }

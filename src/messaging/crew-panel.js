@@ -108,6 +108,7 @@ export const DEFINITION = {
           role: { type: 'string', maxLength: 500 },
           text: { type: 'string', maxLength: 20000 },
           model: { type: 'string', maxLength: 200 },
+          tier: { type: 'string', enum: ['light', 'standard', 'strong'] },
           assignmentID: { type: 'string', minLength: 1, maxLength: 200 },
           attemptID: { type: 'string', minLength: 1, maxLength: 200 },
           reason: { type: 'string', maxLength: 2000 },
@@ -149,7 +150,7 @@ export const DEFINITION = {
 export const ORGANIZATION_ACTIONS = ['goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove'];
 const REPLAY_LIMIT = 200;
 export const PANEL_ACTIONS = ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire', ...ORGANIZATION_ACTIONS];
-const ACT_KEYS = ['manager', 'action', 'requestID', 'worker', 'name', 'role', 'text', 'model', 'assignmentID', 'attemptID', 'reason', 'decision',
+const ACT_KEYS = ['manager', 'action', 'requestID', 'worker', 'name', 'role', 'text', 'model', 'tier', 'assignmentID', 'attemptID', 'reason', 'decision',
   'title', 'goalID', 'parentGoal', 'status', 'itemID', 'every', 'priority', 'scope', 'limitUsd', 'period'];
 const ORGANIZATION_TOOL = { goal: 'goal', queue: 'queue', budget: 'budget' };
 const GOAL_ID = /^goal_[A-Za-z0-9_-]{1,190}$/;
@@ -323,6 +324,11 @@ export function readActInput(input) {
     throw new ManagerControlError('"requestID" must be 8 to 80 letters, digits, - or _.');
   }
   const out = { manager, action, requestID: value.requestID };
+  const tier = () => {
+    if (value.tier === undefined || value.tier === '') return undefined;
+    if (!['light', 'standard', 'strong'].includes(value.tier)) throw new ManagerControlError('"tier" must be light, standard or strong.');
+    return value.tier;
+  };
   const worker = () => {
     const id = requiredText(value.worker, 'worker', 128);
     if (!SESSION_ID.test(id)) throw new ManagerControlError('"worker" must be the exact worker session id shown by the panel.');
@@ -348,12 +354,17 @@ export function readActInput(input) {
       out.role = optionalText(value.role, 'role', 500) ?? '';
       out.text = requiredText(value.text, 'text', 20000, { multiline: true });
       out.model = optionalText(value.model, 'model', 200) || undefined;
+      out.tier = tier();
+      if (out.model && out.tier) throw new ManagerControlError('Choose a model or a tier, not both.');
+      if (!out.tier) delete out.tier;
       break;
     case 'assign':
       out.worker = worker();
       out.text = requiredText(value.text, 'text', 20000, { multiline: true });
       out.goalID = goal('goalID', false);
       if (!out.goalID) delete out.goalID;
+      out.tier = tier();
+      if (!out.tier) delete out.tier;
       break;
     case 'retry':
       out.worker = worker();
@@ -466,9 +477,9 @@ export function handoffText(db, attemptID, manager) {
 function actionInput(act) {
   switch (act.action) {
     case 'hire':
-      return ['hire', { name: act.name, ...(act.role ? { role: act.role } : {}), mission: act.text, ...(act.model ? { model: act.model } : {}) }];
+      return ['hire', { name: act.name, ...(act.role ? { role: act.role } : {}), mission: act.text, ...(act.model ? { model: act.model } : {}), ...(act.tier ? { tier: act.tier } : {}) }];
     case 'assign':
-      return ['assign', { worker: act.worker, text: act.text, ...(act.goalID ? { goal: act.goalID } : {}) }];
+      return ['assign', { worker: act.worker, text: act.text, ...(act.goalID ? { goal: act.goalID } : {}), ...(act.tier ? { tier: act.tier } : {}) }];
     case 'retry':
       return ['assign', { worker: act.worker, text: act.text, retry_of: act.attemptID }];
     case 'handoff':
@@ -561,7 +572,7 @@ function actionSummary(db, act, message) {
 
 export function makePanelHandlers({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled = true, onAction, readOrganization,
+  actions, actionsEnabled = true, onAction, readOrganization, readRouting,
 }) {
   if (!db || typeof db.prepare !== 'function') throw new TypeError('the crew panel requires the mailbox database');
   if (typeof getSessionInfo !== 'function') throw new TypeError('the crew panel requires getSessionInfo');
@@ -597,7 +608,10 @@ export function makePanelHandlers({
         // Goals, queue and budgets are extra; the crew still shows without them.
         try { organization = typeof readOrganization === 'function' ? readOrganization(manager) : undefined; }
         catch { organization = undefined; }
-        return { status: 'ok', actions: canAct, ...overview, ...(organization ? { organization } : {}) };
+        let routing;
+        try { routing = typeof readRouting === 'function' ? readRouting(manager) : undefined; }
+        catch { routing = undefined; }
+        return { status: 'ok', actions: canAct, ...overview, ...(organization ? { organization } : {}), ...(routing ? { routing } : {}) };
       } catch (error) {
         if (error instanceof ManagerControlError) return failure('INVALID_INPUT', error.message);
         return failure('UNAVAILABLE', 'the crew could not be read from this location');
@@ -768,14 +782,14 @@ export function makePanelHandlers({
 export const EMIT_GAP_MS = 250;
 export async function registerCrewPanel({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled, onAction, readOrganization,
+  actions, actionsEnabled, onAction, readOrganization, readRouting,
 } = {}) {
   if (!context || typeof context.rpc?.register !== 'function') {
     throw new Error('this OpenCode host does not provide plugin RPC; the crew panel was not registered');
   }
   let notify = () => {};
   const handlers = makePanelHandlers({
-    context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled, readOrganization,
+    context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled, readOrganization, readRouting,
     onAction: async (done) => {
       try { await onAction?.(done); } finally { notify('action'); }
     },

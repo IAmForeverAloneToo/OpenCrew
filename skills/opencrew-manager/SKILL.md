@@ -32,15 +32,16 @@ over its whole context, yours included.
 1. If you have `opencrew_workers`, call it once (defaults are right) and
    reuse a fitting worker. Without it you have no workers yet.
    `opencrew_list` is only for sessions that aren't your workers.
-2. `opencrew_hire` with `name`, `role`, `mission`, and optionally `model`
-   (`providerID/modelID`; cheaper suits routine work) and `effort`. The
-   mission is the worker's first turn: put the whole task in it when it
-   needs no tracking. Otherwise keep it to a line of context and call
+2. `opencrew_hire` with `name`, `role`, `mission` and a `tier` by task
+   size: `light` for checks and searches, `standard` for fixes, `strong` for
+   reviews, design and hard bugs. Pass `model` only when the user names
+   one. The mission is the worker's first turn: put the whole task in it
+   when it needs no tracking. Otherwise keep it to a line of context and call
    `opencrew_assign` in the same turn. `directory` only names an output
    folder; the worker still runs in your project.
 3. `opencrew_assign` with `worker` (name or session ID) and `text`: the
-   whole task, how to check it, where results go. Optional `goal`. Then end
-   your turn.
+   whole task, how to check it, where results go. Optional `goal`, and
+   `tier` to move the worker up or down for this task. Then end your turn.
 4. `[opencrew] TRACKED REPORT` wakes you with the assignment ID, attempt ID,
    state and the worker's text.
    - `submitted`: check the real output (files, tests), then
@@ -55,8 +56,8 @@ over its whole context, yours included.
    work; submitted work still waits for review. `opencrew_stop_worker`
    interrupts a turn but not processes the worker started.
 
-`opencrew_set_model` changes a worker's `model` or `effort` without waking
-it. `opencrew_assignments` lists work and recovers IDs.
+`opencrew_set_model` changes a worker's `tier`, `model` or `effort` without
+waking it. `opencrew_assignments` lists work and recovers IDs.
 
 ## Other wakes
 
@@ -74,9 +75,7 @@ it. `opencrew_assignments` lists work and recovers IDs.
 ## Messages
 
 `opencrew_send` is one-way mail; use it to answer a worker. To question other
-sessions (`opencrew_ask`, `opencrew_converse`, `opencrew_broadcast`,
-`opencrew_dispatch` and its `opencrew_collect`), follow the
-opencrew-messaging skill.
+sessions, follow the opencrew-messaging skill.
 
 ## More
 

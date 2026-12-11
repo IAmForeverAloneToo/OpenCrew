@@ -699,3 +699,54 @@ test('the New tab list shows OpenCrew with an icon from the desktop set', () => 
     assert.match(menu.icon, /^[a-z-]+$/);
   } finally { m.restore(); }
 });
+
+test('model tiers: cards show the tier, and hire and assign offer a tier picker', async () => {
+  const acts = [];
+  const idle = worker({ state: 'idle', busySince: null, task: null, reply: null });
+  const routing = { enabled: true, tiers: { light: 'prov/small', standard: null, strong: 'prov/big#high' },
+    workers: { ses_worker0001: { tier: 'standard', asked: 'strong', stepped: true } } };
+  const m = mount({ rpc: {
+    crewOverview: async () => overview([idle], { routing }),
+    crewAct: async (input) => { acts.push(input); return { status: 'ok', action: input.action, message: 'ok', summary: 'ok' }; },
+  } });
+  try {
+    await settle();
+    assert.match(allText(m.root), /Model model-a · high \(standard tier, agent default\)/);
+    assert.match(allText(m.root), /stepped down from strong to save budget/);
+    assert(byAttr(m.root, 'data-crew-model', 'standard'));
+    click(byAttr(m.root, 'data-crew-act', 'hire'));
+    const picker = byAttr(m.root, 'data-crew-field', 'tier');
+    assert(picker, 'the hire form has a tier picker');
+    assert.match(allText(picker), /Light: quick checks · prov\/small/);
+    assert.match(allText(picker), /Strong: reviews and hard bugs · prov\/big#high/);
+    type(m.root, 'name', 'judge');
+    type(m.root, 'text', 'Review the release.');
+    type(m.root, 'tier', 'strong');
+    type(m.root, 'model', 'prov/other');
+    click(byAttr(m.root, 'data-crew-submit', 'hire'));
+    await flush();
+    assert.equal(acts.length, 0, 'a tier and a model together are not sent');
+    assert.match(allText(m.root), /not both/);
+    type(m.root, 'model', '');
+    click(byAttr(m.root, 'data-crew-submit', 'hire'));
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'assign'));
+    type(m.root, 'text', 'Quick check');
+    type(m.root, 'tier', 'light');
+    click(byAttr(m.root, 'data-crew-submit', 'assign'));
+    await settle();
+    assert.deepEqual(acts.map(({ requestID, ...rest }) => rest), [
+      { manager: MANAGER, action: 'hire', name: 'judge', text: 'Review the release.', tier: 'strong' },
+      { manager: MANAGER, action: 'assign', worker: 'ses_worker0001', text: 'Quick check', tier: 'light' },
+    ]);
+  } finally { m.restore(); }
+});
+
+test('without routing data the hire form has no tier picker', async () => {
+  const m = mount();
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'hire'));
+    assert.equal(byAttr(m.root, 'data-crew-field', 'tier'), undefined);
+  } finally { m.restore(); }
+});

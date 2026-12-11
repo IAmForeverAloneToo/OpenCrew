@@ -16,6 +16,7 @@ import { isSupervisorStageDirectory, runStageMailboxAllowed } from "./stage-mail
 import { createRequestTools } from "./requests.js";
 import { registerCrewPanel } from "./crew-panel.js";
 import { createOrganization } from "./organization.js";
+import { createModelRouting, tierProperty } from "./model-routing.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
@@ -539,15 +540,36 @@ async function setup(context, attachSupervision) {
   const subCrews = readSubCrewOptions(context.options ?? {});
   applySubCrewSchema(db);
 
+  // Model tiers (model-routing.js). Plugin option routing: false turns them
+  // off; budgets, when on, step routed workers down a tier near the limit.
+  let organization = null;
+  let routing = null;
+  try {
+    routing = createModelRouting({
+      db, options: context.options ?? {}, getScope: modelScope, getSessionInfo,
+      pressure: (manager, worker) => organization?.budgetPressure(manager, worker) ?? null,
+      changeModel: (manager, worker, selection) => changeManagedWorkerModel({
+        input: { worker, ...selection }, manager, session, getScope: modelScope, changing: MODEL_CHANGES,
+        findWorker(workerKey, caller) {
+          const found = findOwnedWorker(db, caller, workerKey);
+          return found && !found.ambiguous ? found : undefined;
+        },
+      }),
+      log: (line) => log(`[${instanceTag}] ${line}`),
+    });
+  } catch (e) {
+    log(`[${instanceTag}] model routing was not started: ${e?.message ?? e}`);
+  }
+
   // Goals, the work queue with schedules, and budgets. Plugin option
   // organization: false turns them off.
-  let organization = null;
   if (context.options?.organization !== false) {
     try {
       organization = createOrganization({
         db, getSessionInfo, insertMail: coordinationDeps.insertMail, admitMail: admitTrackedMail,
         assign: assignments.tools.find((def) => def.name === "opencrew_assign").execute,
         stopWorker: (manager, worker) => stopWithCrew(manager, worker),
+        budgetSteps: routing ? (time) => routing.budgetSteps(time) : null,
         options: context.options ?? {}, log: (line) => log(`[${instanceTag}] ${line}`),
       });
     } catch (e) {
@@ -1205,7 +1227,7 @@ async function setup(context, attachSupervision) {
   // ---- hire layer (workers: hire / roster / assign / fire / stop) ----
 
   async function toolHire(input, call) {
-    const fields = requireInput(input, ['name', 'role', 'mission', 'agent', 'model', 'effort', 'variant', 'parent', 'directory', 'team_size'], 'opencrew_hire');
+    const fields = requireInput(input, ['name', 'role', 'mission', 'agent', 'model', 'effort', 'variant', 'parent', 'directory', 'team_size', 'tier'], 'opencrew_hire');
     const caller = managerOf(call);
     const label = (key, max, fallback = '') => {
       const value = fields[key];
@@ -1235,11 +1257,18 @@ async function setup(context, attachSupervision) {
     const mine = parent === caller ? parentInfo : await getSessionInfo(caller);
     if (!mine || isArchived(mine)) return { content: "Error: could not verify an active calling session. No worker was created." };
     const requestedAgent = label('agent', 100);
-    let agent, agentNote, workerID, placement, model, missionRow;
+    let agent, agentNote, workerID, placement, model, missionRow, route = null, routeNote = '';
     try {
       ({ agent, note: agentNote } = await chooseWorkerAgent({ getScope: modelScope, manager: parentInfo, requested: requestedAgent }));
       const verifiedPermissions = await resolveHirePermissions({ getScope: modelScope, caller: mine, callerAgent: call.agent, manager: parentInfo, workerAgent: agent });
-      model = await selectWorkerModel({ selection: parseWorkerModel(input), target: { location: parentInfo.location, directory: parentInfo.directory, agent }, getScope: modelScope });
+      let selection;
+      if (routing) {
+        ({ selection, route, note: routeNote } = await routing.planHire({ input, agent, manager: parent, directory: parentInfo.location?.directory ?? parentInfo.directory }));
+      } else {
+        if (input?.tier !== undefined) throw new ManagerControlError("model tiers are unavailable in this install; use model instead.");
+        selection = parseWorkerModel(input);
+      }
+      model = await selectWorkerModel({ selection, target: { location: parentInfo.location, directory: parentInfo.directory, agent }, getScope: modelScope });
       ({ workerID, placement } = await createStandaloneWorker(session, {
         caller: mine, manager: parentInfo, directory: fields.directory, title: `worker: ${name}`, agent, model, verifiedPermissions,
         record(id, actual) {
@@ -1280,6 +1309,10 @@ async function setup(context, attachSupervision) {
       return { content: hireFailureText(e) };
     }
     log(`[${instanceTag}] standalone hire created ${workerID} in project ${placement.projectID}, manager ${parent}`);
+    if (routing && route) {
+      try { routing.record(workerID, route); } catch (e) { log(`[${instanceTag}] could not record the tier of ${workerID}: ${e?.message ?? e}`); }
+    }
+    const tierText = route ? `, ${route.tier} tier` : '';
 
     const admission = await admitTrackedMail(missionRow);
     const status = admission.status === 'admitted' ? 'Inbox admitted, not execution confirmed.'
@@ -1287,7 +1320,7 @@ async function setup(context, attachSupervision) {
       : `Delivery failed: ${oneLine(admission.error) || 'unknown error'}. No further retry is scheduled.`;
     const leads = crew.teamSize ? ` It may lead a crew of up to ${crew.teamSize} worker(s); you hear only its own reports.` : '';
     return {
-      content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}${leads}${agentNote}`,
+      content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}${tierText}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}${leads}${agentNote}${routeNote}`,
     };
   }
 
@@ -1318,7 +1351,9 @@ async function setup(context, attachSupervision) {
       const mgr = w.manager === manager ? "YOU" : w.manager;
       const selected = await readModel(info);
       const marker = { session: 'session pin', agent: 'agent default', project: 'project default' }[selected.source];
-      const model = marker ? `${selected.providerID}/${selected.id}${selected.effort ? '#' + selected.effort : ''} (${marker})` : "unknown";
+      const tier = routing?.readTier(w.session_id);
+      const tierText = tier ? `, ${tier.tier} tier${tier.stepped ? ` (asked ${tier.asked}; budget)` : ''}` : '';
+      const model = marker ? `${selected.providerID}/${selected.id}${selected.effort ? '#' + selected.effort : ''} (${marker}${tierText})` : `unknown${tier ? ` (${tierText.slice(2)})` : ''}`;
       const assignment = assignments.latestAssignment(w.session_id);
       const lastTask = assignment ? ` | assignment: ${JSON.stringify(assignment)}` : (w.last_task_at ? ` | legacy assignment sent ${relTime(w.last_task_at)}` : "");
       const cost = info?.cost != null && Number.isFinite(Number(info.cost)) ? ` | cost $${Number(info.cost).toFixed(2)}` : "";
@@ -1345,9 +1380,15 @@ async function setup(context, attachSupervision) {
   async function toolSetModel(input, call) {
     try {
       const manager = managerOf(call);
-      const options = requireInput(input, ["worker", "model", "effort", "variant"], "opencrew_set_model");
+      const options = requireInput(input, ["worker", "model", "effort", "variant", "tier"], "opencrew_set_model");
       const key = readWorkerKey(options);
       requireOwnedWorker(db, manager, key);
+      if (options.tier !== undefined) {
+        if (!routing) return { content: "Error: model tiers are unavailable in this install; use model instead." };
+        if (options.model !== undefined) return { content: "Error: use model or tier, not both." };
+        const note = await routing.routeWorker({ manager, worker: key, tier: options.tier, effort: options.effort ?? options.variant });
+        return { content: `${note.trim()} No turn was interrupted or started.` };
+      }
       const result = await changeManagedWorkerModel({
         input: options, manager, session, getScope: modelScope, changing: MODEL_CHANGES,
         findWorker(workerKey, caller) {
@@ -1356,6 +1397,9 @@ async function setup(context, attachSupervision) {
         },
       });
       const { worker, model, changed } = result;
+      // A model named by hand takes the worker off routing: budgets no longer
+      // step it down.
+      if (options.model !== undefined) routing?.forget(worker.session_id);
       if (changed) log(`[${instanceTag}] worker model changed ${worker.session_id} by ${manager}: ${describeWorkerModel(model)}`);
       return { content: `${worker.name} (${worker.session_id}) ${changed ? "now selects" : "already selects"} ${describeWorkerModel(model)} for subsequent model requests. No turn was interrupted or started.` };
     } catch (e) {
@@ -1595,6 +1639,7 @@ async function setup(context, attachSupervision) {
           mission: { type: "string", description: "First instructions" },
           agent: { type: "string", description: "Agent ID (default general; else opencrew-fixer, then build)" },
           model: { type: "string", description: "providerID/modelID (default: the configured model)" },
+          ...(routing?.config.enabled ? { tier: tierProperty({ brief: true }) } : {}),
           effort: { type: "string", description: "Variant such as high; 'default' for none" },
           parent: { type: "string", description: "Manager session ID (default: you)" },
           directory: { type: "string", description: "Output folder inside your working directory; the worker still runs in your project" },
@@ -1630,6 +1675,7 @@ async function setup(context, attachSupervision) {
         properties: {
           worker: { type: "string", description: "Worker name or session ID" },
           model: { type: "string", description: "providerID/modelID; omit to keep" },
+          ...(routing?.config.enabled ? { tier: tierProperty() } : {}),
           effort: { type: "string", description: "Variant; 'default' removes it" },
         },
         required: ["worker"],
@@ -1667,6 +1713,13 @@ async function setup(context, attachSupervision) {
       execute: toolStopWorker,
     },
   ];
+
+  // Assign takes an optional model tier, applied after the budget checks.
+  if (routing) {
+    for (let i = 0; i < toolDefs.length; i++) {
+      if (toolDefs[i].name === "opencrew_assign") toolDefs[i] = routing.wrapAssign(toolDefs[i]);
+    }
+  }
 
   // Assign and hire respect budgets, and assign takes an optional goal.
   if (organization) {
@@ -1789,7 +1842,8 @@ async function setup(context, attachSupervision) {
     try {
       disposePanel = await registerCrewPanel({ context, db, getSessionInfo, latestAssignment: assignments.latestAssignment, getModelScope: modelScope, readRuns: crewRuns.readRuns, readRunNotes,
         actions, actionsEnabled: context.options?.panelActions !== false, onAction: notePanelAction,
-        readOrganization: organization ? (manager) => organization.overview(manager) : undefined });
+        readOrganization: organization ? (manager) => organization.overview(manager) : undefined,
+        readRouting: routing ? (manager) => routing.overview(manager) : undefined });
       if (typeof disposePanel?.notify === "function") {
         panelNotify = disposePanel.notify;
         mailboxVersion = readMailboxVersion();

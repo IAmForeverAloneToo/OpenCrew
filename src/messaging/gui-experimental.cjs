@@ -95,6 +95,7 @@ const DEFINITION = {
           role: { type: 'string', maxLength: 500 },
           text: { type: 'string', maxLength: 20000 },
           model: { type: 'string', maxLength: 200 },
+          tier: { type: 'string', enum: ['light', 'standard', 'strong'] },
           assignmentID: { type: 'string', minLength: 1, maxLength: 200 },
           attemptID: { type: 'string', minLength: 1, maxLength: 200 },
           reason: { type: 'string', maxLength: 2000 },
@@ -680,11 +681,17 @@ module.exports.default = gui.Plugin.define({
             field(form, 'name', 'Name', { placeholder: 'researcher', required: true }),
             field(form, 'role', 'Role', { placeholder: 'What this worker is good at' }),
             field(form, 'text', 'First instructions', { multiline: true, required: true, placeholder: 'What should it do first?' }),
-            field(form, 'model', 'Model', { placeholder: 'provider/model, or leave empty for the default' }),
+            routingOn() ? field(form, 'tier', 'Model tier', { options: tierChoices('Default for its role') }) : null,
+            field(form, 'model', 'Model', { placeholder: routingOn() ? 'provider/model, instead of a tier' : 'provider/model, or leave empty for the default' }),
           ], 'Hire', () => {
             if (!filled(['name', 'the name'], ['text', 'the first instructions'])) return;
+            if (val('model') && val('tier')) {
+              state.notice = { tone: 'error', text: 'Choose a model tier or type a model, not both.' };
+              draw();
+              return;
+            }
             void act({ action: 'hire', requestID: form.requestID, name: val('name'), text: val('text'),
-              ...(val('role') ? { role: val('role') } : {}), ...(val('model') ? { model: val('model') } : {}) });
+              ...(val('role') ? { role: val('role') } : {}), ...(val('model') ? { model: val('model') } : {}), ...(val('tier') ? { tier: val('tier') } : {}) });
           });
         }
 
@@ -696,9 +703,10 @@ module.exports.default = gui.Plugin.define({
               return formFrame(`Assign a task to ${worker.name}`, [
                 field(form, 'text', 'Task', { multiline: true, required: true, placeholder: 'What should it do? Say what “done” looks like.' }),
                 goalChoices().length ? field(form, 'goal', 'Counts toward', { options: [['', 'No goal'], ...goalChoices()] }) : null,
+                routingOn() ? field(form, 'tier', 'Model tier', { options: tierChoices('Keep its current model') }) : null,
               ], 'Assign', () => {
                 if (!filled(['text', 'the task'])) return;
-                void act({ action: 'assign', requestID: form.requestID, worker: worker.sessionID, text: val('text'), ...(val('goal') ? { goalID: val('goal') } : {}) });
+                void act({ action: 'assign', requestID: form.requestID, worker: worker.sessionID, text: val('text'), ...(val('goal') ? { goalID: val('goal') } : {}), ...(val('tier') ? { tier: val('tier') } : {}) });
               });
             case 'budget':
               return budgetForm(form, [[`worker:${worker.sessionID}`, `Only ${worker.name}`]], `Budget for ${worker.name}`);
@@ -843,10 +851,33 @@ module.exports.default = gui.Plugin.define({
           ]);
         }
 
-        function modelLine(model) {
-          if (!model || !model.id) return null;
-          const source = { session: 'pinned', agent: 'agent default', project: 'project default' }[model.source];
-          return h('div', { cls: 'ocw-meta', text: `Model ${model.id}${model.effort ? ` · ${model.effort}` : ''}${source ? ` (${source})` : ''}` });
+        // Model tiers (plugin option routing). Absent on older plugins.
+        function routing() {
+          const result = state.overview;
+          const value = result && result.status === 'ok' ? result.routing : null;
+          return value && typeof value === 'object' && value.enabled ? value : null;
+        }
+        const routingOn = () => !!routing();
+        const TIER_HINTS = { light: 'quick checks', standard: 'everyday fixes', strong: 'reviews and hard bugs' };
+        function tierChoices(none) {
+          const tiers = (routing() && routing().tiers) || {};
+          return [['', none], ...['light', 'standard', 'strong'].map((tier) => {
+            const model = typeof tiers[tier] === 'string' && tiers[tier] ? ` · ${tiers[tier]}` : '';
+            return [tier, `${tier[0].toUpperCase()}${tier.slice(1)}: ${TIER_HINTS[tier]}${model}`];
+          })];
+        }
+
+        function modelLine(model, sessionID) {
+          const route = routing() && routing().workers && typeof routing().workers === 'object' ? routing().workers[sessionID] || null : null;
+          if ((!model || !model.id) && !route) return null;
+          const source = model ? { session: 'pinned', agent: 'agent default', project: 'project default' }[model.source] : null;
+          const tier = route && typeof route.tier === 'string' ? `${route.tier} tier` : '';
+          const detail = [tier, source].filter(Boolean).join(', ');
+          const name = model && model.id ? `Model ${model.id}${model.effort ? ` · ${model.effort}` : ''}` : 'Model: default';
+          return h('div', { cls: 'ocw-meta', 'data-crew-model': route && route.tier ? route.tier : null }, [
+            h('span', { text: `${name}${detail ? ` (${detail})` : ''}` }),
+            route && route.stepped ? h('span', { cls: 'ocw-warn', text: ` · stepped down from ${route.asked} to save budget` }) : null,
+          ]);
         }
 
         // ---- goals, queue and budgets ---------------------------------------
@@ -1124,7 +1155,7 @@ module.exports.default = gui.Plugin.define({
             worker.role ? h('div', { cls: 'ocw-role', text: worker.role }) : null,
             taskBlock(worker, now),
             replyBlock(worker, now),
-            modelLine(worker.model),
+            modelLine(worker.model, worker.sessionID),
             budgetLine(budgetOf(worker.sessionID)),
             worker.retired ? null : subCrewBlock(worker.crew, now, 1),
           ]);

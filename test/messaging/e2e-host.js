@@ -80,6 +80,12 @@ class SimHost {
     this.eventWaiters = [];
     this.eventQueue = [];
     this.sessionHooks = [];      // [{ name, callback }] from context.session.hook
+    // Model catalogue: [{ providerID, id, variants? }], agent model lines by
+    // agent ID, and the project default. Empty by default.
+    this.models = [];
+    this.agentModels = {};
+    this.defaultModel = null;
+    this.modelSwitches = [];     // [{ sessionID, model }] from session.switchModel
   }
 
   // The tool definitions a model step of this session would be sent, after
@@ -159,6 +165,10 @@ class SimHost {
         const s = host.sessions.get(sessionID);
         return s ? structuredClone(s.info) : undefined;
       },
+      async switchModel({ sessionID, model }) {
+        host.modelSwitches.push({ sessionID, model });
+        host.session(sessionID).info.model = structuredClone(model);
+      },
       async interrupt({ sessionID }) {
         const s = host.session(sessionID);
         s.info.time.idle = Math.max(Date.now(), (s.info.time.busy ?? 0) + 1);
@@ -231,11 +241,15 @@ class SimHost {
         ...panelSurface,
         location,
         options: { ...host.options },
-        model: { async list() { return { location, data: [] }; } },
+        model: {
+          async list() { return { location, data: structuredClone(host.models) }; },
+          async default() { return { location, data: structuredClone(host.defaultModel) }; },
+        },
         agent: { async get({ agentID }) {
           // host.missingAgents simulates a plugin (oh-my-opencode-slim) that removed an agent.
           if (host.missingAgents?.has(agentID)) throw new Error(`Agent not found: ${agentID}`);
-          return { location, data: { id: agentID, permissions: [{ action: '*', resource: '*', effect: 'allow' }] } };
+          const model = host.agentModels[agentID];
+          return { location, data: { id: agentID, permissions: [{ action: '*', resource: '*', effect: 'allow' }], ...(model ? { model: structuredClone(model) } : {}) } };
         } },
         session: sessionApi,
         tool: { transform(edit) { edit({ add: def => tools.set(def.name, def) }); } },

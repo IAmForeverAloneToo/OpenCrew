@@ -60,7 +60,61 @@ Choosing a model for the worker in another OpenCode client can still override
 it. Only the worker's recorded manager can change its model with this tool.
 
 The roster (`opencrew_workers`) and the panel show each worker's model and
-effort, or the default it falls back to.
+effort, or the default it falls back to, and its tier if it has one.
+
+## Model tiers
+
+Instead of naming a model, a manager can name a **tier** by the size of the
+job. Set the models once in the [plugin options](install.md#plugin-options):
+
+```jsonc
+"options": {
+  "routing": {
+    "light": "provider/small-fast-model",
+    "standard": "provider/everyday-model",
+    "strong": "provider/best-model#high"
+  }
+}
+```
+
+| Tier | Meant for |
+| --- | --- |
+| `light` | Searches, quick checks, reading logs |
+| `standard` | Everyday fixes and features |
+| `strong` | Reviews, design work and hard bugs |
+
+Put your own `providerID/modelID` values in place of these; `opencode models`
+lists them. A `#variant` sets the effort.
+
+- At hire: `tier: "light"` (or `standard`, `strong`). `effort` still works and
+  replaces the tier's own effort. `model` and `tier` together are refused.
+- Per task: `opencrew_assign` with `tier` moves the worker to that tier
+  before the task arrives, without waking it. Leave it out to keep the
+  worker's model.
+- Later: `opencrew_set_model` with `tier`.
+
+**Defaults.** A tier the option leaves out uses the `model:` line of its
+[role agent](agents.md#choose-a-model-per-role) (`light`: opencrew-explorer,
+`standard`: opencrew-fixer, `strong`: opencrew-reviewer). With neither, the
+worker gets the default model and the reply says so. A hire with no tier
+takes its agent's tier when the agent is a role agent, so a hire with
+`agent: "opencrew-reviewer"` runs on `strong`. Any other hire with no tier and
+no model works exactly as before. Override the role mapping with
+`"roles": { "build": "standard", "opencrew-explorer": null }`.
+
+**Budgets.** When the [budget](organization.md#budgets) over a worker is at
+80% or more (the crew budget, for a new hire), a tier choice drops one step:
+`strong` becomes `standard`, `standard` becomes `light`. A routed worker
+already above `light` also steps down once a month when its spend crosses
+that line, and the `BUDGET WARNING` says which worker moved to which model. A model
+you name yourself is never changed, but a hire with one near the limit gets a
+note. Set `"downgradeAt": 0.9` to step down later (the step is then shown in
+the roster and panel rather than in the 80% warning), or `false` never to
+step down. After raising the budget, assign with a higher `tier` to move a
+worker back up.
+
+`"routing": false` turns tiers off: the `tier` argument disappears and
+nothing is routed.
 
 ## Hiring for another manager
 

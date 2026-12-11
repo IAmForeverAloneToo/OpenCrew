@@ -46,7 +46,8 @@ in the plugin options; if a tool is missing, they are off.
   Setting it again changes the limit. `remove` with the same `scope`.
 - `status` shows spend and limits. Spend is the cost OpenCode reports for
   each worker session.
-- At 80% you get one `BUDGET WARNING`; it needs no action. At 100% you get
+- At 80% you get one `BUDGET WARNING`; it needs no action. Workers on a
+  tier step down one tier then, and the warning says so. At 100% you get
   one `BUDGET REACHED`: that worker (or the whole crew) gets no new tracked
   work, so assign, queued tasks and, for the crew, hire are refused. Running
   work continues. Tell the user; only raise the limit if the user asks.

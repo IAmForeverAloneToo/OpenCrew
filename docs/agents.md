@@ -43,6 +43,10 @@ steps: 40
 A fast, cheap model suits the explorer; your strongest model suits the
 reviewer. `opencode models` lists what you can use.
 
+These lines are also the default [model tiers](workers.md#model-tiers): the
+explorer's model is the `light` tier, the fixer's `standard` and the
+reviewer's `strong`, unless the `routing` plugin option sets a tier itself.
+
 The installer never overwrites a copy you changed. On upgrade, an agent file is
 replaced only while it still matches what OpenCrew shipped, and a file of the
 same name that OpenCrew did not install is left alone. `uninstall` removes only

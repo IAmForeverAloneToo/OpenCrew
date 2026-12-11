@@ -37,6 +37,13 @@ The first version to be published to npm.
 - A tool-loop guard: a session that repeats the same tool call with the same
   result gets a notice from the 3rd time, and the 6th identical `read`, `grep`,
   `glob` or `list` is refused. Plugin option `loopGuard` (default `true`).
+- Model tiers: `tier` (`light`, `standard` or `strong`) on `opencrew_hire`,
+  `opencrew_assign` and `opencrew_set_model`, and in the panel's hire and
+  assign forms. The `routing` plugin option maps tiers to models; without it,
+  each tier uses its role agent's model. Role-agent hires take their tier.
+  Near a budget limit, tier choices and routed workers step down one tier, and
+  the budget warning says so. The panel and roster show each worker's tier.
+  See [model tiers](docs/workers.md#model-tiers).
 
 ### Changed
 

@@ -25,7 +25,7 @@ Desktop shows the whole crew and lets you act on it with a click.
 
 | Feature | What you get |
 | --- | --- |
-| 🧑‍💼 **Persistent workers** | Each worker is a real OpenCode session you can open and talk to. Choose its model and reasoning effort per worker. |
+| 🧑‍💼 **Persistent workers** | Each worker is a real OpenCode session you can open and talk to. Pick a model tier by job size (light, standard, strong) or name a model; tiers step down near a budget limit. |
 | 📋 **Tracked assignments** | Every task has an ID, attempts, reports and a review. Accept, ask for changes, retry, or hand it to another worker. |
 | ⏰ **Stall watch** | A worker that goes quiet gets one reminder. If it stays quiet, the manager is told once. |
 | 🖥️ **Live panel** | Cards for every worker, a **Needs you** list, and buttons to hire, assign, review, stop and fire. It refreshes on its own and costs no tokens. |

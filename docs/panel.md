@@ -20,7 +20,9 @@ One card per worker the session manages in this project:
   work stalled, the card says so and when.
 - **Latest reply**: the worker's most recent report or message to the manager,
   shortened to one paragraph. Read the whole report in the manager chat.
-- **Model**: the model and effort the worker's background turns use.
+- **Model**: the model and effort the worker's background turns use, and its
+  [model tier](workers.md#model-tiers) if it has one. A worker moved down a
+  tier to save budget says so.
 - **Budget**: what the worker has spent this month (or in total), and its limit
   with a bar that turns amber at 80% and red at the limit. A lead's spend
   includes its crew's.
@@ -47,8 +49,8 @@ The **Runs** tab lists review runs recorded by the run controller.
 
 | Button | What it does | Same as |
 | --- | --- | --- |
-| + Hire | Hires a worker with a name, an optional role and model, and its first instructions. | `opencrew_hire` |
-| Assign | Gives the worker a tracked task. | `opencrew_assign` |
+| + Hire | Hires a worker with a name, an optional role, a model tier or a model, and its first instructions. | `opencrew_hire` |
+| Assign | Gives the worker a tracked task, optionally on another model tier. | `opencrew_assign` |
 | Accept / Ask for changes | Reviews a submitted report. Asking for changes needs a note. | `opencrew_assignment` review |
 | Retry | Sends the same worker a new attempt of a blocked, stalled or changes-requested task. | `opencrew_assign` with `retry_of` |
 | Reassign | Hands a blocked, stalled or changes-requested task to another worker, with a reason. Leave the task empty to pass on the whole task as it was given, or write a new version. | `opencrew_assign` with `handoff_of` |

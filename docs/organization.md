@@ -83,6 +83,10 @@ releases waiting tasks. Work already running continues unless the plugin
 option `budgetInterrupt: true` is set, which also interrupts the worker's
 running turn when it reaches its limit.
 
+Workers hired on a [model tier](workers.md#model-tiers) step down one tier
+when their budget reaches 80%, so they keep working for less; the warning says
+which model they moved to.
+
 Spend rolls up a [sub-crew](workers.md#sub-crews): a lead's own budget counts
 what its crew spends too, a crew budget counts every worker below you at any
 depth, and fired workers' spend still counts. While a budget above a lead is
