@@ -29,10 +29,12 @@ Every tool keeps its suffix, so `session_link_assign` is now
 
 ## What carries over on its own
 
-- **Mailbox.** When `~/.local/share/opencode/opencrew` does not exist and the
-  old `session-link` folder does, OpenCrew keeps using the old folder. New log
-  lines go to `opencrew.log` in that folder. Once an `opencrew` folder exists,
-  it wins. To move the mailbox, close OpenCode and rename the whole
+- **Mailbox.** OpenCrew uses whichever of `~/.local/share/opencode/opencrew`
+  and the old `session-link` folder holds `mailbox.db`, so an upgraded
+  install keeps its mailbox in place, even if an empty `opencrew` folder was
+  created first. New log lines go to `opencrew.log` in that folder. If both
+  folders hold a `mailbox.db`, OpenCrew refuses to start and names both paths
+  rather than guess. To move the mailbox, close OpenCode and rename the whole
   `session-link` folder to `opencrew`. Do not keep both folders.
 - **Environment variables.** If a new `OPENCREW_*` variable is unset, its old
   name is still read. Every guard that refuses a custom data folder refuses

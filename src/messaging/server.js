@@ -47,7 +47,8 @@ const MAX_BROADCAST_TARGETS = 20;
 const MAX_BROADCAST_BODY_CHARS = 100_000;
 export const MAILBOX_SCHEMA_VERSION = 2;
 // Segments of the canonical default mailbox directory below homedir().
-const ACTIVATION_DATA_SEGMENTS = Object.freeze(['.local', 'share', 'opencode', defaultDataDirName(DATA_PARENT)]);
+// Resolved when used, so a data folder override never consults the default.
+const activationDataSegments = () => Object.freeze(['.local', 'share', 'opencode', defaultDataDirName(DATA_PARENT)]);
 const LOG_MAX_BYTES = 5_000_000;
 const ASK_DEFAULT_TIMEOUT_MS = 300_000;
 const ASK_MAX_TIMEOUT_MS = 600_000;
@@ -406,7 +407,7 @@ async function prepareActivationRuntime(context) {
   if (!requirePlainDirectory(current, 'the activation home')) {
     refuseActivation(`the canonical default home ${home} does not exist.`);
   }
-  for (const segment of ACTIVATION_DATA_SEGMENTS) {
+  for (const segment of activationDataSegments()) {
     current = join(current, segment);
     if (!requirePlainDirectory(current, 'the canonical mailbox component')) {
       refuseActivation(`the canonical default mailbox directory ${current} does not exist; no mailbox was created.`);
@@ -508,7 +509,7 @@ async function prepareSupervisionCutoverRuntime(context) {
   if (!requirePlainDirectory(current, 'the supervision qualification home', refuseSupervisionCutover)) {
     refuseSupervisionCutover(`the private qualification home ${home} does not exist.`);
   }
-  for (const segment of ACTIVATION_DATA_SEGMENTS) {
+  for (const segment of activationDataSegments()) {
     current = join(current, segment);
     if (!requirePlainDirectory(current, 'the canonical mailbox component', refuseSupervisionCutover)) {
       refuseSupervisionCutover(`the redirected private mailbox directory ${current} does not exist; no mailbox was created.`);
@@ -646,7 +647,7 @@ async function prepareProductionSupervisionRuntime(context) {
   if (!requirePlainDirectory(current, 'the production home', refuseSupervisionRelease)) {
     refuseSupervisionRelease(`the canonical home ${home} does not exist.`);
   }
-  for (const segment of ACTIVATION_DATA_SEGMENTS) {
+  for (const segment of activationDataSegments()) {
     current = join(current, segment);
     if (!requirePlainDirectory(current, 'the canonical mailbox component', refuseSupervisionRelease)) {
       refuseSupervisionRelease(`the canonical default mailbox directory ${current} does not exist; no mailbox was created.`);

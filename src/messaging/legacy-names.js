@@ -14,6 +14,7 @@ export const LEGACY_POLLERS_GLOBAL = '__sessionLinkPollers';
 export const LEGACY_LOG_NAMES = Object.freeze(['session-link.log', 'session-link.log.1']);
 
 export const DATA_DIR_NAME = 'opencrew';
+const MAILBOX_FILE = 'mailbox.db';
 export const LOG_NAMES = Object.freeze(['opencrew.log', 'opencrew.log.1']);
 
 // Current environment variable -> the name older installs used for it.
@@ -36,16 +37,28 @@ export function readEnv(name, env = process.env) {
 
 /**
  * Pick the default mailbox directory name below `parent`
- * (~/.local/share/opencode). A fresh install uses `opencrew`. An upgraded
- * install whose mailbox still lives in the pre-rename `session-link` folder
- * keeps using it in place, so workers, assignments and permits carry over
- * without copying a live database. Once an `opencrew` folder exists it wins.
+ * (~/.local/share/opencode). The folder that holds mailbox.db wins, so an
+ * upgraded install keeps using its pre-rename `session-link` mailbox in place
+ * (workers, assignments and permits carry over without copying a live
+ * database), even if an empty `opencrew` folder was created first. When both
+ * folders hold a mailbox, this refuses rather than guess which one is real.
+ * With no mailbox anywhere, an existing folder is reused, preferring
+ * `opencrew`; a fresh install uses `opencrew`.
  */
 export function defaultDataDirName(parent) {
-  const isDir = name => {
-    try { return lstatSync(join(parent, name), { throwIfNoEntry: false })?.isDirectory() === true; }
-    catch { return false; }
+  const kind = name => {
+    try { return lstatSync(join(parent, name), { throwIfNoEntry: false }) ?? null; }
+    catch { return null; }
   };
+  const isDir = name => kind(name)?.isDirectory() === true;
+  const hasMailbox = name => isDir(name) && kind(join(name, MAILBOX_FILE)) !== null;
+  const current = hasMailbox(DATA_DIR_NAME), legacy = hasMailbox(LEGACY_DATA_DIR_NAME);
+  if (current && legacy) {
+    throw new Error(`OpenCrew found a mailbox in both ${join(parent, DATA_DIR_NAME)} and ${join(parent, LEGACY_DATA_DIR_NAME)}. ` +
+      'Keep only the one you use (see docs/opencrew-rename-upgrade.md). Nothing was opened, moved or deleted.');
+  }
+  if (current) return DATA_DIR_NAME;
+  if (legacy) return LEGACY_DATA_DIR_NAME;
   if (isDir(DATA_DIR_NAME)) return DATA_DIR_NAME;
   if (isDir(LEGACY_DATA_DIR_NAME)) return LEGACY_DATA_DIR_NAME;
   return DATA_DIR_NAME;

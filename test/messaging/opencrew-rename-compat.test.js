@@ -2,7 +2,7 @@
 // environment fallbacks, the in-place mailbox folder and the supervisor
 // notice key column migration. Synthetic temp folders and in-memory SQLite only.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -48,6 +48,21 @@ test('the default mailbox folder keeps an upgraded install in place and prefers 
   assert.equal(defaultDataDirName(parent), LEGACY_DATA_DIR_NAME);
   assert.equal(defaultDataDir(home), join(parent, LEGACY_DATA_DIR_NAME));
   mkdirSync(join(parent, DATA_DIR_NAME));
+  assert.equal(defaultDataDirName(parent), DATA_DIR_NAME);
+});
+
+test('the folder holding mailbox.db wins, and two mailboxes are refused', t => {
+  const home = mkdtempSync(join(tmpdir(), 'opencrew-rename-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const parent = join(home, '.local', 'share', 'opencode');
+  mkdirSync(join(parent, LEGACY_DATA_DIR_NAME), { recursive: true });
+  writeFileSync(join(parent, LEGACY_DATA_DIR_NAME, 'mailbox.db'), '');
+  // An empty opencrew folder created first must not hide the real mailbox.
+  mkdirSync(join(parent, DATA_DIR_NAME));
+  assert.equal(defaultDataDirName(parent), LEGACY_DATA_DIR_NAME);
+  writeFileSync(join(parent, DATA_DIR_NAME, 'mailbox.db'), '');
+  assert.throws(() => defaultDataDirName(parent), /mailbox in both .* Nothing was opened, moved or deleted/);
+  rmSync(join(parent, LEGACY_DATA_DIR_NAME), { recursive: true });
   assert.equal(defaultDataDirName(parent), DATA_DIR_NAME);
 });
 
