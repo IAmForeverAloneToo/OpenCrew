@@ -7,10 +7,10 @@ import { existsSync, mkdirSync, appendFileSync, lstatSync, realpathSync, statSyn
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from 'node:url';
 import { homedir } from "node:os";
-import { ensureWaitsSchema, registerWait, clearWait, findWaitCycle, expireTransientState } from "./store-utils.js";
+import { ensureWaitsSchema, registerWait, clearWait, findWaitCycle, expireTransientState, pruneMailbox } from "./store-utils.js";
 import { DELIVERY_POLICY_VERSION, makeSyntheticDelivery, acceptedDeliveryText, deliveryModeForMail } from "./delivery.js";
 import { createStandaloneWorker } from "./standalone-hire.js";
-import { createAssignmentTools } from "./assignments.js";
+import { closeRetiredWorkerAssignments, createAssignmentTools } from "./assignments.js";
 import { makeCrewRuns } from "./crew-runs.js";
 import { makeRunMode } from "./run-mode.js";
 import { ACTIVATION_PERMIT_MAX_BYTES, ACTIVATION_PERMIT_NAME, readActivationPermit } from "./activation-permit.js";
@@ -42,6 +42,15 @@ const LOG_PATH = join(DATA_DIR, "opencrew.log");
 export { runStageMailboxAllowed };
 const POLL_MS = 2000;
 const DEFAULT_STALL_AFTER_MS = 600_000;
+const DEFAULT_REQUEST_DEADLINE_MS = 1_800_000;
+const DEFAULT_RETENTION_DAYS = 30;
+const DAY_MS = 86_400_000;
+// How often the poller runs mailbox retention, and its first run after startup.
+const RETENTION_EVERY_MS = 6 * 3_600_000;
+const RETENTION_FIRST_RUN_MS = 600_000;
+// Poller deliveries in flight at once (one per recipient).
+const MAX_PARALLEL_DELIVERIES = 8;
+
 // A native delivery that never returns must not hold its lease or the poller.
 // The retry reuses the same native message ID, so a late admission is reconciled.
 const DELIVERY_TIMEOUT_MS = 60_000;
@@ -81,6 +90,10 @@ function nowMs() { return Date.now(); }
 // - stallAfterMs is how long a worker may sit idle on an open tracked attempt
 //   before it gets one reminder; after the same time again with no report its
 //   manager is told once (default 10 min). 0 turns the stall watch off.
+// - requestDeadlineMs: a dispatcher still missing answers this long after a
+//   dispatch is woken once with what has arrived (default 30 min, 0 = off).
+// - retentionDays: delivered or failed mail, finished conversations and ask
+//   answers older than this are deleted (default 30, 0 keeps everything).
 // Invalid values fall back to the defaults instead of refusing to start.
 export function readLoopOptions(options) {
   const pick = (key, fallback, min, max, allowZero = false) => {
@@ -95,6 +108,8 @@ export function readLoopOptions(options) {
   return Object.freeze({
     pollIntervalMs,
     stallAfterMs,
+    requestDeadlineMs: pick('requestDeadlineMs', DEFAULT_REQUEST_DEADLINE_MS, 100, 7 * DAY_MS, true),
+    retentionMs: pick('retentionDays', DEFAULT_RETENTION_DAYS, 1, 3650, true) * DAY_MS,
     baseBackoffMs,
     maxBackoffMs: Math.min(300_000, baseBackoffMs * 30),
     // Look for stalls a few times per stall window, but not on every tick.
@@ -181,6 +196,7 @@ async function openDatabase() {
   `);
   try { db.exec(`ALTER TABLE mail ADD COLUMN conversation_id TEXT`); } catch {}
   try { db.exec(`ALTER TABLE mail ADD COLUMN next_retry_at INTEGER NOT NULL DEFAULT 0`); } catch {}
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS conversations (
       id TEXT PRIMARY KEY,
@@ -221,6 +237,16 @@ async function openDatabase() {
       text TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS crew_ask_timeouts (
+      request_id TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS converse_mail (
+      mail_id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      last_seq INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_converse_mail_conv ON converse_mail(conversation_id);
   `);
   try { db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_turns_uniq ON turns(conversation_id, seq)`); } catch {}
   ensureWaitsSchema(db);
@@ -276,7 +302,7 @@ function appendTurn(db, convId, sender, text) {
 }
 
 function convTranscript(db, convId) {
-  return db.prepare(`SELECT seq, sender_session, text FROM turns WHERE conversation_id=? ORDER BY seq ASC`).all(convId);
+  return db.prepare(`SELECT seq, sender_session, text, created_at FROM turns WHERE conversation_id=? ORDER BY seq ASC`).all(convId);
 }
 
 // The conversation where `sessionID` is the target and a reply is still owed.
@@ -905,11 +931,17 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
 
   async function tryDeliver(dbRow) {
     try {
-      if (!await deliverMail(dbRow)) return false;
+      const admitted = await deliverMail(dbRow);
+      // Disposed while the host call was in flight: the mailbox is closed.
+      // The row keeps its lease and is retried later with the same message
+      // ID, which the host reconciles instead of adding a second copy.
+      if (pollerState.disposed) return false;
+      if (!admitted) return false;
       markDelivered(db, dbRow.id);
       log(`[${instanceTag}] admitted mail ${dbRow.id} to ${dbRow.to_session} delivery=${deliveryModeForMail(dbRow)}`);
       return true;
     } catch (e) {
+      if (pollerState.disposed) return false;
       const msg = String(e?.message ?? e);
       log(`[${instanceTag}] delivery of ${dbRow.id} failed: ${msg}`);
       const attempts = Number(db.prepare(`SELECT attempts FROM mail WHERE id=?`).get(dbRow.id)?.attempts ?? 0);
@@ -999,14 +1031,24 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     prevPoller.disposed = true;
     try { clearInterval(prevPoller.handle); } catch {}
   }
-  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, lastWatch: 0 };
+  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, organizing: false, lastWatch: 0, inflight: null, lastPrune: 0, delivering: new Map() };
   POLLERS.set(pollerKey, pollerState);
-  pollerState.handle = setInterval(async () => {
+  pollerState.handle = setInterval(() => {
     if (pollerState.disposed) {
       log(`[${instanceTag}] LEAK: poller tick after dispose; clearing interval`);
       try { clearInterval(pollerState.handle); } catch {}
       return;
     }
+    // A slow tick (a stall watch or notice admission) can outlast the
+    // interval. Skip the tick instead of running a second one beside it.
+    // After dispose, work in flight stops at its next check and writes
+    // nothing more to the closed mailbox.
+    if (pollerState.inflight) return;
+    pollerState.inflight = pollOnce().finally(() => { pollerState.inflight = null; });
+  }, loop.pollIntervalMs);
+  pollerState.handle.unref?.();
+
+  async function pollOnce() {
     pollerState.ticks++;
     try {
       releaseStale(db);
@@ -1014,17 +1056,44 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
         const expired = expireTransientState(db);
         if (Object.values(expired).some((n) => n > 0)) log(`[${instanceTag}] periodic expiry: ${JSON.stringify(expired)}`);
       }
-      const pending = db.prepare(`SELECT * FROM mail WHERE status='pending' AND next_retry_at <= ? ORDER BY created_at ASC LIMIT 10`).all(nowMs());
+      // Deliveries run beside the tick, one at a time per recipient (so its
+      // mail keeps its order) and at most MAX_PARALLEL_DELIVERIES in all, so
+      // one slow or hung host call never holds up mail to other sessions.
+      const pending = db.prepare(`SELECT * FROM mail WHERE status='pending' AND next_retry_at <= ? ORDER BY created_at ASC LIMIT 50`).all(nowMs());
+      const blocked = new Set(pollerState.delivering.keys());
       for (const row of pending) {
-        // A tick that was mid-delivery when the plugin was disposed must not
-        // touch the closed mailbox.
         if (pollerState.disposed) return;
+        if (pollerState.delivering.size >= MAX_PARALLEL_DELIVERIES) break;
+        if (blocked.has(row.to_session)) continue;
+        blocked.add(row.to_session);
         if (!claimMail(db, row.id)) continue;
         const fresh = db.prepare(`SELECT * FROM mail WHERE id=?`).get(row.id);
-        if (fresh && fresh.status === "delivering") await tryDeliver(fresh);
+        if (!fresh || fresh.status !== "delivering") continue;
+        const delivery = tryDeliver(fresh)
+          .catch((e) => { if (!pollerState.disposed) log(`[${instanceTag}] delivery of ${fresh.id} failed: ${e?.message ?? e}`); })
+          .finally(() => { if (pollerState.delivering.get(fresh.to_session) === delivery) pollerState.delivering.delete(fresh.to_session); });
+        pollerState.delivering.set(fresh.to_session, delivery);
       }
     } catch (e) {
+      if (pollerState.disposed) return;
       log(`[${instanceTag}] poller error: ${e?.message ?? e}`);
+    }
+    if (pollerState.disposed) return;
+    // Dispatch notices: a dispatch that settled because a request failed
+    // admission after it was sent, or that is still missing answers at its
+    // deadline, wakes its dispatcher once.
+    try {
+      const notices = await requests.sweepNotices({ deadlineMs: loop.requestDeadlineMs });
+      for (const notice of notices) log(`[${instanceTag}] dispatch ${notice}`);
+    } catch (e) {
+      if (!pollerState.disposed) log(`[${instanceTag}] dispatch notice error: ${e?.message ?? e}`);
+    }
+    if (pollerState.disposed) return;
+    // Retention: delete old delivered or failed mail and finished
+    // conversations, a bounded batch every few hours.
+    if (canPrune && loop.retentionMs && nowMs() - pollerState.lastPrune >= RETENTION_EVERY_MS) {
+      pollerState.lastPrune = nowMs();
+      pruneNow("periodic");
     }
     // Stall watch: one reminder to an idle worker that never reported, then
     // one notice to its manager. Every decision is recorded in the mailbox in
@@ -1037,7 +1106,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
         const actions = await assignments.watchStalls({ stallAfterMs: loop.stallAfterMs });
         for (const action of actions) log(`[${instanceTag}] stall watch: ${action}`);
       } catch (e) {
-        log(`[${instanceTag}] stall watch error: ${e?.message ?? e}`);
+        if (!pollerState.disposed) log(`[${instanceTag}] stall watch error: ${e?.message ?? e}`);
       } finally {
         pollerState.watching = false;
       }
@@ -1049,7 +1118,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       try {
         for (const action of await organization.tick()) log(`[${instanceTag}] organization: ${action}`);
       } catch (e) {
-        log(`[${instanceTag}] organization tick error: ${e?.message ?? e}`);
+        if (!pollerState.disposed) log(`[${instanceTag}] organization tick error: ${e?.message ?? e}`);
       } finally {
         pollerState.organizing = false;
       }
@@ -1057,8 +1126,21 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     // Live panel: tell open panels when the mailbox changed, from this or
     // another OpenCode window. One cheap pragma read per tick; no model turn.
     if (!pollerState.disposed) notifyPanelIfChanged();
-  }, loop.pollIntervalMs);
-  pollerState.handle.unref?.();
+  }
+
+  // The frozen supervision lanes keep every row (see expiry above).
+  const canPrune = !supervisionCutover && !production;
+  function pruneNow(when) {
+    try {
+      const pruned = pruneMailbox(db, { retentionMs: loop.retentionMs });
+      if (Object.values(pruned).some((n) => n > 0)) log(`[${instanceTag}] ${when} retention: ${JSON.stringify(pruned)}`);
+    } catch (e) {
+      log(`[${instanceTag}] retention failed: ${e?.message ?? e}`);
+    }
+  }
+  // Setup itself never deletes anything: the first run comes a few minutes
+  // after startup, from the poller.
+  pollerState.lastPrune = nowMs() - RETENTION_EVERY_MS + RETENTION_FIRST_RUN_MS;
 
   // ---- tools ----
 
@@ -1135,10 +1217,28 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       kind: "send",
     };
     if (exactAsk) {
-      // This is a correlated response record, not a request to wake the sender.
-      db.prepare(`INSERT INTO crew_ask_replies(request_id,from_session,to_session,text,created_at) VALUES (?,?,?,?,?) ON CONFLICT(request_id) DO NOTHING`).run(replyTo, call.sessionID, to, row.text, row.created_at);
-      const reply = db.prepare(`SELECT text FROM crew_ask_replies WHERE request_id=?`).get(replyTo);
-      if (reply.text !== row.text) return { content: `Error: request ${replyTo} already has a different recorded answer. It was not overwritten.` };
+      // A correlated response record. A sender still blocked in opencrew_ask
+      // reads it without a new turn. A sender that already stopped waiting is
+      // sent the answer once as a message, or it would never see it.
+      let late = null;
+      const outcome = writeTransaction(() => {
+        const inserted = Number(db.prepare(`INSERT INTO crew_ask_replies(request_id,from_session,to_session,text,created_at) VALUES (?,?,?,?,?) ON CONFLICT(request_id) DO NOTHING`).run(replyTo, call.sessionID, to, row.text, row.created_at).changes ?? 0) === 1;
+        const reply = db.prepare(`SELECT text FROM crew_ask_replies WHERE request_id=?`).get(replyTo);
+        if (reply.text !== row.text) return "conflict";
+        if (inserted && askStoppedWaiting(replyTo)) {
+          late = {
+            ...row,
+            text: [`[opencrew] Late answer to your question ${replyTo}`, "Your opencrew_ask stopped waiting before this answer arrived. This is the recorded answer; do not ask again.", "", row.text].join("\n"),
+          };
+          insertMail(db, late);
+        }
+        return "recorded";
+      });
+      if (outcome === "conflict") return { content: `Error: request ${replyTo} already has a different recorded answer. It was not overwritten.` };
+      if (late) {
+        const status = claimMail(db, late.id) && await tryDeliver(late) ? "admitted" : (db.prepare(`SELECT status FROM mail WHERE id=?`).get(late.id)?.status ?? "queued");
+        return { content: `Answer recorded for request ${replyTo}. The sender had stopped waiting, so it was sent the answer as message ${late.id} (${status === "delivered" ? "admitted" : status}). Do not send it again.` };
+      }
       return { content: `Answer recorded for request ${replyTo}. The sender can collect it without a new turn.` };
     }
     insertMail(db, row);
@@ -1200,7 +1300,9 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     }
     const st0 = db.prepare(`SELECT status, last_error FROM mail WHERE id=?`).get(row.id);
     if (st0?.status !== "delivered") {
-      return { content: `ask ${row.id}: could not deliver to ${to} (status=${st0?.status}, error=${st0?.last_error ?? "none"}).` };
+      // A queued question can still be delivered and answered later.
+      stopWaitingForAsk(row.id, to, call.sessionID);
+      return { content: `ask ${row.id}: could not deliver to ${to} (status=${st0?.status}, error=${st0?.last_error ?? "none"}).${st0?.status === "failed" ? "" : " It is retried automatically; if it is answered later, the answer is sent to you as a message."}` };
     }
 
     const deadline = nowMs() + timeoutMs;
@@ -1209,9 +1311,30 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       if (reply) return { content: `Reply from session ${to} [request ${row.id}]:\n\n${reply.text}` };
       await sleep(Math.min(500, Math.max(0, deadline - nowMs())));
     }
+    const lastLook = stopWaitingForAsk(row.id, to, call.sessionID);
+    if (lastLook) return { content: `Reply from session ${to} [request ${row.id}]:\n\n${lastLook.text}` };
     return {
-      content: `ask ${row.id}: no correlated reply from ${to} before timeout. The question reached its inbox. Read a late reply with opencrew_ask({"request_id":"${row.id}"}); it will not resend. Prefer dispatch for longer work.`,
+      content: `ask ${row.id}: no correlated reply from ${to} before timeout. The question reached its inbox. If it answers later, the answer is sent to you once as a message; do not ask again or poll. Prefer dispatch for longer work.`,
     };
+  }
+
+  // The asker stops waiting: one last look for the answer and, in the same
+  // write transaction, a mark that a later answer must wake the asker.
+  function stopWaitingForAsk(requestId, to, asker) {
+    return writeTransaction(() => {
+      const reply = db.prepare(`SELECT text FROM crew_ask_replies WHERE request_id=? AND from_session=? AND to_session=?`).get(requestId, to, asker);
+      if (reply) return reply;
+      if (askTimeoutsReady()) db.prepare(`INSERT OR IGNORE INTO crew_ask_timeouts(request_id, created_at) VALUES (?, ?)`).run(requestId, nowMs());
+      return null;
+    });
+  }
+
+  function askTimeoutsReady() {
+    return Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='crew_ask_timeouts'`).get());
+  }
+
+  function askStoppedWaiting(requestId) {
+    return askTimeoutsReady() && Boolean(db.prepare(`SELECT 1 FROM crew_ask_timeouts WHERE request_id=?`).get(requestId));
   }
 
   function sleep(ms) {
@@ -1223,12 +1346,29 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
   function conversationEnvelope(conv, turns) {
     const title = oneLine(conv.from_title, 200);
     const from = title ? `"${title}"` : "the sender session";
-    // Earlier turns were delivered to this same session already. Replaying the
-    // whole transcript every turn grows the cost of a conversation
-    // quadratically, so only the turns after the recipient's last turn go out.
-    let lastOwn = -1;
-    turns.forEach((t, i) => { if (t.sender_session === conv.to_session) lastOwn = i; });
-    const fresh = turns.slice(lastOwn + 1);
+    // Replaying the whole transcript every turn grows the cost of a
+    // conversation quadratically, so a turn is left out only when the
+    // recipient already has it: it wrote the turn itself, or the turn existed
+    // when an earlier envelope of this conversation reached its inbox. A turn
+    // whose mail failed or is still queued goes out again.
+    // Envelopes record the last turn they carried (converse_mail); mail from
+    // before that table is matched by time instead.
+    const admitted = db.prepare(
+      `SELECT MAX(created_at) AS at FROM mail
+       WHERE conversation_id=? AND to_session=? AND kind='converse' AND status='delivered'`
+    ).get(conv.id, conv.to_session);
+    const carried = converseMailReady() ? db.prepare(
+      `SELECT MAX(c.last_seq) AS seq FROM converse_mail c JOIN mail m ON m.id=c.mail_id
+       WHERE c.conversation_id=? AND m.to_session=? AND m.status='delivered'`
+    ).get(conv.id, conv.to_session) : null;
+    const seenSeq = carried?.seq ?? null;
+    const seenAt = admitted?.at ?? null;
+    const known = t => t.sender_session === conv.to_session ||
+      (seenSeq !== null ? Number(t.seq) <= Number(seenSeq) : seenAt !== null && Number(t.created_at) <= Number(seenAt));
+    // From the first turn the recipient does not have, everything goes out
+    // in order (its own later turns as YOU, for context).
+    const firstUnknown = turns.findIndex((t) => !known(t));
+    const fresh = firstUnknown === -1 ? [] : turns.slice(firstUnknown);
     const earlier = turns.length - fresh.length;
     const lines = [
       `[opencrew] Conversation ${conv.id} — new turn from ${from}`,
@@ -1249,19 +1389,29 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
   async function deliverConversationTurn(conv) {
     const info = await getSessionInfo(conv.to_session);
     const mailId = newMailId();
+    const transcript = convTranscript(db, conv.id);
     insertMail(db, {
       id: mailId, created_at: nowMs(),
       from_session: conv.from_session, from_agent: "converse", from_title: conv.from_title, from_dir: "",
       to_session: conv.to_session, to_title: info?.title ?? conv.to_title,
-      text: conversationEnvelope(conv, convTranscript(db, conv.id)),
+      text: conversationEnvelope(conv, transcript),
       reply_to: null, kind: "converse",
     });
     db.prepare(`UPDATE mail SET conversation_id=? WHERE id=?`).run(conv.id, mailId);
+    if (transcript.length && converseMailReady()) {
+      db.prepare(`INSERT OR IGNORE INTO converse_mail (mail_id, conversation_id, last_seq) VALUES (?,?,?)`).run(mailId, conv.id, transcript[transcript.length - 1].seq);
+    }
     if (claimMail(db, mailId)) {
       const fresh = db.prepare(`SELECT * FROM mail WHERE id=?`).get(mailId);
       if (fresh) await tryDeliver(fresh);
     }
     return db.prepare(`SELECT status FROM mail WHERE id=?`).get(mailId)?.status ?? "unknown";
+  }
+
+  let converseMailTable = null;
+  function converseMailReady() {
+    converseMailTable ??= Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='converse_mail'`).get());
+    return converseMailTable;
   }
 
   async function createConversation(call, to, target, mine) {
@@ -1335,8 +1485,54 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       }
       await sleep(Math.min(500, Math.max(0, deadline - nowMs())));
     }
-    db.prepare(`UPDATE conversations SET state='timeout', updated_at=? WHERE id=? AND state='waiting'`).run(nowMs(), conv.id);
-    return { content: `Conversation ${conv.id}: timed out after ${Math.round(timeoutMs / 1000)}s waiting for session ${to}. Continue later with opencrew_converse and conversation_id "${conv.id}".` };
+    // Stop waiting in one write transaction with a last look, so a turn that
+    // lands at the deadline is either returned here or sent as a late message.
+    const late = writeTransaction(() => {
+      const c = db.prepare(`SELECT state FROM conversations WHERE id=?`).get(conv.id);
+      const latest = db.prepare(`SELECT text FROM turns WHERE conversation_id=? AND sender_session=? ORDER BY seq DESC LIMIT 1`).get(conv.id, to);
+      const count = Number(db.prepare(`SELECT COUNT(*) n FROM turns WHERE conversation_id=? AND sender_session=?`).get(conv.id, to)?.n ?? 0);
+      if (c?.state === "final") return { final: true, text: latest?.text ?? "(empty)" };
+      if (count > targetTurns0) return { final: false, text: latest?.text ?? "" };
+      db.prepare(`UPDATE conversations SET state='timeout', updated_at=? WHERE id=? AND state='waiting'`).run(nowMs(), conv.id);
+      return null;
+    });
+    if (late?.final) return { content: `Final answer from session ${to} (${oneLine(target.title, 200) || "untitled"}, agent ${oneLine(target.agent, 100) || "?"}) [conversation ${conv.id}]:\n\n${late.text}` };
+    if (late) return { content: `Clarification question from session ${to} [conversation ${conv.id}]. Answer it by calling opencrew_converse again with {"to": "${to}", "conversation_id": "${conv.id}", "text": "<your answer>"}:\n\n${late.text}` };
+    return { content: `Conversation ${conv.id}: timed out after ${Math.round(timeoutMs / 1000)}s waiting for session ${to}. If it answers later, its answer or question is sent to you once as a message; do not poll.` };
+  }
+
+  // A clarification or final answer for a conversation whose sender stopped
+  // waiting would otherwise sit unread. Called inside the write transaction
+  // that records the turn; the caller admits the mail after COMMIT.
+  function lateConversationMail(conv, call, text, final) {
+    const fresh = db.prepare(`SELECT state FROM conversations WHERE id=?`).get(conv.id);
+    if (fresh?.state !== "timeout") return null;
+    const who = oneLine(conv.to_title, 200);
+    const lines = [
+      `[opencrew] Late ${final ? "final answer" : "clarification question"} in conversation ${conv.id}${who ? ` from "${who}"` : ""}`,
+      "Your opencrew_converse stopped waiting before this arrived.",
+      "",
+      quoteBody(text),
+      "",
+      final
+        ? "This is the final answer; the conversation is closed. Do not resend your request."
+        : `Answer it with opencrew_converse {"to": "${conv.to_session}", "conversation_id": "${conv.id}", "text": "<your answer>"}.`,
+    ];
+    const row = {
+      id: newMailId(), created_at: nowMs(),
+      from_session: call.sessionID, from_agent: call.agent ?? "unknown", from_title: conv.to_title ?? "", from_dir: "",
+      to_session: conv.from_session, to_title: conv.from_title ?? "",
+      text: lines.join("\n"), reply_to: null, kind: "send",
+    };
+    insertMail(db, row);
+    return row;
+  }
+
+  async function admitLate(row) {
+    if (!row) return "";
+    if (claimMail(db, row.id)) await tryDeliver(row);
+    const status = db.prepare(`SELECT status FROM mail WHERE id=?`).get(row.id)?.status ?? "queued";
+    return ` The sender had stopped waiting, so it was sent this as message ${row.id} (${status === "delivered" ? "admitted" : status}).`;
   }
 
   function resolveActiveConv(call, input) {
@@ -1352,8 +1548,12 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     if (!text) return { content: "Error: 'text' is required." };
     const conv = resolveActiveConv(call, input);
     if (!conv) return { content: "Error: no active conversation is waiting for this session. opencrew_reply only answers a opencrew_converse request you received." };
-    appendTurn(db, conv.id, call.sessionID, text);
-    return { content: `Clarification recorded for ${oneLine(conv.from_title, 200) || conv.from_session} (conversation ${conv.id}). It does not start a new sender turn.` };
+    const late = writeTransaction(() => {
+      appendTurn(db, conv.id, call.sessionID, text);
+      return lateConversationMail(conv, call, text, false);
+    });
+    const note = await admitLate(late);
+    return { content: `Clarification recorded for ${oneLine(conv.from_title, 200) || conv.from_session} (conversation ${conv.id}).${note || " It does not start a new sender turn."}` };
   }
 
   async function toolFinal(input, call) {
@@ -1361,9 +1561,14 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     if (!text) return { content: "Error: 'text' is required." };
     const conv = resolveActiveConv(call, input);
     if (!conv) return { content: "Error: no active conversation is waiting for this session. opencrew_final only answers a opencrew_converse request you received." };
-    appendTurn(db, conv.id, call.sessionID, text);
-    db.prepare(`UPDATE conversations SET state='final', updated_at=? WHERE id=?`).run(nowMs(), conv.id);
-    return { content: `Final answer delivered (conversation ${conv.id}).` };
+    const late = writeTransaction(() => {
+      appendTurn(db, conv.id, call.sessionID, text);
+      const row = lateConversationMail(conv, call, text, true);
+      db.prepare(`UPDATE conversations SET state='final', updated_at=? WHERE id=?`).run(nowMs(), conv.id);
+      return row;
+    });
+    const note = await admitLate(late);
+    return { content: `Final answer delivered (conversation ${conv.id}).${note}` };
   }
 
   async function toolBroadcast(input, call) {
@@ -1403,9 +1608,15 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       if (results.some((r) => r.status === "delivered")) await sleep(Math.min(500, Math.max(0, deadline - nowMs())));
     }
     for (const r of results) {
-      if (r.status === "delivered") {
+      if (r.status !== "delivered") continue;
+      // Last look and stop waiting together, as in opencrew_converse.
+      writeTransaction(() => {
+        const c = db.prepare(`SELECT state FROM conversations WHERE id=?`).get(r.conversation_id);
+        const q = db.prepare(`SELECT text FROM turns WHERE conversation_id=? AND sender_session=? ORDER BY seq DESC LIMIT 1`).get(r.conversation_id, r.to);
+        if (c?.state === "final") { markFinal(r, q?.text ?? "(empty)"); return; }
+        if (q) { r.clarification = q.text; r.status = "clarification"; return; }
         db.prepare(`UPDATE conversations SET state='timeout', updated_at=? WHERE id=? AND state='waiting'`).run(nowMs(), r.conversation_id);
-      }
+      });
     }
     let bodyChars = 0;
     const fullOrReference = (r, body) => {
@@ -1416,7 +1627,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     const lines = results.map((r) => {
       if (r.status === "answered") return `${r.to} (${r.title || "untitled"}): ANSWERED [${r.conversation_id}]\n${fullOrReference(r, r.answer)}`;
       if (r.status === "clarification") return `${r.to} (${r.title || "untitled"}): ASKED FOR CLARIFICATION [${r.conversation_id}]\n${fullOrReference(r, r.clarification)}`;
-      if (r.status === "delivered") return `${r.to} (${r.title || "untitled"}): no answer before timeout [${r.conversation_id}] — continue later with opencrew_converse`;
+      if (r.status === "delivered") return `${r.to} (${r.title || "untitled"}): no answer before timeout [${r.conversation_id}]. A later answer is sent to you once as a message.`;
       return `${r.to}: ${r.status}`;
     });
     return { content: `Broadcast results (${results.length} target(s)):\n\n${lines.join("\n\n")}` };
@@ -1488,7 +1699,8 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
         log: message => log(`[${instanceTag}] ${message}`),
       }));
     } catch (e) {
-      return { content: `Error: could not hire worker: ${e?.message ?? e}` };
+      log(`[${instanceTag}] hire of "${oneLine(name, 100)}" for ${parent} failed: ${e?.message ?? e}`);
+      return { content: hireFailureText(e) };
     }
     log(`[${instanceTag}] standalone hire created ${workerID} in project ${placement.projectID}, manager ${parent}`);
 
@@ -1499,6 +1711,21 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     return {
       content: `Hired standalone worker "${name}" (${workerID}, agent ${agent}, model ${describeWorkerModel(model)}) in the manager's project at ${placement.directory}, reporting to ${parent}. Initial mission ${missionRow.id}: ${status}`,
     };
+  }
+
+  // A failed hire is answered briefly. Bad input (model, agent, folder,
+  // permissions) is worth fixing and trying again; a host-side failure after
+  // the session was created is not: retrying only leaves more archived
+  // sessions. The full detail goes to the OpenCrew log.
+  function hireFailureText(e) {
+    if (e?.code === "name_taken") {
+      return "Error: another hire took this worker name at the same moment, so no worker was created and no mission was sent. Check opencrew_workers before hiring again under a different name.";
+    }
+    if (e?.hireFailure) {
+      const leftover = e.archived ? `The unstarted session ${e.workerID} was archived.` : `The unstarted session ${e.workerID} could not be confirmed archived.`;
+      return `Error: OpenCode could not set up the new worker session, so no worker was hired and no mission was sent. ${leftover} Do not retry the hire; tell the user it failed. Details are in the OpenCrew log.`;
+    }
+    return `Error: could not hire worker: ${oneLine(e?.message ?? e, 300)} No worker was created and no mission was sent.`;
   }
 
   async function toolWorkers(input, call) {
@@ -1555,9 +1782,37 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
 
   async function toolFire(input, call) {
     const manager = managerOf(call);
-    const w = fireOwnedWorker({ db, manager, input });
-    log(`[${instanceTag}] worker retired ${w.session_id} by ${manager}`);
-    return { content: `Worker "${w.name}" (${w.session_id}) retired. Fire does not stop or delete the session; it remains available and its transcript is kept.` };
+    // The roster change and the closing of the worker's unfinished tracked
+    // work commit together, so no assignment is left open with nobody able
+    // to report on it.
+    const { w, closed } = writeTransaction(() => {
+      const w = fireOwnedWorker({ db, manager, input });
+      return { w, closed: closeRetiredWorkerAssignments(db, manager, w.session_id) };
+    });
+    log(`[${instanceTag}] worker retired ${w.session_id} by ${manager}; closed ${closed.length} open assignment(s)`);
+    const lines = [`Worker "${w.name}" (${w.session_id}) retired. Fire does not stop or delete the session; it remains available and its transcript is kept.`];
+    if (closed.length) {
+      lines.push(`Closed ${closed.length} unfinished assignment(s) of this worker. To get the work done, assign it to another worker:`);
+      for (const item of closed.slice(0, 20)) {
+        lines.push(`- ${item.assignmentId} (was ${item.status}): ${oneLine(item.text, 160)}`);
+      }
+      if (closed.length > 20) lines.push(`- and ${closed.length - 20} more; list them with opencrew_assignments {"worker": "${w.session_id}"}.`);
+    }
+    const submitted = db.prepare(`SELECT COUNT(*) n FROM assignments WHERE manager_session=? AND worker_session=? AND status='submitted'`).get(manager, w.session_id)?.n ?? 0;
+    if (submitted) lines.push(`${submitted} submitted assignment(s) of this worker stay open for your review.`);
+    return { content: lines.join("\n") };
+  }
+
+  function writeTransaction(work) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch {}
+      throw error;
+    }
   }
 
   async function toolStopWorker(input, call) {
@@ -1922,6 +2177,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     pollerState.disposed = true;
     try { clearInterval(pollerState.handle); } catch {}
     if (POLLERS.get(pollerKey) === pollerState) POLLERS.delete(pollerKey);
+
     try { await disposeTool?.dispose?.(); } catch {}
     try { db.close(); } catch {}
     log(`[${instanceTag}] disposed (poller stopped after ${pollerState.ticks} ticks)`);

@@ -161,8 +161,10 @@ An assignment row is `{assignmentID,attemptID,workerID,workerName,workerState,
 assignmentState,workState,admissionState,updatedAt,reason}`. No last_error,
 titles, roles, bodies, review text, evidence or provider fields. Unknown
 work/admission is `null`, native `workerState` can be `unknown`. An
-attention `reason` is `failed_delivery`, `blocked`, `changes_requested`,
-`awaiting_review`, or `unconfirmed_delivery`; otherwise `null`. Unconfirmed
+attention `reason` is `worker_retired`, `failed_delivery`, `blocked`,
+`changes_requested`, `awaiting_review`, or `unconfirmed_delivery`; otherwise
+`null`. `worker_retired` marks unfinished work of a fired worker; submitted
+work of a fired worker stays `awaiting_review`. Unconfirmed
 means missing/unverified admission record, not an ordinary known pending
 queue entry. Filter/sort server-side with bounded searches; rows without a
 verified worker in the manager's project are omitted with bounded generic

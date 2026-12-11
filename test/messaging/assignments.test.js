@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { createAssignmentTools, trackedAssignmentMailIds } from '../../src/messaging/assignments.js';
+import { closeRetiredWorkerAssignments, createAssignmentTools, trackedAssignmentMailIds } from '../../src/messaging/assignments.js';
 import { TMP_ROOT } from '../helpers.js';
 
 const PROJECT_A = resolve('synthetic-assignment-a');
@@ -261,13 +261,18 @@ test('only a recorded current blocker or change request can be handed off by its
   await h.report({ attempt_id: attempt.id, state: 'picked_up' });
   await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
   await reject(args, /Only a current blocked attempt/);
-  await h.run('opencrew_assignment', { assignment_id: assignment.id, attempt_id: attempt.id, action: 'review', decision: 'changes_requested' });
-  await reject({ ...args, worker: 'ses_worker' }, /requires a different worker/);
-  await reject({ ...args, worker: 'ses_cross' }, /another OpenCode project/);
-  await reject({ ...args, worker: 'ses_archived' }, /archived/);
+  await h.run('opencrew_assignment', { assignment_id: assignment.id, attempt_id: attempt.id, action: 'review', decision: 'changes_requested', text: 'Fix the edge case.' });
+  // The change request sent the worker a revision; the reviewed attempt is no
+  // longer current, and the revision can go to another worker instead.
+  await reject(args, /exact current attempt/);
+  const revision = h.db.prepare('SELECT * FROM assignment_attempts WHERE assignment_id=? AND revision=2').get(assignment.id);
+  const revisionArgs = { ...args, handoff_of: revision.id };
+  await reject({ ...revisionArgs, worker: 'ses_worker' }, /requires a different worker/);
+  await reject({ ...revisionArgs, worker: 'ses_cross' }, /another OpenCode project/);
+  await reject({ ...revisionArgs, worker: 'ses_archived' }, /archived/);
   assert.equal(h.count('assignment_closures'), 0);
   assert.equal(h.count('assignments'), 1);
-  await h.run('opencrew_assign', args);
+  await h.run('opencrew_assign', revisionArgs);
   assert.equal(h.count('assignment_reviews'), 1, 'the original change request is retained');
   assert.equal(h.count('assignment_closures'), 1);
 });
@@ -537,17 +542,47 @@ test('retry_of revisions supersede only the current blocked attempt and preserve
   assert.equal(latest.admissionState, 'admitted');
 });
 
-test('a changes_requested submitted attempt can be retried; an accepted one cannot', async t => {
+test('a change request sends the worker the next revision itself; an accepted attempt cannot be retried', async t => {
   const h = harness(t);
   const { attempt: first } = await assign(h, 'reviewed task');
   await h.report({ attempt_id: first.id, state: 'picked_up' });
   await h.report({ attempt_id: first.id, state: 'submitted', text: 'ready' });
-  await h.run('opencrew_assignment', {
+  const admitted = h.calls.admit.length;
+  const review = await h.run('opencrew_assignment', {
     assignment_id: first.assignment_id, action: 'review', attempt_id: first.id,
-    decision: 'changes_requested', text: 'please revise',
+    decision: 'changes_requested', text: 'please revise the totals',
   });
-  const retried = await h.run('opencrew_assign', { worker: 'worker-one', text: 'revision two', retry_of: first.id });
-  assert.match(String(retried.content), /revision 2/);
+  const revision = h.db.prepare(`SELECT * FROM assignment_attempts WHERE assignment_id=? AND revision=2`).get(first.assignment_id);
+  assert(revision, 'the review created revision 2');
+  assert.match(String(review.content), new RegExp(`sent to the worker as revision 2, attempt ${revision.id}`));
+  assert.match(String(review.content), /Admission: admitted/);
+  assert.equal(revision.state, 'created');
+  assert.equal(revision.retry_of_attempt_id, first.id);
+  assert.match(revision.text, /Changes requested on your previous attempt[\s\S]*please revise the totals[\s\S]*reviewed task/);
+  assert.equal(h.db.prepare(`SELECT state FROM assignment_attempts WHERE id=?`).get(first.id).state, 'superseded');
+  assert.equal(h.db.prepare(`SELECT status FROM assignments WHERE id=?`).get(first.assignment_id).status, 'open');
+  // Exactly one wake: the revision to the worker, with the note in it.
+  assert.equal(h.calls.admit.length, admitted + 1);
+  const mail = h.db.prepare(`SELECT * FROM mail WHERE to_session='ses_worker' ORDER BY rowid DESC LIMIT 1`).get();
+  assert.match(mail.text, new RegExp(`Attempt: ${revision.id} \\(revision 2\\)`));
+  assert.match(mail.text, /please revise the totals/);
+  // The old manual follow-up is refused with a pointer to the revision.
+  await assert.rejects(
+    h.run('opencrew_assign', { worker: 'worker-one', text: 'revision two', retry_of: first.id }),
+    new RegExp(`already sent the worker revision 2 as attempt ${revision.id}`)
+  );
+  // Replaying the same review creates nothing new.
+  const replay = await h.run('opencrew_assignment', {
+    assignment_id: first.assignment_id, action: 'review', attempt_id: first.id,
+    decision: 'changes_requested', text: 'please revise the totals',
+  });
+  assert.match(String(replay.content), /already recorded/);
+  assert.match(String(replay.content), /as revision 2/);
+  assert.equal(h.db.prepare(`SELECT COUNT(*) n FROM assignment_attempts WHERE assignment_id=?`).get(first.assignment_id).n, 2);
+  await assert.rejects(
+    h.run('opencrew_assignment', { assignment_id: first.assignment_id, action: 'review', attempt_id: revision.id, decision: 'changes_requested', text: 'x' }),
+    /not submitted/
+  );
 
   const second = await assign(h, 'accepted task');
   await h.report({ attempt_id: second.attempt.id, state: 'picked_up' });
@@ -567,9 +602,8 @@ test('a change request on an older revision cannot authorize retrying a newer re
   await h.report({ attempt_id: first.id, state: 'picked_up' });
   await h.report({ attempt_id: first.id, state: 'submitted', text: 'done' });
   await h.run('opencrew_assignment', {
-    assignment_id: first.assignment_id, action: 'review', attempt_id: first.id, decision: 'changes_requested',
+    assignment_id: first.assignment_id, action: 'review', attempt_id: first.id, decision: 'changes_requested', text: 'newer revision',
   });
-  await h.run('opencrew_assign', { worker: 'worker-one', text: 'newer revision', retry_of: first.id });
   const second = h.db.prepare(`SELECT * FROM assignment_attempts WHERE assignment_id=? AND revision=2`).get(first.assignment_id);
   await h.report({ attempt_id: second.id, state: 'picked_up' });
   await h.report({ attempt_id: second.id, state: 'submitted', text: 'done' });
@@ -1075,34 +1109,38 @@ test('close: unadmitted task and report outbox rows stop, admitted rows stay', a
   assert.equal(latest.admissionState, 'superseded');
 });
 
-test('close: changes_requested is allowed; submitted, reviewed and accepted are not', async t => {
+test('close: submitted work waits for review; changes_requested, reviewed and accepted can be closed', async t => {
   const h = harness(t);
   const { attempt, assignment } = await assign(h, 'changes close task');
   await h.report({ attempt_id: attempt.id, state: 'picked_up' });
   await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
   await assert.rejects(
     h.run('opencrew_assignment', { assignment_id: assignment.id, action: 'close', attempt_id: attempt.id }),
-    /only open, picked_up, blocked, changes_requested can be closed/i
+    /has status submitted; only open, picked_up, blocked, changes_requested, reviewed, accepted can be closed/i
   );
-  await h.run('opencrew_assignment', {
-    assignment_id: assignment.id, action: 'review', attempt_id: attempt.id, decision: 'changes_requested',
+  // A change request that cannot reach the worker leaves changes_requested.
+  h.db.prepare(`UPDATE workers SET status='fired' WHERE session_id='ses_worker'`).run();
+  const review = await h.run('opencrew_assignment', {
+    assignment_id: assignment.id, action: 'review', attempt_id: attempt.id, decision: 'changes_requested', text: 'redo it',
   });
+  assert.match(String(review.content), /was not sent the changes: the worker is no longer an active worker/);
   const closed = await h.run('opencrew_assignment', {
     assignment_id: assignment.id, action: 'close', attempt_id: attempt.id, text: 'closing requested changes',
   });
   assert.match(String(closed.content), /prior assignment status changes_requested, prior attempt state submitted/i);
   assert.equal(h.db.prepare(`SELECT status FROM assignments WHERE id=?`).get(assignment.id).status, 'closed');
+  h.db.prepare(`UPDATE workers SET status='active' WHERE session_id='ses_worker'`).run();
 
-  const accepted = await assign(h, 'accepted close task');
-  await h.report({ attempt_id: accepted.attempt.id, state: 'picked_up' });
-  await h.report({ attempt_id: accepted.attempt.id, state: 'submitted', text: 'done' });
-  await h.run('opencrew_assignment', {
-    assignment_id: accepted.assignment.id, action: 'review', attempt_id: accepted.attempt.id, decision: 'accepted',
-  });
-  await assert.rejects(
-    h.run('opencrew_assignment', { assignment_id: accepted.assignment.id, action: 'close', attempt_id: accepted.attempt.id }),
-    /only open, picked_up, blocked, changes_requested can be closed/i
-  );
+  for (const decision of ['accepted', 'reviewed']) {
+    const done = await assign(h, `${decision} close task`);
+    await h.report({ attempt_id: done.attempt.id, state: 'picked_up' });
+    await h.report({ attempt_id: done.attempt.id, state: 'submitted', text: 'done' });
+    await h.run('opencrew_assignment', {
+      assignment_id: done.assignment.id, action: 'review', attempt_id: done.attempt.id, decision,
+    });
+    const filed = await h.run('opencrew_assignment', { assignment_id: done.assignment.id, action: 'close', attempt_id: done.attempt.id });
+    assert.match(String(filed.content), new RegExp(`prior assignment status ${decision}, prior attempt state submitted`));
+  }
 });
 
 test('close: exact current attempt is required', async t => {
@@ -1142,4 +1180,83 @@ test('closed negative controls: bad states, actions, decisions and ids are rejec
   }
   assert.equal(h.count('assignment_reviews'), 0);
   assert.equal(h.count('mail'), 1);
+});
+
+test('list: all:false hides finished work, reviewed and accepted as well as closed', async t => {
+  const h = harness(t);
+  const finish = async (text, decision) => {
+    const { attempt, assignment } = await assign(h, text);
+    await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
+    await h.run('opencrew_assignment', { assignment_id: assignment.id, action: 'review', attempt_id: attempt.id, decision });
+    return assignment.id;
+  };
+  const accepted = await finish('accepted list task', 'accepted');
+  const reviewed = await finish('reviewed list task', 'reviewed');
+  const { assignment: open } = await assign(h, 'open list task');
+  const current = String((await h.run('opencrew_assignments', { all: false })).content);
+  assert.match(current, new RegExp(open.id));
+  assert.doesNotMatch(current, new RegExp(accepted));
+  assert.doesNotMatch(current, new RegExp(reviewed));
+  const everything = String((await h.run('opencrew_assignments', {})).content);
+  for (const id of [accepted, reviewed, open.id]) assert.match(everything, new RegExp(id));
+});
+
+test('review: changes_requested needs a note, and is not sent to a worker who was fired', async t => {
+  const h = harness(t);
+  const { attempt, assignment } = await assign(h, 'task for a worker about to leave');
+  await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'done' });
+  await assert.rejects(
+    h.run('opencrew_assignment', { assignment_id: assignment.id, action: 'review', attempt_id: attempt.id, decision: 'changes_requested' }),
+    /text/
+  );
+  assert.equal(h.count('assignment_reviews'), 0);
+
+  h.db.prepare(`UPDATE workers SET status='fired', fired_at=? WHERE session_id='ses_worker'`).run(Date.now());
+  const admitted = h.calls.admit.length;
+  const review = String((await h.run('opencrew_assignment', {
+    assignment_id: assignment.id, action: 'review', attempt_id: attempt.id, decision: 'changes_requested', text: 'fix the totals',
+  })).content);
+  assert.match(review, /was not sent the changes/);
+  assert.equal(h.calls.admit.length, admitted, 'nothing is sent to a fired worker');
+  assert.equal(h.db.prepare(`SELECT status FROM assignments WHERE id=?`).get(assignment.id).status, 'changes_requested');
+  assert.equal(h.db.prepare(`SELECT COUNT(*) n FROM assignment_attempts WHERE assignment_id=?`).get(assignment.id).n, 1);
+});
+
+test('a review revision can be handed off only before the worker picks it up', async t => {
+  const h = harness(t);
+  const { attempt, assignment } = await assign(h, 'revision handoff task');
+  await h.report({ attempt_id: attempt.id, state: 'submitted', text: 'draft' });
+  await h.run('opencrew_assignment', {
+    assignment_id: assignment.id, action: 'review', attempt_id: attempt.id, decision: 'changes_requested', text: 'redo part two',
+  });
+  const revision = h.db.prepare(`SELECT * FROM assignment_attempts WHERE assignment_id=? AND revision=2`).get(assignment.id);
+  await h.report({ attempt_id: revision.id, state: 'picked_up' });
+  await assert.rejects(h.run('opencrew_assign', handoffArgs(h, revision)), /before the worker picks up the revision|blocked|changes_requested/);
+  assert.equal(h.count('assignment_closures'), 0);
+});
+
+test('firing a worker closes its unfinished tasks once and leaves submitted and finished work alone', async t => {
+  const h = harness(t);
+  const { assignment: open } = await assign(h, 'open task');
+  const blocked = await assign(h, 'blocked task');
+  await h.report({ attempt_id: blocked.attempt.id, state: 'blocked', text: 'need input' });
+  const submitted = await assign(h, 'submitted task');
+  await h.report({ attempt_id: submitted.attempt.id, state: 'submitted', text: 'ready' });
+  const accepted = await assign(h, 'accepted task');
+  await h.report({ attempt_id: accepted.attempt.id, state: 'submitted', text: 'ready' });
+  await h.run('opencrew_assignment', { assignment_id: accepted.assignment.id, action: 'review', attempt_id: accepted.attempt.id, decision: 'accepted' });
+
+  const closed = closeRetiredWorkerAssignments(h.db, 'ses_manager', 'ses_worker');
+  assert.deepEqual(closed.map(row => row.assignmentId).sort(), [open.id, blocked.assignment.id].sort());
+  assert.deepEqual(closed.map(row => row.status).sort(), ['blocked', 'open']);
+  const status = id => h.db.prepare(`SELECT status FROM assignments WHERE id=?`).get(id).status;
+  assert.equal(status(open.id), 'closed');
+  assert.equal(status(blocked.assignment.id), 'closed');
+  assert.equal(status(submitted.assignment.id), 'submitted');
+  assert.equal(status(accepted.assignment.id), 'accepted');
+  const note = h.db.prepare(`SELECT text FROM assignment_closures WHERE assignment_id=?`).get(open.id).text;
+  assert.match(note, /worker was fired/);
+
+  assert.deepEqual(closeRetiredWorkerAssignments(h.db, 'ses_manager', 'ses_worker'), [], 'a second call closes nothing');
+  assert.deepEqual(closeRetiredWorkerAssignments(h.db, 'ses_other', 'ses_worker'), [], 'another manager cannot close them');
 });

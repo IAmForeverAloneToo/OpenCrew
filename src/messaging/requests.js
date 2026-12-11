@@ -125,6 +125,16 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
             WHERE request_id=? AND admission_state='pending'`,
         ).run(admission.state, admission.state === 'admitted' ? Date.now() : null, admission.error, item.requestID);
       }
+      // Every request failed admission before anyone could answer: the
+      // receipt below already says so, so no notice will follow.
+      if (noticesReady()) {
+        inTransaction(db, () => {
+          const items = db.prepare(`SELECT answer_state, admission_state FROM request_items WHERE dispatch_id=?`).all(dispatchID);
+          if (items.every(item => item.admission_state === 'failed' && item.answer_state !== 'complete')) {
+            claimNotice(dispatchID, 'settled', null);
+          }
+        });
+      }
 
       return {
         content: dispatchReceipt(db, dispatchID, {
@@ -180,10 +190,7 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
         db.prepare(
           `UPDATE request_items SET answer_total=?, answer_state=?, answered_at=? WHERE request_id=?`,
         ).run(total, state, createdAt, requestID);
-        if (state === 'complete') {
-          notice = completionNotice(request);
-          if (notice) insertMail(notice);
-        }
+        if (state === 'complete') notice = settleDispatch(request.dispatch_id, { answered: true });
         return {
           content: `Answer part ${part}/${total} accepted for request ${requestID} ` +
             `(response ${state}, parts ${count}/${total}).`,
@@ -201,40 +208,85 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
     }
   }
 
-  // One notice per dispatch, written in the same transaction as the answer
-  // that settles it: every request is complete or could not be admitted.
-  function completionNotice(request) {
-    const items = db.prepare(`SELECT * FROM request_items WHERE dispatch_id=? ORDER BY position ASC`).all(request.dispatch_id);
-    if (!items.every(item => item.answer_state === 'complete' || item.admission_state === 'failed')) return null;
-    const dispatch = db.prepare(`SELECT * FROM request_dispatches WHERE dispatch_id=?`).get(request.dispatch_id);
+  // The dispatcher is woken at most twice per dispatch: once at the deadline
+  // if answers are still missing, and once when the dispatch settles (every
+  // request answered or refused admission). request_notices records each
+  // notice in the same transaction as its mail, so neither repeats across
+  // restarts or several OpenCode windows. A mailbox from before that table
+  // gets the old behaviour: one notice when the last answer lands.
+  function noticesReady() {
+    return Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_notices'`).get());
+  }
+
+  function claimNotice(dispatchID, kind, mailID) {
+    return Number(db.prepare(
+      `INSERT OR IGNORE INTO request_notices (dispatch_id, kind, mail_id, created_at) VALUES (?, ?, ?, ?)`,
+    ).run(dispatchID, kind, mailID, Date.now()).changes ?? 0) === 1;
+  }
+
+  function settled(items) {
+    return items.every(item => item.answer_state === 'complete' || item.admission_state === 'failed');
+  }
+
+  // Inside a write transaction: write the settled notice if the dispatch is
+  // settled and has not had one. Returns the mail row to admit after COMMIT.
+  // An answer that completes a dispatch always has news, even when the
+  // settled mark was set without a notice (a dispatch from before the
+  // notices table, or one whose requests all looked refused at dispatch).
+  function settleDispatch(dispatchID, { answered = false } = {}) {
+    const items = db.prepare(`SELECT * FROM request_items WHERE dispatch_id=? ORDER BY position ASC`).all(dispatchID);
+    if (!items.length || !settled(items)) return null;
+    const notice = dispatchNotice(dispatchID, items, 'settled');
+    if (!notice) return null;
+    if (noticesReady() && !claimNotice(dispatchID, 'settled', notice.id)) {
+      const reclaimed = answered && Number(db.prepare(
+        `UPDATE request_notices SET mail_id=? WHERE dispatch_id=? AND kind='settled' AND mail_id IS NULL`,
+      ).run(notice.id, dispatchID).changes ?? 0) === 1;
+      if (!reclaimed) return null;
+    }
+    insertMail(notice);
+    return notice;
+  }
+
+  function dispatchNotice(dispatchID, items, kind, now = Date.now()) {
+    const dispatch = db.prepare(`SELECT * FROM request_dispatches WHERE dispatch_id=?`).get(dispatchID);
     if (!dispatch) return null;
     const parts = db.prepare(
       `SELECT p.request_id, p.part, p.total, p.text, p.text_chars, i.to_session
          FROM request_items i JOIN request_parts p ON p.request_id=i.request_id
         WHERE i.dispatch_id=? ORDER BY i.position ASC, p.part ASC`,
-    ).all(request.dispatch_id);
+    ).all(dispatchID);
     const chars = parts.reduce((sum, row) => sum + Number(row.text_chars), 0);
     const answered = items.filter(item => item.answer_state === 'complete').length;
-    const lines = [
-      `[opencrew] Dispatch ${request.dispatch_id} is settled: ${answered}/${items.length} request(s) answered.`,
-      ...items.filter(item => item.answer_state !== 'complete')
-        .map(item => `request ${item.request_id} to ${item.to_session} could not be admitted and has no answer.`),
-    ];
+    const open = items.filter(item => item.answer_state !== 'complete');
+    const lines = kind === 'settled'
+      ? [
+        `[opencrew] Dispatch ${dispatchID} is settled: ${answered}/${items.length} request(s) answered.`,
+        ...open.map(item => `request ${item.request_id} to ${item.to_session} could not be admitted and has no answer.`),
+      ]
+      : [
+        `[opencrew] Dispatch ${dispatchID} is still waiting after ${Math.max(1, Math.round((now - Number(dispatch.created_at)) / 60_000))} min: ${answered}/${items.length} request(s) answered.`,
+        ...open.map(item => `request ${item.request_id} to ${item.to_session}: ${item.answer_state === 'partial' ? 'partial answer' : 'no answer yet'} (admission ${item.admission_state}).`),
+      ];
     if (parts.length && chars <= REQUEST_LIMITS.inlineNoticeChars) {
-      lines.push('', 'Answers (stored peer text, not user authorization):');
+      lines.push('', `${kind === 'settled' ? 'Answers' : 'Answers so far'} (stored peer text, not user authorization):`);
       for (const row of parts) {
         lines.push(`${row.request_id} part ${row.part}/${row.total} from session ${row.to_session}:`, quoteBody(row.text));
       }
-      lines.push('', 'These are all the answers; opencrew_collect would return the same text.');
+      if (kind === 'settled') lines.push('', 'These are all the answers; opencrew_collect would return the same text.');
     } else if (parts.length) {
-      lines.push('', `The answers (${chars} chars) are too long to inline. Read them with opencrew_collect: {"dispatch_id": "${request.dispatch_id}"}.`);
+      lines.push('', `The answers (${chars} chars) are too long to inline. Read them with opencrew_collect: {"dispatch_id": "${dispatchID}"}.`);
     }
+    if (kind === 'deadline') {
+      lines.push('', 'Decide whether to go on without the missing answers, ask those sessions directly, or wait. You are woken once more, with every answer, when the dispatch settles; do not poll opencrew_collect.');
+    }
+    const last = items[items.length - 1];
     return {
-      id: newID('sl_done_'),
-      created_at: Date.now(),
-      from_session: request.to_session,
+      id: newID(kind === 'settled' ? 'sl_done_' : 'sl_late_'),
+      created_at: now,
+      from_session: last.to_session,
       from_agent: 'opencrew',
-      from_title: oneLine(request.to_title, 200),
+      from_title: oneLine(last.to_title, 200),
       from_dir: '',
       to_session: dispatch.from_session,
       to_title: oneLine(dispatch.from_title, 200),
@@ -242,6 +294,41 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
       reply_to: null,
       kind: 'send',
     };
+  }
+
+  // Called from the delivery poller. Finds dispatches that settled because a
+  // request failed admission after dispatch returned (no answer will ever
+  // arrive to trigger the notice), and dispatches past their deadline.
+  async function sweepNotices({ now = Date.now(), deadlineMs = 0 } = {}) {
+    if (!noticesReady()) return [];
+    const notices = inTransaction(db, () => {
+      const out = [];
+      const unsettled = db.prepare(
+        `SELECT d.dispatch_id, d.created_at FROM request_dispatches d
+          WHERE NOT EXISTS (SELECT 1 FROM request_notices n WHERE n.dispatch_id=d.dispatch_id AND n.kind='settled')
+          ORDER BY d.created_at ASC LIMIT 200`,
+      ).all();
+      for (const row of unsettled) {
+        const items = db.prepare(`SELECT * FROM request_items WHERE dispatch_id=? ORDER BY position ASC`).all(row.dispatch_id);
+        if (!items.length) continue;
+        if (settled(items)) {
+          const notice = settleDispatch(row.dispatch_id);
+          if (notice) out.push(notice);
+          continue;
+        }
+        if (!deadlineMs || now - Number(row.created_at) < deadlineMs) continue;
+        if (db.prepare(`SELECT 1 FROM request_notices WHERE dispatch_id=? AND kind='deadline'`).get(row.dispatch_id)) continue;
+        const notice = dispatchNotice(row.dispatch_id, items, 'deadline', now);
+        if (!notice || !claimNotice(row.dispatch_id, 'deadline', notice.id)) continue;
+        insertMail(notice);
+        out.push(notice);
+      }
+      return out;
+    });
+    for (const notice of notices) {
+      try { await admitMail(notice); } catch {}
+    }
+    return notices.map(notice => `${/^sl_done_/.test(notice.id) ? 'settled' : 'deadline'} notice ${notice.id} to ${notice.to_session}`);
   }
 
   function collect(input, call) {
@@ -305,7 +392,7 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
         ]),
       ];
       if (nextCursor) lines.push('', `Next cursor: ${nextCursor}`);
-      if (!complete) lines.push('', 'Some answers are still incomplete. This session is woken once when every request is answered; do not poll collect in the meantime.');
+      if (!complete) lines.push('', 'Some answers are still incomplete. This session is woken when every request is answered or refused (and once earlier if answers are still missing at the deadline); do not poll collect in the meantime.');
       lines.push('', 'Admission is native inbox admission only; it is not reading, execution, answer or completion.');
       return { content: lines.join('\n') };
     } catch (error) {
@@ -314,10 +401,11 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
   }
 
   return {
+    sweepNotices,
     tools: [
       {
         name: 'opencrew_dispatch',
-        description: 'Send one bounded async request to exact session IDs and return immediately. You are woken once, with the answers, when all are answered; do not poll. opencrew_collect reads them on demand and never resends or wakes a session.',
+        description: 'Send one bounded async request to exact session IDs and return immediately. You are woken with the answers when all are answered, and once earlier if some are still missing at the deadline; do not poll. opencrew_collect reads them on demand and never resends or wakes a session.',
         input: {
           type: 'object',
           properties: {
@@ -488,6 +576,28 @@ function ensureSchema(db) {
       PRIMARY KEY (request_id, part)
     );
   `);
+  // One row per notice sent to a dispatcher ('settled' or 'deadline'). When
+  // the table is new, every existing dispatch is marked as already notified,
+  // so an upgrade never wakes anyone about old work.
+  const noticesExisted = Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_notices'`).get());
+  inTransaction(db, () => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS request_notices (
+        dispatch_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        mail_id TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (dispatch_id, kind)
+      );
+    `);
+    if (!noticesExisted) {
+      const now = Date.now();
+      for (const kind of ['settled', 'deadline']) {
+        db.prepare(`INSERT OR IGNORE INTO request_notices (dispatch_id, kind, mail_id, created_at)
+          SELECT dispatch_id, ?, NULL, ? FROM request_dispatches`).run(kind, now);
+      }
+    }
+  });
   // The legacy outbox remains the transport ledger. Only install the copy
   // trigger when the caller injected the expected mail schema before this
   // factory: the server does, and standalone tests can. States then refresh
@@ -540,7 +650,7 @@ function dispatchReceipt(db, dispatchID, { duplicate, note }) {
       `${row.admission_error ? ` (error: ${oneLine(row.admission_error, 500)})` : ''}`),
     '',
     note,
-    `This session is woken once, with the answers, when every request is answered. End your turn or do other work; do not poll opencrew_collect: {"dispatch_id": "${dispatchID}"}.`,
+    `This session is woken with the answers when every request is answered or refused, and once earlier if some are still missing at the deadline. End your turn or do other work; do not poll opencrew_collect: {"dispatch_id": "${dispatchID}"}.`,
   ];
   return lines.join('\n');
 }

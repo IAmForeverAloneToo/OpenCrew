@@ -283,7 +283,7 @@ test('attention shows blocked, delivery, submitted and unconfirmed work with hon
   assert.equal(rows.get('ses_unconfirmed').admissionState, null);
   assert.equal(rows.get('ses_changes').reason, 'changes_requested');
   assert.equal(rows.get('ses_changes').workState, 'blocked');
-  assert.equal(rows.get('ses_retired').reason, 'blocked');
+  assert.equal(rows.get('ses_retired').reason, 'worker_retired');
   assert.equal(rows.get('ses_retired').workerState, 'idle');
   assert.equal(rows.get('ses_unknown_local').reason, 'blocked');
   assert.equal(rows.get('ses_unknown_local').admissionState, 'admitted');

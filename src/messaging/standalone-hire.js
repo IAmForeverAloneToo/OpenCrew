@@ -40,10 +40,16 @@ export async function createStandaloneWorker(session, { caller, manager, directo
         (observed.model?.variant ?? 'default') !== (model.variant ?? 'default')))) {
       throw new Error('OpenCode did not retain the requested worker agent or model.');
     }
-    if (!record(workerID, placement)) throw new Error('Another hire already took this worker name.');
+    if (!record(workerID, placement)) {
+      throw Object.assign(new Error('Another hire already took this worker name.'), { code: 'name_taken' });
+    }
     return { workerID, placement };
   } catch (error) {
     if (!workerID) throw error;
+    // A session was created, so this is a host-side placement failure, not
+    // bad input. hireFailure tells the tool to answer briefly and not invite
+    // a retry, which would only leave more archived sessions behind.
+    const code = error?.code ?? 'placement_failed';
     // This session has received no mission. Hide the unstarted session if the
     // host supports archiving; never delete it or claim rollback without proof.
     try {
@@ -52,8 +58,10 @@ export async function createStandaloneWorker(session, { caller, manager, directo
       if (!check?.time?.archived) throw new Error('archive read-back did not confirm');
     } catch (archiveError) {
       log?.(`could not archive unstarted worker ${workerID}: ${archiveError.message ?? archiveError}`);
-      throw new Error(`${error.message ?? error} Unstarted session ${workerID} could not be confirmed archived; no mission was sent.`);
+      throw Object.assign(new Error(`${error.message ?? error} Unstarted session ${workerID} could not be confirmed archived; no mission was sent.`),
+        { code, hireFailure: true, workerID, archived: false, detail: String(error?.message ?? error) });
     }
-    throw new Error(`${error.message ?? error} Unstarted session ${workerID} was archived; no mission was sent.`);
+    throw Object.assign(new Error(`${error.message ?? error} Unstarted session ${workerID} was archived; no mission was sent.`),
+      { code, hireFailure: true, workerID, archived: true, detail: String(error?.message ?? error) });
   }
 }

@@ -22,9 +22,17 @@ const REPORT_KEYS = ['attempt_id', 'state', 'text', 'idempotency_key'];
 const REPORT_STATES = ['picked_up', 'blocked', 'submitted'];
 const REVIEW_DECISIONS = ['reviewed', 'accepted', 'changes_requested'];
 const ASSIGNMENT_STATUSES = ['open', 'picked_up', 'blocked', 'submitted', 'reviewed', 'accepted', 'changes_requested', 'closed'];
-const CLOSE_ALLOWED_STATUSES = ['open', 'picked_up', 'blocked', 'changes_requested'];
+const CLOSE_ALLOWED_STATUSES = ['open', 'picked_up', 'blocked', 'changes_requested', 'reviewed', 'accepted'];
+// A reviewed or accepted assignment is finished work: it no longer counts as
+// current in lists or on the board, and closing it only files it away.
+const FINISHED_STATUSES = ['reviewed', 'accepted', 'closed'];
+// Assignments a fired worker can no longer progress. Submitted work stays open
+// so the manager can still review it.
+const RETIRE_CLOSES_STATUSES = ['open', 'picked_up', 'blocked', 'changes_requested'];
 const RUN_SOURCE = 'run';
 const HANDOFF_SOURCE = 'handoff';
+// A revision sent by a changes_requested review is keyed by that review.
+const REVIEW_SOURCE = 'review';
 const RUN_KEY_PREFIX = 'run_';
 const RUN_SUBMISSION_STATUSES = ['submitted', 'accepted', 'reviewed'];
 const RUN_CHECK_KEYS = ['manager', 'workers'];
@@ -410,6 +418,10 @@ function stalledOpenAttempt(db, assignment, attempt) {
     Boolean(watchOutbox(db, attempt.id, 'stall'));
 }
 
+function changeRequestRevision(assignment, attempt) {
+  return assignment.status === 'open' && attempt.state === 'created' && attempt.idempotency_source === REVIEW_SOURCE;
+}
+
 const STALL_REASONS = Object.freeze({
   'no-report': 'The worker went idle twice, once after a reminder, without reporting submitted or blocked. It may have finished without reporting, misread the task, or stopped.',
   undeliverable: 'The task could not be delivered to the worker',
@@ -658,9 +670,12 @@ function requireHandoffReady(db, { assignment, attempt }, replacementId) {
     `SELECT 1 FROM assignment_reports WHERE assignment_id=? AND attempt_id=? AND worker_session=? AND state='blocked' AND applied=1 LIMIT 1`
   ).get(assignment.id, attempt.id, attempt.worker_session);
   const stalled = stalledOpenAttempt(db, assignment, attempt);
-  if (!(requested || blocked || stalled) ||
+  // A revision that a change request sent, before the worker picked it up,
+  // can still go to another worker instead.
+  const revision = changeRequestRevision(assignment, attempt);
+  if (!(requested || blocked || stalled || revision) ||
       db.prepare('SELECT 1 FROM assignment_closures WHERE attempt_id=?').get(attempt.id)) {
-    throw new ManagerControlError('Only a current blocked attempt, a stalled one, or one with recorded changes requested can be handed off. Other open, closed and completed attempts are not eligible.');
+    throw new ManagerControlError('Only a current blocked attempt, a stalled one, or one with recorded changes requested (before the worker picks up the revision) can be handed off. Other open, closed and completed attempts are not eligible.');
   }
   const inflight = db.prepare(`SELECT 1 FROM assignment_outbox o JOIN mail m ON m.id=o.mail_id
     WHERE o.assignment_id=? AND o.kind='assignment' AND m.status='delivering' LIMIT 1`).get(assignment.id);
@@ -1012,7 +1027,7 @@ function listContent(db, caller, input) {
   const params = [caller, caller];
   if (workerId) { conditions.push('worker_session=?'); params.push(workerId); }
   if (status) { conditions.push('status=?'); params.push(status); }
-  if (!includeClosed) conditions.push(`status<>'closed'`);
+  if (!includeClosed) conditions.push(`status NOT IN (${FINISHED_STATUSES.map(v => `'${v}'`).join(',')})`);
   if (anchor) {
     conditions.push('rowid<?');
     params.push(anchor.rowid);
@@ -1399,6 +1414,10 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
             throw new ManagerControlError(`assignment ${assignment.id} is closed; create a new assignment instead of retrying a closed attempt.`);
           }
           if (assignment.current_attempt_id !== prior.id) {
+            const sent = attemptRow(db, assignment.current_attempt_id);
+            if (sent && sent.retry_of_attempt_id === prior.id && sent.idempotency_source === REVIEW_SOURCE) {
+              throw new ManagerControlError(`the changes_requested review of attempt ${retryOf} already sent the worker revision ${sent.revision} as attempt ${sent.id}; no new attempt was created. Wait for its report.`);
+            }
             throw new ManagerControlError(`retry_of attempt ${retryOf} is not the current attempt; only the current attempt can be retried.`);
           }
           const changesRequested = db.prepare(
@@ -1642,8 +1661,8 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       if (attempt.state === 'closed' || attempt.state === 'superseded') {
         throw new ManagerControlError(`attempt ${attemptId} is already ${attempt.state}; no close was recorded.`);
       }
-      if (attempt.state === 'submitted' && assignmentRecord.status !== 'changes_requested') {
-        throw new ManagerControlError(`attempt ${attemptId} is submitted; only a changes_requested assignment can be closed in that state.`);
+      if (attempt.state === 'submitted' && assignmentRecord.status === 'submitted') {
+        throw new ManagerControlError(`attempt ${attemptId} is submitted and waiting for your review; review it first (accepted, reviewed or changes_requested), then close it if needed.`);
       }
 
       let closure;
@@ -1665,7 +1684,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
             freshAttempt.state === 'closed' || freshAttempt.state === 'superseded') {
             throw new ManagerControlError(`attempt ${attemptId} cannot be closed in its current state; no close was recorded.`);
           }
-          if (freshAttempt.state === 'submitted' && freshAssignment.status !== 'changes_requested') {
+          if (freshAttempt.state === 'submitted' && freshAssignment.status === 'submitted') {
             throw new ManagerControlError(`attempt ${attemptId} is submitted; no close was recorded.`);
           }
           const unadmitted = Number(db.prepare(
@@ -1712,6 +1731,16 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     if (assignmentRecord.manager_session !== caller) {
       throw new ManagerControlError('only the recorded manager can review this assignment.');
     }
+    // A repeated review call is answered from the record, also after a change
+    // request moved the assignment on to its next revision.
+    const existing = db.prepare(`SELECT * FROM assignment_reviews WHERE attempt_id=? AND assignment_id=?`).get(attemptId, assignmentId);
+    if (existing) {
+      if (existing.manager_session === caller && existing.decision === decision &&
+        (existing.text ?? null) === (text ?? null)) {
+        return { content: reviewContent(assignmentRecord, existing, revisionFor(existing)) + '\nThis exact review was already recorded.' };
+      }
+      throw new ManagerControlError(`attempt ${attemptId} already has a review; it was not overwritten.`);
+    }
     if (assignmentRecord.current_attempt_id !== attemptId) {
       throw new ManagerControlError(`attempt ${attemptId} is not the current attempt for assignment ${assignmentId}; no review was recorded.`);
     }
@@ -1728,16 +1757,38 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       throw new ManagerControlError(`attempt ${attemptId} is not submitted (state=${attempt.state}); no review was recorded.`);
     }
 
-    const existing = db.prepare(`SELECT * FROM assignment_reviews WHERE attempt_id=?`).get(attemptId);
-    if (existing) {
-      if (existing.manager_session === caller && existing.decision === decision &&
-        (existing.text ?? null) === (text ?? null)) {
-        return { content: reviewContent(assignmentRecord, existing) + '\nThis exact review was already recorded.' };
+
+    // A change request is only useful once the worker hears it, so it sends
+    // the worker the next revision in the same step: one wake, with the note
+    // and the task. If the worker can no longer take it, the review is still
+    // recorded and the manager is told to hand it off or close it.
+    let target = null;
+    let notSent = null;
+    if (decision === 'changes_requested') {
+      if (!text) {
+        throw new ManagerControlError('"text" is required for changes_requested: say what should change. The worker is sent your note with the task. No review was recorded.');
       }
-      throw new ManagerControlError(`attempt ${attemptId} already has a review; it was not overwritten.`);
+      if (attempt.idempotency_source === RUN_SOURCE) {
+        notSent = 'this attempt belongs to a run; use the run recovery path';
+      } else {
+        const worker = recheckOwnedWorker(db, caller, attempt.worker_session);
+        if (!worker) {
+          notSent = 'the worker is no longer an active worker managed by this session';
+        } else {
+          const managerInfo = await getSessionInfo(caller);
+          const workerInfo = await getSessionInfo(worker.session_id);
+          try {
+            verifyWorkerProject(managerInfo, workerInfo, worker.name);
+            target = { worker, managerInfo, workerInfo };
+          } catch (error) {
+            notSent = String(error?.message ?? error).replace(/[;.]? *no assignment was created\.?$/i, '');
+          }
+        }
+      }
     }
 
     let review;
+    let revision = null;
     try {
       review = transaction(db, () => {
         const freshAssignment = assignmentRow(db, assignmentId);
@@ -1767,27 +1818,99 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
            VALUES (?,?,?,?,?,?,?)`
         ).run(id, assignmentId, attemptId, caller, decision, text, now);
         db.prepare(`UPDATE assignments SET status=?, updated_at=? WHERE id=?`).run(decision, now, assignmentId);
-        return db.prepare(`SELECT * FROM assignment_reviews WHERE id=?`).get(id);
+        const recorded = db.prepare(`SELECT * FROM assignment_reviews WHERE id=?`).get(id);
+        if (target && !recheckOwnedWorker(db, caller, freshAttempt.worker_session)) {
+          notSent = 'the worker is no longer an active worker managed by this session';
+        } else if (target) {
+          revision = sendRevision(freshAssignment, freshAttempt, recorded, target, call);
+        }
+        return recorded;
       });
     } catch (error) {
       if (/UNIQUE/i.test(String(error?.message ?? error))) {
         const winner = db.prepare(`SELECT * FROM assignment_reviews WHERE attempt_id=?`).get(attemptId);
         if (winner && winner.manager_session === caller && winner.decision === decision &&
           (winner.text ?? null) === (text ?? null)) {
-          return { content: reviewContent(assignmentRow(db, assignmentId), winner) + '\nThis exact review was already recorded.' };
+          return { content: reviewContent(assignmentRow(db, assignmentId), winner, revisionFor(winner)) + '\nThis exact review was already recorded.' };
         }
         throw new ManagerControlError(`attempt ${attemptId} already has a review; it was not overwritten.`);
       }
       throw error;
     }
-    return { content: reviewContent(assignmentRow(db, assignmentId), review) };
+    if (revision) await admitOutbox(db, admitMail, revision.outbox);
+    return { content: reviewContent(assignmentRow(db, assignmentId), review, revision ? attemptRow(db, revision.attemptId) : null, notSent) };
   }
 
-  function reviewContent(assignmentRecord, review) {
-    return [
-      `Review ${review.id} recorded for assignment ${assignmentRecord.id} attempt ${review.attempt_id}: decision=${review.decision}.`,
-      'This is a manager review of a generic work product. It is not human approval or completion, and it does not wake any session.',
+  // Inside the review transaction: supersede the reviewed attempt and queue
+  // the next revision for the same worker, keyed by the review.
+  function sendRevision(assignmentRecord, prior, review, target, call) {
+    const now = nowMs();
+    db.prepare(`UPDATE assignment_attempts SET state='superseded', updated_at=? WHERE id=?`).run(now, prior.id);
+    db.prepare(`UPDATE assignment_outbox SET superseded_at=?, updated_at=? WHERE attempt_id=? AND superseded_at IS NULL`)
+      .run(now, now, prior.id);
+    const revisionNumber = Number(db.prepare(
+      `SELECT COALESCE(MAX(revision), 0) n FROM assignment_attempts WHERE assignment_id=?`
+    ).get(assignmentRecord.id).n) + 1;
+    const text = [
+      `Changes requested on your previous attempt ${prior.id} (revision ${prior.revision}):`,
+      review.text,
+      '',
+      'The task, as last assigned:',
+      prior.text,
     ].join('\n');
+    const attemptId = newId('att');
+    db.prepare(
+      `INSERT INTO assignment_attempts
+        (id, assignment_id, revision, worker_session, manager_session, state, text, retry_of_attempt_id,
+         idempotency_source, idempotency_key, payload_hash, created_at, updated_at)
+       VALUES (?,?,?,?,?,'created',?,?,?,?,?,?,?)`
+    ).run(attemptId, assignmentRecord.id, revisionNumber, prior.worker_session, review.manager_session, text, prior.id,
+      REVIEW_SOURCE, review.id, hashPayload({ review: review.id, text }), now, now);
+    db.prepare(`UPDATE assignments SET status='open', current_attempt_id=?, updated_at=? WHERE id=?`)
+      .run(attemptId, now, assignmentRecord.id);
+    const assignmentNow = assignmentRow(db, assignmentRecord.id);
+    const attempt = attemptRow(db, attemptId);
+    const mail = buildMailRow({
+      kind: 'assignment', assignment: assignmentNow, attempt,
+      fromSession: review.manager_session,
+      fromAgent: call?.agent ?? target.managerInfo?.agent ?? 'unknown',
+      fromTitle: target.managerInfo?.title ?? '',
+      fromDir: target.managerInfo?.location?.directory ?? '',
+      toSession: prior.worker_session,
+      toTitle: target.workerInfo?.title ?? '',
+    });
+    const outbox = createOutbox(db, insertMail, mail, {
+      assignmentId: assignmentNow.id, attemptId, kind: 'assignment', recipient: prior.worker_session,
+    });
+    return { attemptId, outbox };
+  }
+
+  function revisionFor(review) {
+    if (review.decision !== 'changes_requested') return null;
+    return db.prepare(
+      `SELECT * FROM assignment_attempts WHERE manager_session=? AND idempotency_source=? AND idempotency_key=?`
+    ).get(review.manager_session, REVIEW_SOURCE, review.id) ?? null;
+  }
+
+  function reviewContent(assignmentRecord, review, revision = null, notSent = null) {
+    const lines = [
+      `Review ${review.id} recorded for assignment ${assignmentRecord.id} attempt ${review.attempt_id}: decision=${review.decision}.`,
+      'This is a manager review of a generic work product. It is not human approval or completion.',
+    ];
+    if (revision) {
+      lines.push(
+        `Your note and the task were sent to the worker as revision ${revision.revision}, attempt ${revision.id}. ${admissionLine(assignmentOutbox(db, revision.id))}`,
+        'You are woken when the worker reports on it; do not poll or send it again.',
+      );
+    } else if (review.decision === 'changes_requested') {
+      lines.push(
+        `The worker was not sent the changes${notSent ? `: ${notSent}` : ''}.`,
+        `Hand it off with opencrew_assign {"worker": "<other worker full session ID>", "text": "<task>", "handoff_of": "${review.attempt_id}", "handoff_reason": "<why>"}, or close the assignment.`,
+      );
+    } else {
+      lines.push('It does not wake any session.');
+    }
+    return lines.join('\n');
   }
 
   async function list(input, call) {
@@ -1949,15 +2072,15 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     },
     {
       name: 'opencrew_assignment',
-      description: 'Read one assignment, page its stored text with include, or review/close the exact current attempt. Never wakes a session.',
+      description: 'Read one assignment, page its stored text with include, or review/close the exact current attempt. Only a changes_requested review wakes anyone: it sends the worker your note as a new revision.',
       input: {
         type: 'object',
         properties: {
           assignment_id: { type: 'string', description: 'Stable assignment ID' },
           action: { type: 'string', enum: ['review', 'close'], description: 'Omit to read' },
           attempt_id: { type: 'string', description: 'Exact current attempt ID for review/close, or optional body scope for include' },
-          decision: { type: 'string', enum: REVIEW_DECISIONS, description: 'Generic review decision (default reviewed)' },
-          text: { type: 'string', description: 'Optional review or close note' },
+          decision: { type: 'string', enum: REVIEW_DECISIONS, description: 'Review decision (default reviewed). changes_requested sends the worker a new revision with your note' },
+          text: { type: 'string', description: 'Review or close note. Required for changes_requested: what should change' },
           include: { type: 'string', enum: BODY_INCLUDES, description: 'Read-only body page: task, reports, reviews or history' },
           limit: { type: 'integer', description: `Body page size, 1 to ${BODY_MAX_LIMIT}` },
           cursor: { type: 'string', description: 'Opaque cursor from the same include page' },
@@ -1975,7 +2098,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
         properties: {
           worker: { type: 'string', description: 'Exact worker name or full session ID, active or retired, visible to this session' },
           status: { type: 'string', enum: ASSIGNMENT_STATUSES, description: 'Exact assignment status filter' },
-          all: { type: 'boolean', description: 'Include closed assignments (default true)' },
+          all: { type: 'boolean', description: 'Include finished assignments: accepted, reviewed and closed (default true). false lists only current work' },
           limit: { type: 'integer', description: `Page size, 1 to ${LIST_MAX_LIMIT}` },
           cursor: { type: 'string', description: 'Opaque cursor from a previous opencrew_assignments response' },
         },
@@ -2007,6 +2130,32 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     watchStalls,
     runAdapter: Object.freeze({ checkWorkers, submit: submitRun, lookup: lookupRunInput }),
   });
+}
+
+// Firing a worker closes the tracked work it can no longer progress, so no
+// assignment stays open forever with nobody able to report on it. Submitted
+// work stays open for the manager's review; run-owned attempts are left to
+// the run recovery path (the board flags them). Call inside the caller's
+// write transaction, together with the roster change.
+export function closeRetiredWorkerAssignments(db, manager, workerSession) {
+  if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='assignments'`).get()) return [];
+  const rows = db.prepare(
+    `SELECT a.id AS assignment_id, t.id AS attempt_id
+     FROM assignments a
+     JOIN assignment_attempts t ON t.id=a.current_attempt_id AND t.assignment_id=a.id
+     WHERE a.manager_session=? AND a.worker_session=? AND a.status IN (${RETIRE_CLOSES_STATUSES.map(v => `'${v}'`).join(',')})
+       AND t.state NOT IN ('closed','superseded') AND t.idempotency_source<>?
+       AND NOT EXISTS (SELECT 1 FROM assignment_closures c WHERE c.attempt_id=t.id)
+     ORDER BY a.created_at ASC, a.id ASC`
+  ).all(manager, workerSession, RUN_SOURCE);
+  const closed = [];
+  for (const row of rows) {
+    const assignment = assignmentRow(db, row.assignment_id);
+    const attempt = attemptRow(db, row.attempt_id);
+    recordClosure(db, assignment, attempt, manager, 'Closed automatically: the worker was fired.');
+    closed.push({ assignmentId: assignment.id, attemptId: attempt.id, status: assignment.status, text: attempt.text });
+  }
+  return closed;
 }
 
 // Legacy mailbox retention deletes old mail rows. The tracked outbox keeps the

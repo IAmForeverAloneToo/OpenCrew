@@ -406,7 +406,7 @@ function actionSummary(db, act, message) {
     case 'assign': return `assigned ${task} to ${who}${tail}`;
     case 'retry': return `sent ${who} a new attempt of ${act.attemptID}: ${task}${tail}`;
     case 'handoff': return `handed attempt ${act.attemptID} off to ${who}: ${task}${tail}`;
-    case 'review': return `${act.decision === 'accepted' ? 'accepted' : 'requested changes on'} assignment ${act.assignmentID}`;
+    case 'review': return act.decision === 'accepted' ? `accepted assignment ${act.assignmentID}` : `requested changes on assignment ${act.assignmentID}${/sent to the worker as revision/.test(message) ? ' (the worker was sent a new revision)' : ''}`;
     case 'close': return `closed assignment ${act.assignmentID}`;
     case 'stop': return `asked ${who} to stop its current turn`;
     case 'fire': return `fired ${who} (the session is kept)`;

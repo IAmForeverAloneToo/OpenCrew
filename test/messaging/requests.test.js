@@ -71,7 +71,7 @@ function makeCase(t, { sessions = [], admit, insert, withMail = true, label = 'c
     return { ok: true, status: 'admitted' };
   };
 
-  const { tools } = createRequestTools({
+  const { tools, sweepNotices } = createRequestTools({
     db,
     getSessionInfo: async sessionID => infos.get(sessionID) ? structuredClone(infos.get(sessionID)) : null,
     insertMail,
@@ -93,7 +93,7 @@ function makeCase(t, { sessions = [], admit, insert, withMail = true, label = 'c
   };
 
   const c = {
-    root, db, calls, tools, run, infos,
+    root, db, calls, tools, run, infos, sweepNotices,
     count: table => Number(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n),
     items: () => db.prepare(`SELECT * FROM request_items ORDER BY position ASC`).all(),
     parts: () => db.prepare(`SELECT * FROM request_parts ORDER BY request_id, part ASC`).all(),
@@ -674,4 +674,84 @@ test('terminal results survive legacy mail pruning and repeated collects do not 
   assert.match(String(again.content), /survives/);
   assert.equal(c.calls.insert.length, before.inserts);
   assert.equal(c.calls.admit.length, before.admits);
+});
+
+const noticeMail = c => c.db.prepare(`SELECT * FROM mail WHERE id LIKE 'sl_done_%' OR id LIKE 'sl_late_%' ORDER BY created_at, id`).all();
+
+test('a request that fails admission after dispatch settles the dispatch once, on the next sweep', async t => {
+  const c = makeCase(t, { sessions: standardSessions(), label: 'notice-late-failure' });
+  await dispatch(c, ['ses_worker_a', 'ses_worker_b']);
+  const [a, b] = c.items();
+  await c.run('opencrew_answer', { request_id: a.request_id, text: 'answer from a' }, { sessionID: 'ses_worker_a' });
+  assert.equal(noticeMail(c).length, 0, 'one request is still open, so nobody is woken yet');
+
+  c.markMail(b.mail_id, 'failed', 'session gone');
+  assert.equal(c.items()[1].admission_state, 'failed');
+  const swept = await c.sweepNotices();
+  assert.equal(swept.length, 1);
+  const [notice] = noticeMail(c);
+  assert.equal(notice.to_session, 'ses_manager');
+  assert.match(notice.text, /settled: 1\/2/);
+  assert.match(notice.text, /answer from a/);
+  assert.deepEqual(await c.sweepNotices(), [], 'a second sweep sends nothing');
+  assert.equal(noticeMail(c).length, 1);
+});
+
+test('the deadline notice is sent once with the answers so far, then the settled notice follows', async t => {
+  const c = makeCase(t, { sessions: standardSessions(), label: 'notice-deadline' });
+  await dispatch(c, ['ses_worker_a', 'ses_worker_b']);
+  const [a, b] = c.items();
+  await c.run('opencrew_answer', { request_id: a.request_id, text: 'early answer' }, { sessionID: 'ses_worker_a' });
+  const created = Number(c.dispatchRows()[0].created_at);
+
+  assert.deepEqual(await c.sweepNotices({ now: created + 1000, deadlineMs: 60_000 }), [], 'not yet due');
+  assert.deepEqual(await c.sweepNotices({ now: created + 120_000, deadlineMs: 0 }), [], 'deadline off');
+  const due = await c.sweepNotices({ now: created + 120_000, deadlineMs: 60_000 });
+  assert.equal(due.length, 1);
+  assert.match(due[0], /^deadline notice sl_late_/);
+  let mail = noticeMail(c);
+  assert.equal(mail.length, 1);
+  assert.match(mail[0].text, /still waiting after 2 min: 1\/2/);
+  assert.match(mail[0].text, /early answer/);
+  assert.match(mail[0].text, /ses_worker_b/);
+  assert.deepEqual(await c.sweepNotices({ now: created + 999_000, deadlineMs: 60_000 }), [], 'the deadline wakes the sender once');
+
+  await c.run('opencrew_answer', { request_id: b.request_id, text: 'late answer' }, { sessionID: 'ses_worker_b' });
+  mail = noticeMail(c);
+  assert.equal(mail.length, 2);
+  const done = mail.find(row => /^sl_done_/.test(row.id));
+  assert.ok(done, 'the settled notice follows the deadline notice');
+  assert.match(done.text, /late answer/);
+  assert.deepEqual(await c.sweepNotices({ now: created + 999_000, deadlineMs: 60_000 }), []);
+});
+
+test('a dispatch whose requests all failed at dispatch time sends no notice: the dispatch reply already said so', async t => {
+  const c = makeCase(t, {
+    sessions: standardSessions(),
+    label: 'notice-all-failed',
+    admit: (row, db) => {
+      db.prepare(`UPDATE mail SET status='failed', last_error='refused' WHERE id=?`).run(row.id);
+      return { ok: false, status: 'failed', error: 'refused' };
+    },
+  });
+  await dispatch(c, ['ses_worker_a']);
+  assert.equal(c.items()[0].admission_state, 'failed');
+  assert.deepEqual(await c.sweepNotices({ now: Date.now() + 10_000_000, deadlineMs: 1 }), []);
+  assert.equal(noticeMail(c).length, 0);
+});
+
+test('dispatches made before the notices table existed are not woken when it is added', async t => {
+  const c = makeCase(t, { sessions: standardSessions(), label: 'notice-backfill' });
+  await dispatch(c, ['ses_worker_a']);
+  const item = c.items()[0];
+  c.db.exec('DROP TABLE request_notices');
+  c.markMail(item.mail_id, 'failed', 'old failure');
+  const { sweepNotices } = createRequestTools({
+    db: c.db,
+    getSessionInfo: async () => null,
+    insertMail: () => assert.fail('no notice may be written for an old dispatch'),
+    admitMail: async () => assert.fail('no notice may be admitted for an old dispatch'),
+  });
+  assert.deepEqual(await sweepNotices({ now: Date.now() + 10_000_000, deadlineMs: 1 }), []);
+  assert.equal(c.count('request_notices'), 2, 'settled and deadline marks were backfilled');
 });

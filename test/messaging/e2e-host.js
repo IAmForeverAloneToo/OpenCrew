@@ -69,6 +69,7 @@ class SimHost {
     this.hung = [];             // deliveries that never return (crash mid-call)
     this.toolErrors = [];
     this.brainFor = () => null; // brain chosen for sessions created by hire
+    this.onCreate = null;       // optional hook to alter a created session (fault injection)
     this.db = null;
     // Opt-in panel host surface: plugin RPC, the host event stream and
     // session instruction entries.
@@ -159,6 +160,7 @@ class SimHost {
         Object.assign(s.info, { agent: input.agent ?? 'general' });
         if (input.model) s.info.model = input.model;
         if (input.permissions) s.info.permissions = input.permissions;
+        host.onCreate?.(s.info);
         return structuredClone(s.info);
       },
       async update({ sessionID, archived }) {

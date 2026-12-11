@@ -31,7 +31,8 @@ const WORK_SCAN_MAX = 500;
 const WORK_CHUNK = 50;
 
 const WORK_ACTIVE_SQL = "a.status IN ('open','picked_up','blocked','submitted','changes_requested')";
-const WORK_ATTENTION_SQL = `${WORK_ACTIVE_SQL} AND (a.status IN ('blocked','changes_requested','submitted') OR o.status='failed' OR o.id IS NULL)`;
+// Work of a fired worker needs the manager: nobody can report on it anymore.
+const WORK_ATTENTION_SQL = `${WORK_ACTIVE_SQL} AND (a.status IN ('blocked','changes_requested','submitted') OR o.status='failed' OR o.id IS NULL OR w.status='fired')`;
 
 const ASSIGNMENT_STATES = ['open', 'picked_up', 'blocked', 'submitted', 'reviewed', 'accepted', 'changes_requested', 'closed'];
 const WORK_STATES = ['created', 'picked_up', 'blocked', 'submitted', 'reviewed', 'accepted', 'superseded', 'closed'];
@@ -185,6 +186,9 @@ function admissionView(row) {
 }
 
 function attentionReason(row) {
+  // Submitted work of a fired worker can still be reviewed as usual. Any
+  // other open work of a fired worker has nobody left to finish it.
+  if (row.ledger_worker_status === 'fired' && row.assignment_status !== 'submitted') return 'worker_retired';
   // A missing outbox record means delivery was never verified. A known pending
   // row is an ordinary queue entry, not an attention reason.
   if (row.outbox_id === null || row.outbox_id === undefined) return 'unconfirmed_delivery';
@@ -259,7 +263,7 @@ export async function readCrewWorkPage({ db, manager, managerProject, getSession
               t.id AS verified_attempt_id, t.state AS attempt_state, t.updated_at AS attempt_updated_at,
               o.id AS outbox_id, o.status AS outbox_status,
               o.superseded_at AS outbox_superseded_at, o.updated_at AS outbox_updated_at,
-              w.session_id AS ledger_worker_id, w.name AS ledger_worker_name
+              w.session_id AS ledger_worker_id, w.name AS ledger_worker_name, w.status AS ledger_worker_status
        FROM assignments a
        LEFT JOIN workers w
          ON w.session_id = a.worker_session AND w.manager = a.manager_session

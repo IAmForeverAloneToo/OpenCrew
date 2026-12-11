@@ -281,7 +281,9 @@ test('work rows use exact metadata only, retain retired unfinished work, and nev
   assert.equal(byWorker.get('ses_changes').reason, 'changes_requested');
   assert.equal(byWorker.get('ses_unconfirmed').reason, 'unconfirmed_delivery');
   assert.equal(byWorker.get('ses_unconfirmed').admissionState, null);
-  for (const worker of ['ses_open', 'ses_picked', 'ses_pending', 'ses_retired']) {
+  // Open work of a fired worker has nobody left to finish it.
+  assert.equal(byWorker.get('ses_retired').reason, 'worker_retired');
+  for (const worker of ['ses_open', 'ses_picked', 'ses_pending']) {
     assert.ok(!byWorker.has(worker), `${worker} has no attention reason and must not be in attention`);
   }
   assert.ok(!byWorker.has('ses_remote'), 'workers outside the verified project are omitted');
@@ -295,7 +297,7 @@ test('work rows use exact metadata only, retain retired unfinished work, and nev
   assert.equal(activeByWorker.get('ses_open').reason, null);
   assert.equal(activeByWorker.get('ses_picked').reason, null);
   assert.equal(activeByWorker.get('ses_pending').reason, null, 'an ordinary known pending queue entry is not unconfirmed delivery');
-  assert.equal(activeByWorker.get('ses_retired').reason, null);
+  assert.equal(activeByWorker.get('ses_retired').reason, 'worker_retired');
   assert.ok(['idle', 'unknown'].includes(activeByWorker.get('ses_retired').workerState));
   assert.ok(!activeByWorker.has('ses_remote'), 'workers outside the verified project are omitted from active too');
   assert.ok(result.notes.some(note => /omitted.*verified in this project/i.test(note)), 'omitted workers need a bounded generic note');

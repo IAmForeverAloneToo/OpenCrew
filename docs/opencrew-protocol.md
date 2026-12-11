@@ -36,6 +36,15 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   a trusted adapter links it to a workflow task, only the workflow reports
   actual case review/completion; this tool never approves the task. Session
   Crew must be useful without the adapter or any other installed skill.
+  `changes_requested` requires `text`. In the same transaction it supersedes
+  the submitted attempt and creates the next revision for the same worker,
+  whose task is the note followed by the task as last assigned, and sends it:
+  one wake for the worker and none for the manager. If the worker is fired,
+  archived or in another project, nothing is sent and the assignment stays
+  `changes_requested` for `handoff_of` or close. A revision the worker has not
+  picked up can also be handed off. `accepted` and `reviewed` are finished:
+  `opencrew_assignments` with `all:false` leaves them out, and they can be
+  closed for bookkeeping.
 - `opencrew_assignment({assignment_id,action:"close",attempt_id,text?})`:
   only the manager may close the exact current unfinished attempt. This keeps
   prior reports, reviews, and any native inbox admission. It requests no native
@@ -43,7 +52,11 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   retained against the original attempt without changing its state or waking
   the manager. Use `handoff_of` for a current blocked or changes-requested
   generic attempt. For other unfinished work, check whether it can safely be
-  repeated before closing it and creating a separate assignment.
+  repeated before closing it and creating a separate assignment. A submitted
+  attempt waits for review and cannot be closed before it.
+- `opencrew_fire` closes the fired worker's open, picked-up, blocked and
+  changes-requested assignments (not run-owned ones) in the same transaction
+  and lists them in its reply. Submitted work stays open for review.
 - `opencrew_report({attempt_id,state,text?,idempotency_key?})`: only the
   assigned worker identity can acknowledge or report its attempt. `picked_up`,
   `blocked` and `submitted` are worker assertions, not host evidence.
@@ -71,6 +84,12 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   600000, 10 minutes; `0` turns the stall watch off) and `pollIntervalMs`
   (default 2000), and `panelActions` (default `true`; `false` makes the
   Desktop panel read-only, see [the OpenCrew panel](opencrew-panel.md)).
+  `requestDeadlineMs` (default 1800000, 30 minutes; `0` off) is when a
+  dispatch still missing answers wakes its sender once with what arrived.
+  `retentionDays` (default 30; `0` off) is how long delivered or failed mail,
+  finished conversations and ask replies are kept; the poller deletes older
+  ones in bounded batches every six hours, starting ten minutes after start,
+  and never mail that tracked assignments or requests still point to.
   `organization`, `budgetCheckMs` and `budgetInterrupt` control goals, the
   queue and budgets; see [goals, queue, schedules and budgets](opencrew-organization.md).
   Retry backoff scales with the poll interval: the first retry
@@ -98,6 +117,10 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   also writes one notice mail to the sender, in the same transaction, so the
   sender is woken once instead of polling. Answers up to 8,000 characters in
   total are inlined in that notice; longer ones point to `opencrew_collect`.
+  A dispatch can also settle because a request failed delivery after dispatch
+  returned; the poller then sends the same notice once. If a dispatch is still
+  open at `requestDeadlineMs`, the sender gets one deadline notice with the
+  answers so far, and the settled notice still follows.
 - `opencrew_collect({dispatch_id,cursor?,limit?})`: only the sender can collect an
   aggregate. Reading or collecting never resends or wakes a session, and can
   return partial and late results while keeping their provenance. Give bounded
@@ -108,6 +131,11 @@ Implementation contract for the tracked coordination phase. The local mailbox is
 - Existing synchronous tools are for brief exchanges. Bind replies to explicit
   IDs and fail explicitly instead of taking an unrelated latest assistant turn.
   `reply`/`final` without an ID may infer only a unique waiting conversation.
+  When `opencrew_ask`, `opencrew_converse` or `opencrew_broadcast` stops
+  waiting, an answer that arrives later is sent to the caller once as mail
+  (`[opencrew] Late answer ...`). An answer that arrives in time wakes nobody.
+  A conversation turn that failed delivery is included again with the next
+  turn to that session.
   Existing recorded request IDs remain visible; no mailbox history rewrite.
 - Peer sends refuse archived targets. Oversized messages are refused before
   delivery, not truncated to fit. Broadcast is limited to 20 recipients; when

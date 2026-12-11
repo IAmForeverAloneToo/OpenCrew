@@ -20,7 +20,9 @@ over that session's whole context. Sub-agents cost less for one-off work.
   workers or subagents do the searching, file reading and long shell output,
   and ask them for short results, not transcripts or full logs.
 - Don't poll. After you assign or dispatch, end your turn or do other work.
-  A submitted or blocked report, and a settled dispatch, wakes you.
+  A submitted or blocked report, and a settled dispatch, wakes you. A
+  dispatch still missing answers after 30 minutes wakes you once with what
+  arrived.
 - Don't send acknowledgements, thanks or progress pings, and don't ask
   workers for them. Message only for a result, a blocker or a question.
   When a message needs nothing from you, end the turn without a reply.
@@ -46,7 +48,9 @@ over that session's whole context. Sub-agents cost less for one-off work.
 5. The report that wakes you contains the text and attempt ID. Check the
    actual output, then record the outcome with `opencrew_assignment`,
    `action: "review"`. Read stored detail (`include: "reports"`) or recover IDs
-   with `opencrew_assignments` only when you need it.
+   with `opencrew_assignments` only when you need it. For
+   `changes_requested`, put the fix in `text`: OpenCrew sends it to the
+   worker as the next revision, so don't send a separate message or retry.
 
 A late response is not a reason to resend. If a worker is blocked, supply the
 missing input or tell the user. A worker that goes quiet is reminded once;
@@ -60,7 +64,8 @@ if it stays quiet you get one `STALLED ASSIGNMENT` notice. Then retry it
 - `opencrew_ask`, `opencrew_converse` and `opencrew_broadcast`
   wait inside one tool call, which costs no tokens while waiting. Use them for
   short answers you need now. Answer a conversation with `opencrew_reply`
-  or `opencrew_final` and its `conversation_id`.
+  or `opencrew_final` and its `conversation_id`. If one times out, a later
+  answer still reaches you once as a message; don't ask again.
 - `opencrew_dispatch` sends a longer request to several sessions. You are
   woken with the answers when all are in. Recipients reply with
   `opencrew_answer`. `opencrew_collect` reads results on demand.
@@ -68,9 +73,10 @@ if it stays quiet you get one `STALLED ASSIGNMENT` notice. Then retry it
 ## Stop and retire
 
 `opencrew_stop_worker` requests an interrupt; it does not prove external
-jobs stopped. `opencrew_fire` retires a worker but keeps its session. To
-close unfinished work, use `opencrew_assignment` with `action: "close"` and
-the exact `attempt_id`.
+jobs stopped. `opencrew_fire` retires a worker but keeps its session, and
+closes its unfinished assignments; submitted work stays open for your review.
+To close other work, use `opencrew_assignment` with `action: "close"` and the
+exact `attempt_id`.
 
 ## Goals, queue and budgets
 

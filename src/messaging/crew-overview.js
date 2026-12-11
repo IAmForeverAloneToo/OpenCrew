@@ -73,7 +73,7 @@ function readTask(db, workerID, assignmentsReady) {
   ).get(workerID);
   if (!assignment) return null;
   const attempt = db.prepare(
-    `SELECT id, revision, state, text, created_at, updated_at FROM assignment_attempts WHERE id=?`
+    `SELECT id, revision, state, text, idempotency_source, created_at, updated_at FROM assignment_attempts WHERE id=?`
   ).get(assignment.current_attempt_id) ?? null;
   const outbox = db.prepare(
     `SELECT status, superseded_at, admitted_at FROM assignment_outbox
@@ -93,6 +93,9 @@ function readTask(db, workerID, assignmentsReady) {
   const stalled = Boolean(stall) && open;
   const { phase, needs } = taskPhase({ status, workState, admission, stalled });
   const handOffable = stalled || status === 'blocked' || status === 'changes_requested';
+  // A revision sent by a change request can still go to another worker
+  // until this one picks it up. It is not retried: it was just sent.
+  const freshRevision = status === 'open' && workState === 'created' && attempt?.idempotency_source === 'review';
   return {
     assignmentID: assignment.id,
     attemptID: assignment.current_attempt_id,
@@ -109,7 +112,7 @@ function readTask(db, workerID, assignmentsReady) {
     nudgedAt: open ? finite(nudge?.created_at) : null,
     stalledAt: stalled ? finite(stall?.created_at) : null,
     canRetry: handOffable,
-    canHandOff: handOffable,
+    canHandOff: handOffable || freshRevision,
     canClose: ['open', 'picked_up', 'blocked', 'changes_requested'].includes(status),
     canReview: status === 'submitted',
   };
