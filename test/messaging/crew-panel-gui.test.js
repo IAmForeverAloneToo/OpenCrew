@@ -1,0 +1,426 @@
+// Window half of the live OpenCrew panel (src/messaging/gui-experimental.cjs).
+//
+// Runs against a stub window SDK, a stub Solid and a stub document. No live
+// OpenCode, mailbox or installed plugin is touched. The server half behind
+// crewOverview and crewAct is covered in crew-live-panel.test.js.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { readGuiDefinition } from '../gui-definition-fixture.mjs';
+import { CREW_PANEL_ID, DEFINITION } from '../../src/messaging/crew-panel.js';
+
+const MANAGER = 'ses_panelManager01';
+const OTHER_MANAGER = 'ses_panelManager02';
+const DIRECTORY = 'C:/synthetic/project-A';
+const guiCode = readFileSync(new URL('../../src/messaging/gui-experimental.cjs', import.meta.url), 'utf8');
+
+function makeDocument() {
+  const make = (tag) => ({
+    tag, children: [], attrs: {}, listeners: {}, _text: '', value: '', checked: false,
+    setAttribute(key, value) { this.attrs[key] = String(value); },
+    removeAttribute(key) { delete this.attrs[key]; },
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) { const index = this.children.indexOf(child); if (index >= 0) this.children.splice(index, 1); return child; },
+    addEventListener(name, fn) { this.listeners[name] = fn; },
+    get textContent() { return this._text; },
+    set textContent(value) { this._text = String(value); },
+  });
+  return { createElement: make };
+}
+
+const allText = (el) => [el._text, ...el.children.map(allText)].join('\n');
+const flush = async () => { for (let i = 0; i < 40; i += 1) await new Promise(resolve => setImmediate(resolve)); };
+const settle = async () => { await flush(); await new Promise(resolve => setTimeout(resolve, 200)); await flush(); };
+function findAll(el, match, out = []) {
+  if (match(el)) out.push(el);
+  for (const child of el.children) findAll(child, match, out);
+  return out;
+}
+const find = (el, match) => findAll(el, match)[0];
+const byAttr = (root, key, value) => find(root, el => value === undefined ? key in el.attrs : el.attrs[key] === value);
+const click = (el) => { assert(el, 'element to click'); el.listeners.click(); };
+function type(root, key, value) {
+  const el = byAttr(root, 'data-crew-field', key);
+  assert(el, `field ${key}`);
+  el.value = value;
+  (el.listeners.input ?? el.listeners.change)();
+}
+
+function worker(overrides = {}) {
+  return {
+    sessionID: 'ses_worker0001', name: 'alpha', role: 'researcher', state: 'running', retired: false,
+    hiredAt: Date.now() - 600_000, busySince: Date.now() - 120_000, idleSince: null,
+    model: { pinned: false, providerID: 'prov', id: 'model-a', effort: 'high', source: 'agent' },
+    task: {
+      assignmentID: 'asg_0001', attemptID: 'att_0001', revision: 1, status: 'picked_up', workState: 'picked_up',
+      admission: 'admitted', phase: 'working', needs: null, summary: 'Summarize the auth flow',
+      createdAt: Date.now() - 300_000, updatedAt: Date.now() - 240_000, admittedAt: Date.now() - 299_000,
+      nudgedAt: null, stalledAt: null, canRetry: false, canHandOff: false, canClose: true, canReview: false,
+    },
+    reply: { kind: 'message', state: null, excerpt: 'Found 3 issues so far', at: Date.now() - 60_000 },
+    ...overrides,
+  };
+}
+
+function overview(workers, extra = {}) {
+  const active = workers.filter(w => !w.retired);
+  return {
+    status: 'ok', actions: true, now: Date.now(), workers, more: false, notes: [],
+    counts: {
+      workers: active.length, running: active.filter(w => w.state === 'running').length,
+      idle: active.filter(w => w.state === 'idle').length, needsYou: workers.filter(w => w.task?.needs).length,
+      stalled: 0, retired: workers.length - active.length,
+    },
+    ...extra,
+  };
+}
+
+// Mount the panel. rpc maps method -> async (input, options, manager) => reply.
+function mount({ rpc = {}, solid = true, events = true, session = 'routed' } = {}) {
+  const previous = globalThis.document;
+  globalThis.document = makeDocument();
+  const calls = [];
+  const listeners = [];
+  const effects = [];
+  const cleanups = [];
+  const sdk = { Plugin: { define: plugin => plugin }, Panel: { id: 'panel' }, Command: { id: 'command' }, MenuItem: { id: 'menu-item' } };
+  const solidStub = { createEffect(fn) { effects.push(fn); fn(); }, onCleanup(fn) { cleanups.push(fn); } };
+  const module = { exports: {} };
+  new Function('require', 'module', 'exports', guiCode)(
+    (name) => {
+      if (name === '@opencode/plugin/gui') return sdk;
+      if (name === 'solid-js' && solid) return solidStub;
+      throw new Error(`Module not provided: ${name}`);
+    },
+    module, module.exports
+  );
+  const methods = {
+    crewOverview: async () => overview([worker()]),
+    crewRunPage: async () => ({ status: 'ok', runs: [], nextCursor: null, notes: [] }),
+    crewAct: async () => ({ status: 'ok', action: 'assign', message: 'done', summary: 'assigned "x" to "alpha"' }),
+    ...rpc,
+  };
+  const client = {
+    rpc(definition) {
+      assert.equal(definition.id, CREW_PANEL_ID);
+      const api = Object.fromEntries(Object.keys(definition.methods).map(method => [method, async (input, options) => {
+        calls.push({ method, input, options });
+        if (!methods[method]) throw new Error(`unexpected ${method}`);
+        return methods[method](input, options);
+      }]));
+      if (events) api.events = { on(name, fn) { listeners.push({ name, fn }); return () => { const i = listeners.findIndex(l => l.fn === fn); if (i >= 0) listeners.splice(i, 1); }; } };
+      return api;
+    },
+  };
+  const routed = (id = MANAGER, directory = DIRECTORY) => ({ id, location: { directory }, server: { id: 'srv_panel', client } });
+  const props = { session: session === 'routed' ? routed() : session, tab: {}, screen: {} };
+  const added = [];
+  const tabCalls = [];
+  const abort = new AbortController();
+  const ctx = {
+    id: CREW_PANEL_ID,
+    signal: abort.signal,
+    add: (registry, item) => added.push({ registry: registry.id, item }),
+    sessions: { current: () => props.session },
+    layout: { open: () => {} },
+    client: { rpc: () => assert.fail('the renderer-global client must not be used for a session-scoped request') },
+    tabs: { open: (...args) => tabCalls.push(args) },
+  };
+  module.exports.default.setup(ctx);
+  const panel = added.find(entry => entry.registry === 'panel').item;
+  const root = panel.render(props);
+  return {
+    root, calls, listeners, added, panel, props, tabCalls, routed, methods,
+    switchTo(id, directory) { props.session = routed(id, directory); for (const fn of effects) fn(); },
+    emit(data = { reason: 'mailbox', at: Date.now() }, location = { directory: DIRECTORY }) {
+      for (const l of [...listeners]) if (l.name === 'changed') l.fn({ type: `rpc.${CREW_PANEL_ID}.changed`, data, location });
+    },
+    restore() { abort.abort(); for (const fn of cleanups) fn(); globalThis.document = previous; },
+  };
+}
+
+test('the GUI definition is identical to the server definition, and rendering stays inert', () => {
+  assert.deepEqual(readGuiDefinition(guiCode, CREW_PANEL_ID), DEFINITION);
+  assert.doesNotMatch(guiCode, /innerHTML|outerHTML|insertAdjacentHTML|eval\(|new Function|createElement\(['"]script/);
+  assert.doesNotMatch(guiCode, /require\(['"](node:|fs|path|child_process|electron)/);
+  const m = mount();
+  try {
+    assert.deepEqual(m.added.map(entry => entry.registry).sort(), ['command', 'menu-item', 'panel']);
+    assert.deepEqual(m.panel.list({ open: [] }), []);
+    assert.equal(m.panel.list({ open: ['main'] })[0], m.panel.list({ open: ['main'] })[0], 'stable tab object');
+  } finally { m.restore(); }
+});
+
+test('the crew loads in one scoped crewOverview call and shows status, task, stall and reply', async () => {
+  const stalled = worker({
+    sessionID: 'ses_worker0002', name: 'beta', state: 'idle', busySince: null, idleSince: Date.now() - 900_000,
+    task: { ...worker().task, assignmentID: 'asg_0002', attemptID: 'att_0002', phase: 'stalled', needs: 'stalled', summary: 'Write the migration', stalledAt: Date.now() - 60_000, canRetry: true, canHandOff: true },
+    reply: { kind: 'report', state: 'picked_up', excerpt: 'Starting now', at: Date.now() - 800_000 },
+  });
+  const m = mount({ rpc: { crewOverview: async () => overview([stalled, worker()]) } });
+  try {
+    await settle();
+    assert.deepEqual(m.calls.map(c => c.method), ['crewOverview']);
+    assert.deepEqual(m.calls[0].input, { manager: MANAGER });
+    assert.deepEqual(m.calls[0].options, { location: { directory: DIRECTORY } });
+    const text = allText(m.root);
+    for (const expected of ['alpha', 'beta', 'Working', 'In progress', 'Summarize the auth flow', 'Found 3 issues so far',
+      'Stalled', 'Write the migration', 'No report after a reminder', 'Needs you (1)', '1 working', '1 needs you', 'Model model-a']) {
+      assert.match(text, new RegExp(expected.replace(/[()]/g, '\\$&')), expected);
+    }
+    assert.equal(byAttr(m.root, 'data-crew-status').attrs['data-crew-status'], 'ok');
+    const needs = byAttr(m.root, 'data-crew-section', 'needs');
+    assert(find(needs, el => el.attrs['data-crew-worker'] === 'ses_worker0002'), 'the stalled worker is under Needs you');
+    // A stalled task offers retry and reassign; a running one offers stop.
+    const beta = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0002');
+    assert(byAttr(beta, 'data-crew-act', 'retry') && byAttr(beta, 'data-crew-act', 'handoff'));
+    const alpha = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0001');
+    assert(byAttr(alpha, 'data-crew-act', 'stop'));
+    assert.equal(byAttr(alpha, 'data-crew-act', 'retry'), undefined);
+  } finally { m.restore(); }
+});
+
+test('hostile record text is shown verbatim and never becomes markup', async () => {
+  const hostile = '<img src=x onerror=alert(1)><script>bad()</script>';
+  const m = mount({ rpc: { crewOverview: async () => overview([worker({ name: hostile, role: hostile, task: { ...worker().task, summary: hostile }, reply: { kind: 'message', excerpt: hostile, at: Date.now() } })]) } });
+  try {
+    await settle();
+    assert.match(allText(m.root), /<script>bad\(\)<\/script>/);
+    assert.equal(findAll(m.root, el => el.tag === 'script' || el.tag === 'img').length, 0);
+  } finally { m.restore(); }
+});
+
+test('a changed event refreshes the crew; another location or a burst stays cheap', async () => {
+  let version = 0;
+  const m = mount({ rpc: { crewOverview: async () => overview([worker({ name: `alpha-${++version}` })]) } });
+  try {
+    await settle();
+    assert.equal(m.calls.length, 1);
+    assert.equal(m.listeners.length, 1, 'subscribed once to changed');
+    m.emit({ reason: 'mailbox', at: Date.now() }, { directory: 'C:/synthetic/elsewhere' });
+    await settle();
+    assert.equal(m.calls.length, 1, 'an event for another directory is ignored');
+    for (let i = 0; i < 5; i += 1) m.emit();
+    await settle();
+    assert.equal(m.calls.length, 2, 'a burst of events causes one refetch');
+    assert.match(allText(m.root), /alpha-2/);
+    assert.equal(m.root.attrs['data-crew-live'], 'live');
+  } finally { m.restore(); }
+});
+
+test('without event support the panel says so and still loads', async () => {
+  const m = mount({ events: false });
+  try {
+    await settle();
+    assert.equal(m.root.attrs['data-crew-live'], 'polling');
+    assert.equal(m.calls.length, 1);
+  } finally { m.restore(); }
+});
+
+test('switching sessions reloads at once and a late reply for the old session is dropped', async () => {
+  let release;
+  const slow = new Promise(resolve => { release = resolve; });
+  const m = mount({ rpc: {
+    crewOverview: async (input) => input.manager === MANAGER
+      ? (await slow, overview([worker({ name: 'old-crew' })]))
+      : overview([worker({ name: 'new-crew', sessionID: 'ses_worker0009' })]),
+  } });
+  try {
+    await flush();
+    m.switchTo(OTHER_MANAGER);
+    await settle();
+    release();
+    await settle();
+    assert.deepEqual(m.calls.map(c => c.input.manager), [MANAGER, OTHER_MANAGER]);
+    const text = allText(m.root);
+    assert.match(text, /new-crew/);
+    assert.doesNotMatch(text, /old-crew/);
+  } finally { m.restore(); }
+});
+
+test('hire sends one crewAct with the typed fields and refreshes', async () => {
+  const acts = [];
+  const m = mount({ rpc: { crewAct: async (input) => { acts.push(input); return { status: 'ok', action: 'hire', message: 'Hired standalone worker', summary: 'hired "gamma" (ses_worker0003)' }; } } });
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'hire'));
+    assert(byAttr(m.root, 'data-crew-form', 'hire'));
+    click(byAttr(m.root, 'data-crew-submit', 'hire'));
+    await flush();
+    assert.equal(acts.length, 0, 'empty required fields are not sent');
+    assert.match(allText(m.root), /Fill in the name and the first instructions first/);
+    type(m.root, 'name', ' gamma ');
+    type(m.root, 'role', 'tester');
+    type(m.root, 'text', 'Run the test suite\nand report failures.');
+    click(byAttr(m.root, 'data-crew-submit', 'hire'));
+    await settle();
+    assert.equal(acts.length, 1);
+    const [act] = acts;
+    assert.match(act.requestID, /^ui_[A-Za-z0-9_-]{8,}$/);
+    assert.deepEqual({ ...act, requestID: 'x' }, {
+      manager: MANAGER, action: 'hire', requestID: 'x', name: 'gamma', role: 'tester', text: 'Run the test suite\nand report failures.',
+    });
+    assert.equal(byAttr(m.root, 'data-crew-form', 'hire'), undefined, 'the form closes after success');
+    assert.match(allText(m.root), /Hired "gamma"/);
+    assert.equal(m.calls.filter(c => c.method === 'crewOverview').length, 2, 'refreshed after the action');
+  } finally { m.restore(); }
+});
+
+test('assign, reassign, review, stop and fire each send the exact crewAct input', async () => {
+  const review = worker({
+    sessionID: 'ses_worker0004', name: 'delta', state: 'idle', busySince: null,
+    task: { ...worker().task, assignmentID: 'asg_0004', attemptID: 'att_0004', status: 'submitted', phase: 'review', needs: 'review', canReview: true, canClose: false },
+  });
+  const blocked = worker({
+    sessionID: 'ses_worker0005', name: 'epsilon', state: 'idle', busySince: null,
+    task: { ...worker().task, assignmentID: 'asg_0005', attemptID: 'att_0005', status: 'blocked', phase: 'blocked', needs: 'blocked', canRetry: true, canHandOff: true },
+  });
+  const acts = [];
+  const m = mount({ rpc: {
+    crewOverview: async () => overview([review, blocked, worker()]),
+    crewAct: async (input) => { acts.push(input); return { status: 'ok', action: input.action, message: 'ok', summary: 'ok' }; },
+  } });
+  const card = id => find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === id);
+  const strip = ({ requestID, ...rest }) => rest;
+  try {
+    await settle();
+    click(byAttr(card('ses_worker0004'), 'data-crew-act', 'accept'));
+    await settle();
+    click(byAttr(card('ses_worker0005'), 'data-crew-act', 'handoff'));
+    type(m.root, 'to', 'ses_worker0001');
+    type(m.root, 'text', 'Finish the migration');
+    type(m.root, 'reason', 'epsilon is blocked on access');
+    click(byAttr(m.root, 'data-crew-submit', 'handoff'));
+    await settle();
+    click(byAttr(card('ses_worker0001'), 'data-crew-act', 'assign'));
+    type(m.root, 'text', 'Then write tests');
+    click(byAttr(m.root, 'data-crew-submit', 'assign'));
+    await settle();
+    click(byAttr(card('ses_worker0001'), 'data-crew-act', 'stop'));
+    click(byAttr(m.root, 'data-crew-submit', 'stop'));
+    await settle();
+    click(byAttr(card('ses_worker0005'), 'data-crew-act', 'fire'));
+    click(byAttr(m.root, 'data-crew-submit', 'fire'));
+    await settle();
+    assert.deepEqual(acts.map(strip), [
+      { manager: MANAGER, action: 'review', assignmentID: 'asg_0004', attemptID: 'att_0004', decision: 'accepted' },
+      { manager: MANAGER, action: 'handoff', worker: 'ses_worker0001', attemptID: 'att_0005', text: 'Finish the migration', reason: 'epsilon is blocked on access' },
+      { manager: MANAGER, action: 'assign', worker: 'ses_worker0001', text: 'Then write tests' },
+      { manager: MANAGER, action: 'stop', worker: 'ses_worker0001' },
+      { manager: MANAGER, action: 'fire', worker: 'ses_worker0005' },
+    ]);
+    assert.equal(new Set(acts.map(a => a.requestID)).size, acts.length, 'each action has its own request id');
+    for (const call of m.calls.filter(c => c.method === 'crewAct')) assert.deepEqual(call.options, { location: { directory: DIRECTORY } });
+  } finally { m.restore(); }
+});
+
+test('a refused action keeps the form and its text, and shows why', async () => {
+  const m = mount({ rpc: { crewAct: async () => ({ status: 'error', action: 'assign', message: 'Error: worker "alpha" is archived; no assignment was created.' }) } });
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'assign'));
+    type(m.root, 'text', 'Keep this text');
+    click(byAttr(m.root, 'data-crew-submit', 'assign'));
+    await settle();
+    assert.match(allText(m.root), /is archived; no assignment was created/);
+    assert.equal(byAttr(m.root, 'data-crew-notice').attrs['data-crew-notice'], 'error');
+    assert.equal(byAttr(m.root, 'data-crew-field', 'text').value, 'Keep this text');
+  } finally { m.restore(); }
+});
+
+test('a live update while a form is open does not wipe what is being typed', async () => {
+  let version = 0;
+  const m = mount({ rpc: { crewOverview: async () => overview([worker({ role: `role-${++version}` })]) } });
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'assign'));
+    const field = byAttr(m.root, 'data-crew-field', 'text');
+    type(m.root, 'text', 'half typed');
+    m.emit();
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-field', 'text'), field, 'the same field element stays mounted');
+    assert.match(allText(m.root), /Paused while you type/);
+    click(find(m.root, el => el.tag === 'button' && el._text === 'Cancel'));
+    assert.match(allText(m.root), /role-2/, 'the held update shows once the form closes');
+  } finally { m.restore(); }
+});
+
+test('with panel actions off the crew is read-only', async () => {
+  const m = mount({ rpc: { crewOverview: async () => overview([worker()], { actions: false }) } });
+  try {
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-act'), undefined);
+    assert(byAttr(m.root, 'data-crew-open', 'ses_worker0001'), 'Open still works');
+    assert.match(allText(m.root), /panel actions are off/);
+  } finally { m.restore(); }
+});
+
+test('Open navigates to the worker tab on the routed server', async () => {
+  const m = mount();
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-open', 'ses_worker0001'));
+    assert.deepEqual(m.tabCalls, [[{ server: 'srv_panel', id: 'ses_worker0001' }, { focus: true }]]);
+  } finally { m.restore(); }
+});
+
+test('unavailable, failed and empty replies stay inside the panel', async () => {
+  for (const [reply, expected] of [
+    [{ status: 'unavailable', reason: 'not visible' }, /not visible from this window/],
+    [{ status: 'error', code: 'UNAVAILABLE', reason: 'the crew could not be read from this location' }, /Could not load the crew: the crew could not be read/],
+    [overview([]), /No workers yet\. Hire one to get started\./],
+  ]) {
+    const m = mount({ rpc: { crewOverview: async () => reply } });
+    try {
+      await settle();
+      assert.match(allText(m.root), expected);
+    } finally { m.restore(); }
+  }
+  const thrown = mount({ rpc: { crewOverview: async () => { throw Object.assign(new Error('socket closed'), { type: 'rpc.unavailable' }); } } });
+  try {
+    await settle();
+    assert.match(allText(thrown.root), /rpc\.unavailable: socket closed/);
+    assert.equal(thrown.root.attrs['data-crew-live'], 'offline');
+  } finally { thrown.restore(); }
+});
+
+test('no session or no server shows a hint and sends nothing', async () => {
+  for (const [session, expected] of [
+    [null, /Open a session to see its crew/],
+    [{ id: MANAGER, location: { directory: DIRECTORY } }, /Waiting for this session to finish loading/],
+  ]) {
+    const m = mount({ session });
+    try {
+      await settle();
+      assert.equal(m.calls.length, 0);
+      assert.match(allText(m.root), expected);
+    } finally { m.restore(); }
+  }
+});
+
+test('the runs view reads at most ten runs and labels ready as not accepted', async () => {
+  const m = mount({ rpc: { crewRunPage: async () => ({ status: 'ok', nextCursor: null, notes: [], runs: [{
+    runID: 'run_0001', status: 'ready_for_decision', createdAt: 1, updatedAt: 2,
+    steps: [{ phase: 'author', slot: 'a1', worker: 'ses_worker0001', state: 'submitted', workState: 'submitted', updatedAt: Date.now() }],
+  }] }) } });
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-view', 'runs'));
+    await settle();
+    const call = m.calls.find(c => c.method === 'crewRunPage');
+    assert.deepEqual(call.input, { manager: MANAGER, limit: 10 });
+    assert.equal(m.root.attrs['data-crew-current-view'], 'runs');
+    assert.match(allText(m.root), /Ready for decision \(not accepted work\)/);
+    assert(byAttr(m.root, 'data-crew-run', 'run_0001'));
+  } finally { m.restore(); }
+});
+
+test('the panel opens only from its own command and menu item', () => {
+  const m = mount();
+  try {
+    const command = m.added.find(entry => entry.registry === 'command').item;
+    const menu = m.added.find(entry => entry.registry === 'menu-item').item;
+    assert.equal(menu.menu, 'session.panel');
+    assert.equal(typeof command.run, 'function');
+  } finally { m.restore(); }
+});

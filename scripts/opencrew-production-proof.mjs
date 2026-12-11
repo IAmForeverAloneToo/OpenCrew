@@ -60,6 +60,7 @@ export const PRODUCTION_INSTALL_SOURCE_FILES = Object.freeze([
   'src/messaging/activation-schema.js',
   'src/messaging/assignments.js',
   'src/messaging/crew-board.js',
+  'src/messaging/crew-overview.js',
   'src/messaging/crew-panel.js',
   'src/messaging/crew-runs.js',
   'src/messaging/delivery.js',

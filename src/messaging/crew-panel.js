@@ -1,16 +1,18 @@
-// Read-only OpenCrew side panel: server half.
+// OpenCrew side panel: server half.
 //
 // Trust model (OpenCode 2.2.5):
-//  - RPC carries no caller identity, so the panel can never act as anyone. It
-//    only displays metadata and offers native tab navigation.
-//  - The supplied manager session is a display selector, not an identity: it is
-//    accepted only when the host reports it at this plugin instance's own
-//    location and project. Nothing cross-project is read or returned.
-//  - The roster read is the shared readWorkerRoster with mine:true and
-//    cross_project:false. Only an explicit field allowlist leaves this module.
-//    Role, title, assignment text, reports, evidence and credentials never do.
-//  - Every method is a read. No session, mailbox, ledger or assignment row is
-//    created, changed, woken or deleted here.
+//  - RPC carries no caller identity. The supplied manager session is accepted
+//    only when the host reports it at this plugin instance's own location and
+//    project. Nothing cross-project is read or returned.
+//  - Reads (crewState, crewWorkPage, crewRunPage, crewOverview) never create,
+//    change, wake or delete anything. crewOverview returns bounded one-line
+//    task summaries and reply excerpts, never whole briefs or reports.
+//  - crewAct runs the same manager tools a manager session calls (hire,
+//    assign, retry, hand off, review, close, stop, fire), as that manager,
+//    with every one of the tool's own ownership and project checks. It is the
+//    person at the desktop acting for their own manager session. A plugin
+//    option, panelActions: false, turns it off.
+//  - The changed event carries only a reason and a time. Panels refetch.
 
 import { makeWorkerModelView } from './worker-model.js';
 import {
@@ -21,6 +23,7 @@ import {
   atPanelDirectory, atPanelLocation, readCrewRunPage, readCrewWorkPage,
   readExactSessionInfo, readManagerID, readRunInput, readWorkInput,
 } from './crew-board.js';
+import { oneLineText, readCrewOverview, taskSummary } from './crew-overview.js';
 
 // A distinct id so a future RPC in the same plugin cannot shadow this one.
 export const CREW_PANEL_ID = 'opencrew.crew-panel';
@@ -80,9 +83,60 @@ export const DEFINITION = {
       },
       output: ANY_OBJECT,
     },
+    crewOverview: {
+      input: {
+        type: 'object',
+        properties: {
+          manager: { type: 'string', minLength: 4, maxLength: 128 },
+          retired: { type: 'boolean' },
+        },
+        required: ['manager'],
+        additionalProperties: false,
+      },
+      output: ANY_OBJECT,
+    },
+    crewAct: {
+      input: {
+        type: 'object',
+        properties: {
+          manager: { type: 'string', minLength: 4, maxLength: 128 },
+          action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire'] },
+          requestID: { type: 'string', minLength: 8, maxLength: 80 },
+          worker: { type: 'string', minLength: 1, maxLength: 128 },
+          name: { type: 'string', maxLength: 100 },
+          role: { type: 'string', maxLength: 500 },
+          text: { type: 'string', maxLength: 20000 },
+          model: { type: 'string', maxLength: 200 },
+          assignmentID: { type: 'string', minLength: 1, maxLength: 200 },
+          attemptID: { type: 'string', minLength: 1, maxLength: 200 },
+          reason: { type: 'string', maxLength: 2000 },
+          decision: { type: 'string', enum: ['accepted', 'changes_requested'] },
+        },
+        required: ['manager', 'action', 'requestID'],
+        additionalProperties: false,
+      },
+      output: ANY_OBJECT,
+    },
   },
-  events: {},
+  events: {
+    changed: {
+      schema: {
+        type: 'object',
+        properties: {
+          reason: { type: 'string', maxLength: 40 },
+          at: { type: 'number' },
+        },
+        required: ['reason', 'at'],
+        additionalProperties: false,
+      },
+    },
+  },
 };
+
+export const PANEL_ACTIONS = ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire'];
+const ACT_KEYS = ['manager', 'action', 'requestID', 'worker', 'name', 'role', 'text', 'model', 'assignmentID', 'attemptID', 'reason', 'decision'];
+const REQUEST_ID = /^[A-Za-z0-9_-]{8,80}$/;
+const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,124}$/;
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
@@ -223,11 +277,218 @@ async function readPanelPage({ db, manager, managerProject, getSessionInfo, late
   return { workers: rows, nextCursor: roster.nextCursor, scope: roster.scope ?? 'own+same-project' };
 }
 
-export function makePanelHandlers({ context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes }) {
+function optionalText(value, key, max, { multiline = false } = {}) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > max) {
+    throw new ManagerControlError(`"${key}" must be text of at most ${max} characters.`);
+  }
+  if (!multiline && /[\r\n]/.test(value)) throw new ManagerControlError(`"${key}" must be one line.`);
+  return value.trim();
+}
+
+function requiredText(value, key, max, options) {
+  const text = optionalText(value, key, max, options);
+  if (!text) throw new ManagerControlError(`"${key}" is required for this action.`);
+  return text;
+}
+
+// Strict recheck of the panel action input. The host does not enforce the
+// JSON schema (2.2.5), so every key and its shape is checked again here.
+export function readActInput(input) {
+  const value = requireInput(input, ACT_KEYS, 'crewAct');
+  const manager = readManagerID(value);
+  const action = value.action;
+  if (!PANEL_ACTIONS.includes(action)) throw new ManagerControlError(`"action" must be one of ${PANEL_ACTIONS.join(', ')}.`);
+  if (typeof value.requestID !== 'string' || !REQUEST_ID.test(value.requestID)) {
+    throw new ManagerControlError('"requestID" must be 8 to 80 letters, digits, - or _.');
+  }
+  const out = { manager, action, requestID: value.requestID };
+  const worker = () => {
+    const id = requiredText(value.worker, 'worker', 128);
+    if (!SESSION_ID.test(id)) throw new ManagerControlError('"worker" must be the exact worker session id shown by the panel.');
+    return id;
+  };
+  const attempt = () => requiredText(value.attemptID, 'attemptID', 200);
+  switch (action) {
+    case 'hire':
+      out.name = requiredText(value.name, 'name', 100);
+      out.role = optionalText(value.role, 'role', 500) ?? '';
+      out.text = requiredText(value.text, 'text', 20000, { multiline: true });
+      out.model = optionalText(value.model, 'model', 200) || undefined;
+      break;
+    case 'assign':
+      out.worker = worker();
+      out.text = requiredText(value.text, 'text', 20000, { multiline: true });
+      break;
+    case 'retry':
+      out.worker = worker();
+      out.attemptID = attempt();
+      out.text = requiredText(value.text, 'text', 20000, { multiline: true });
+      break;
+    case 'handoff':
+      out.worker = worker();
+      out.attemptID = attempt();
+      out.text = requiredText(value.text, 'text', 20000, { multiline: true });
+      out.reason = requiredText(value.reason, 'reason', 2000, { multiline: true });
+      break;
+    case 'review':
+      out.assignmentID = requiredText(value.assignmentID, 'assignmentID', 200);
+      out.attemptID = attempt();
+      if (!['accepted', 'changes_requested'].includes(value.decision)) {
+        throw new ManagerControlError('"decision" must be accepted or changes_requested.');
+      }
+      out.decision = value.decision;
+      out.text = optionalText(value.text, 'text', 20000, { multiline: true }) || undefined;
+      if (out.decision === 'changes_requested' && !out.text) {
+        throw new ManagerControlError('Say what should change; the note is required to request changes.');
+      }
+      break;
+    case 'close':
+      out.assignmentID = requiredText(value.assignmentID, 'assignmentID', 200);
+      out.attemptID = attempt();
+      out.text = optionalText(value.text, 'text', 20000, { multiline: true }) || undefined;
+      break;
+    case 'stop':
+    case 'fire':
+      out.worker = worker();
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
+// Tool replies start with "Error" (or the wrapper's "opencrew error") when
+// nothing was done. Everything else is a completed or accepted action.
+function toolOutcome(result) {
+  const content = typeof result?.content === 'string' ? result.content : '';
+  const failed = !content || /^(error\b|opencrew error)/i.test(content.trim());
+  return { status: failed ? 'error' : 'ok', message: oneLineText(content || 'The action returned no reply.', 600) };
+}
+
+function actionInput(act) {
+  switch (act.action) {
+    case 'hire':
+      return ['hire', { name: act.name, ...(act.role ? { role: act.role } : {}), mission: act.text, ...(act.model ? { model: act.model } : {}) }];
+    case 'assign':
+      return ['assign', { worker: act.worker, text: act.text }];
+    case 'retry':
+      return ['assign', { worker: act.worker, text: act.text, retry_of: act.attemptID }];
+    case 'handoff':
+      return ['assign', { worker: act.worker, text: act.text, handoff_of: act.attemptID, handoff_reason: act.reason }];
+    case 'review':
+      return ['assignment', { assignment_id: act.assignmentID, action: 'review', attempt_id: act.attemptID, decision: act.decision, ...(act.text ? { text: act.text } : {}) }];
+    case 'close':
+      return ['assignment', { assignment_id: act.assignmentID, action: 'close', attempt_id: act.attemptID, ...(act.text ? { text: act.text } : {}) }];
+    case 'stop':
+      return ['stop', { worker: act.worker }];
+    case 'fire':
+      return ['fire', { worker: act.worker }];
+    default:
+      return [null, null];
+  }
+}
+
+// A short line for the manager's panel note and the log. The full tool reply
+// goes back to the window only.
+function actionSummary(db, act, message) {
+  const find = pattern => pattern.exec(message)?.[1] ?? null;
+  let workerName = null;
+  if (act.worker) {
+    try { workerName = db.prepare('SELECT name FROM workers WHERE session_id=?').get(act.worker)?.name ?? null; } catch { /* id only */ }
+  }
+  const who = act.worker ? `"${oneLineText(workerName ?? '', 100) || 'worker'}" (${act.worker})` : '';
+  const task = act.text ? `"${taskSummary(act.text)}"` : '';
+  const ids = [find(/\b(asg_[A-Za-z0-9_-]+)/), find(/\b(att_[A-Za-z0-9_-]+)/)].filter(Boolean).join(', ');
+  const tail = ids ? ` [${ids}]` : '';
+  switch (act.action) {
+    case 'hire': return `hired "${oneLineText(act.name, 100)}"${find(/\((ses_[A-Za-z0-9_-]+)/) ? ` (${find(/\((ses_[A-Za-z0-9_-]+)/)})` : ''} with the mission ${task}`;
+    case 'assign': return `assigned ${task} to ${who}${tail}`;
+    case 'retry': return `sent ${who} a new attempt of ${act.attemptID}: ${task}${tail}`;
+    case 'handoff': return `handed attempt ${act.attemptID} off to ${who}: ${task}${tail}`;
+    case 'review': return `${act.decision === 'accepted' ? 'accepted' : 'requested changes on'} assignment ${act.assignmentID}`;
+    case 'close': return `closed assignment ${act.assignmentID}`;
+    case 'stop': return `asked ${who} to stop its current turn`;
+    case 'fire': return `fired ${who} (the session is kept)`;
+    default: return act.action;
+  }
+}
+
+export function makePanelHandlers({
+  context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
+  actions, actionsEnabled = true, onAction,
+}) {
   if (!db || typeof db.prepare !== 'function') throw new TypeError('the crew panel requires the mailbox database');
   if (typeof getSessionInfo !== 'function') throw new TypeError('the crew panel requires getSessionInfo');
+  const canAct = actionsEnabled !== false && actions && typeof actions === 'object' &&
+    ['hire', 'assign', 'assignment', 'stop', 'fire'].every(key => typeof actions[key] === 'function');
+
+  async function panelManager(manager) {
+    const info = await readExactSessionInfo(getSessionInfo, manager);
+    return info && atPanelLocation(info, context?.location) ? info : null;
+  }
 
   return {
+    async crewOverview(input) {
+      let manager;
+      let retired = false;
+      try {
+        const value = requireInput(input, ['manager', 'retired'], 'crewOverview');
+        manager = readManagerID(value);
+        retired = readBoolean(value, 'retired', false);
+      } catch (error) {
+        return failure('INVALID_INPUT', messageOf(error));
+      }
+      const managerInfo = await panelManager(manager);
+      if (!managerInfo) return { status: 'unavailable', reason: UNAVAILABLE_REASON };
+      try {
+        const overview = await readCrewOverview({
+          db, manager, managerProject: workerProject(managerInfo), getSessionInfo, getModelScope,
+          location: context.location, retired,
+        });
+        return { status: 'ok', actions: canAct, ...overview };
+      } catch (error) {
+        if (error instanceof ManagerControlError) return failure('INVALID_INPUT', error.message);
+        return failure('UNAVAILABLE', 'the crew could not be read from this location');
+      }
+    },
+
+    async crewAct(input) {
+      if (!canAct) return failure('DISABLED', 'Panel actions are turned off for this plugin (panelActions: false). Ask the manager session instead.');
+      let act;
+      try {
+        act = readActInput(input);
+      } catch (error) {
+        return failure('INVALID_INPUT', messageOf(error));
+      }
+      const managerInfo = await panelManager(act.manager);
+      if (!managerInfo || managerInfo.time?.archived != null) return { status: 'unavailable', reason: UNAVAILABLE_REASON };
+      const [tool, toolInput] = actionInput(act);
+      // The same call identity a tool call from the manager session carries.
+      // The request id makes a repeated click or a retried RPC reuse the same
+      // idempotency key, so it cannot create a second assignment.
+      const call = {
+        sessionID: act.manager,
+        agent: typeof managerInfo.agent === 'string' && managerInfo.agent ? managerInfo.agent : 'general',
+        id: `panel_${act.requestID}`,
+        messageID: `panel_${act.requestID}`,
+      };
+      let outcome;
+      try {
+        outcome = toolOutcome(await actions[tool](toolInput, call));
+      } catch (error) {
+        outcome = {
+          status: 'error',
+          message: error instanceof ManagerControlError ? oneLineText(error.message, 600) : 'The action failed inside OpenCrew. See the OpenCrew log.',
+        };
+      }
+      if (outcome.status !== 'ok') return { status: outcome.status, action: act.action, message: outcome.message };
+      const summary = actionSummary(db, act, outcome.message);
+      try { await onAction?.({ manager: act.manager, action: act.action, worker: act.worker ?? null, summary }); }
+      catch { /* the action itself already happened */ }
+      return { status: 'ok', action: act.action, message: outcome.message, summary: oneLineText(summary, 300) };
+    },
+
     async crewState(input) {
       let options;
       try {
@@ -328,18 +589,56 @@ export function makePanelHandlers({ context, db, getSessionInfo, latestAssignmen
   };
 }
 
-// Registers the read-only panel RPC and returns its disposer. Wiring lives in
-// the plugin setup; this module neither registers tools nor opens a session.
-export async function registerCrewPanel({ context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes } = {}) {
+// Registers the panel RPC and returns its disposer. The disposer also carries
+// notify(reason), which emits the changed event to every open panel. Emits are
+// coalesced: at most one per EMIT_GAP_MS, the last reason wins. Wiring lives
+// in the plugin setup; this module neither registers tools nor opens a session.
+export const EMIT_GAP_MS = 250;
+export async function registerCrewPanel({
+  context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
+  actions, actionsEnabled, onAction,
+} = {}) {
   if (!context || typeof context.rpc?.register !== 'function') {
     throw new Error('this OpenCode host does not provide plugin RPC; the crew panel was not registered');
   }
-  const handlers = makePanelHandlers({ context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes });
+  let notify = () => {};
+  const handlers = makePanelHandlers({
+    context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled,
+    onAction: async (done) => {
+      try { await onAction?.(done); } finally { notify('action'); }
+    },
+  });
   const registration = await context.rpc.register(DEFINITION, handlers);
   let disposed = false;
-  return () => {
+  let timer = null;
+  let pending = null;
+  let last = 0;
+  const emit = () => {
+    timer = null;
+    if (disposed || !pending) return;
+    const reason = pending;
+    pending = null;
+    last = Date.now();
+    try {
+      const sent = registration?.events?.emit?.('changed', { reason: oneLineText(reason, 40) || 'changed', at: last });
+      if (sent && typeof sent.catch === 'function') sent.catch(() => {});
+    } catch { /* a panel that misses one event catches up on its safety refresh */ }
+  };
+  notify = (reason = 'changed') => {
+    if (disposed) return;
+    pending = typeof reason === 'string' ? reason : 'changed';
+    if (timer) return;
+    const wait = Math.max(0, EMIT_GAP_MS - (Date.now() - last));
+    timer = setTimeout(emit, wait);
+    timer.unref?.();
+  };
+  const dispose = () => {
     if (disposed) return;
     disposed = true;
+    if (timer) clearTimeout(timer);
     try { registration?.dispose?.(); } catch { /* cleanup must not break plugin teardown */ }
   };
+  dispose.notify = notify;
+  dispose.handlers = handlers;
+  return dispose;
 }

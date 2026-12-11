@@ -1,5 +1,9 @@
 # OpenCrew run and assignment panel design
 
+> The live crew view and panel actions are described in
+> [the OpenCrew panel](opencrew-panel.md). This page covers the original
+> read-only views and their RPC methods, which are unchanged.
+
 ## Display scope
 
 Keep the existing roster. Add **Attention**, **Active assignments**, and

@@ -203,8 +203,8 @@ function rowsByWorker(result) {
 
 // ---- wire schedule and defaults --------------------------------------------
 
-test('the panel keeps crewState and adds exactly the two frozen read methods', () => {
-  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage']);
+test('the panel keeps crewState and the two board reads, then the live overview and crewAct', () => {
+  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewAct']);
   assert.deepEqual(DEFINITION.methods.crewWorkPage.input.required, ['manager']);
   assert.deepEqual(DEFINITION.methods.crewWorkPage.input.properties.view.enum, ['attention', 'active']);
   assert.equal(DEFINITION.methods.crewWorkPage.input.properties.limit.minimum, 1);
@@ -756,7 +756,7 @@ test('the board issues only SELECT reads and never a write statement', async (t)
   }
 });
 
-test('registration exposes the three read methods and returns an idempotent disposer', async (t) => {
+test('registration exposes the read methods and crewAct, and returns an idempotent disposer', async (t) => {
   let registered;
   let disposed = 0;
   const cleanup = await registerCrewPanel({
@@ -766,8 +766,8 @@ test('registration exposes the three read methods and returns an idempotent disp
     readRuns: () => ({ runs: [], nextCursor: null }),
   });
   assert.equal(registered.definition, DEFINITION);
-  assert.deepEqual(Object.keys(registered.handlers), ['crewState', 'crewWorkPage', 'crewRunPage']);
-  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage']);
+  assert.deepEqual(Object.keys(registered.handlers).sort(), ['crewAct', 'crewOverview', 'crewRunPage', 'crewState', 'crewWorkPage']);
+  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewAct']);
   assert.equal(typeof cleanup, 'function');
   cleanup();
   cleanup();

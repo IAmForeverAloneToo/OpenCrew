@@ -69,7 +69,9 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   OpenCode windows on one mailbox never repeat them; no schema change.
 - Loop options (plugin options in `opencode.json`): `stallAfterMs` (default
   600000, 10 minutes; `0` turns the stall watch off) and `pollIntervalMs`
-  (default 2000). Retry backoff scales with the poll interval: the first retry
+  (default 2000), and `panelActions` (default `true`; `false` makes the
+  Desktop panel read-only, see [the OpenCrew panel](opencrew-panel.md)).
+  Retry backoff scales with the poll interval: the first retry
   after five intervals, at most thirty times that apart. A native delivery that
   does not answer within 60 s is retried with the same message ID, which the
   native inbox reconciles instead of duplicating.

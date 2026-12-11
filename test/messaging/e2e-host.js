@@ -20,12 +20,12 @@ import { TMP_ROOT } from '../helpers.js';
 
 let moduleCopy = 0;
 
-export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallAfterMs = 400 } = {}) {
+export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallAfterMs = 400, panel = false, options = {} } = {}) {
   mkdirSync(TMP_ROOT, { recursive: true });
   const dataDir = mkdtempSync(join(TMP_ROOT, `${label}-`));
   const projectDir = join(dataDir, 'project');
   mkdirSync(projectDir, { recursive: true });
-  const host = new SimHost({ dataDir, projectDir, options: { pollIntervalMs, stallAfterMs } });
+  const host = new SimHost({ dataDir, projectDir, options: { pollIntervalMs, stallAfterMs, ...options }, panel });
   t.after(async () => {
     await host.stopAll();
     host.closeDb();
@@ -35,7 +35,7 @@ export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallA
 }
 
 class SimHost {
-  constructor({ dataDir, projectDir, options }) {
+  constructor({ dataDir, projectDir, options, panel = false }) {
     this.dataDir = dataDir;
     this.projectDir = projectDir;
     this.options = options;
@@ -50,6 +50,26 @@ class SimHost {
     this.toolErrors = [];
     this.brainFor = () => null; // brain chosen for sessions created by hire
     this.db = null;
+    // Opt-in panel host surface: plugin RPC, the host event stream and
+    // session instruction entries.
+    this.panel = panel;
+    this.rpc = null;             // { definition, handlers } of the last registration
+    this.rpcEvents = [];         // [{ name, data }] emitted by the plugin
+    this.instructions = new Map(); // `${sessionID}\n${key}` -> value
+    this.eventWaiters = [];
+    this.eventQueue = [];
+  }
+
+  // Push a host event (for example session.execution.started) to every
+  // plugin instance subscribed through context.event.subscribe.
+  emitHostEvent(event) {
+    this.eventQueue.push(event);
+    for (const wake of this.eventWaiters.splice(0)) wake();
+  }
+
+  async panelCall(method, input) {
+    if (!this.rpc) throw new Error('the crew panel RPC is not registered');
+    return this.rpc.handlers[method](input, { signal: new AbortController().signal });
   }
 
   // ---- sessions ----
@@ -104,6 +124,14 @@ class SimHost {
         const s = host.sessions.get(sessionID);
         return s ? structuredClone(s.info) : undefined;
       },
+      async interrupt({ sessionID }) {
+        const s = host.session(sessionID);
+        s.info.time.idle = Math.max(Date.now(), (s.info.time.busy ?? 0) + 1);
+        return { interrupted: true };
+      },
+      instructions: { entry: {
+        async put({ sessionID, key, value }) { host.instructions.set(`${sessionID}\n${key}`, value); },
+      } },
       async create(input) {
         const id = `ses_worker${++host.nextWorker}`;
         host.addSession(id, { title: input.title, brain: host.brainFor(input.title) });
@@ -130,9 +158,41 @@ class SimHost {
         return { id: input.id };
       },
     };
+    const panelSurface = !host.panel ? {} : {
+      rpc: {
+        async register(definition, handlers) {
+          host.rpc = { definition, handlers };
+          return {
+            dispose() { if (host.rpc?.handlers === handlers) host.rpc = null; },
+            events: { emit(name, data) { host.rpcEvents.push({ name, data }); } },
+          };
+        },
+      },
+      event: {
+        subscribe({ types, signal } = {}) {
+          let index = host.eventQueue.length;
+          return {
+            async *[Symbol.asyncIterator]() {
+              while (!signal?.aborted) {
+                if (index < host.eventQueue.length) {
+                  const event = host.eventQueue[index++];
+                  if (!types || types.includes(event.type)) yield event;
+                  continue;
+                }
+                await new Promise(resolve => {
+                  host.eventWaiters.push(resolve);
+                  signal?.addEventListener('abort', resolve, { once: true });
+                });
+              }
+            },
+          };
+        },
+      },
+    };
     return {
       tools,
       context: {
+        ...panelSurface,
         location,
         options: { ...host.options },
         model: { async list() { return { location, data: [] }; } },

@@ -51,8 +51,7 @@ const MAX_BROADCAST_TARGETS = 20;
 const MAX_BROADCAST_BODY_CHARS = 100_000;
 export const MAILBOX_SCHEMA_VERSION = 2;
 // Segments of the canonical default mailbox directory below homedir().
-// Resolved when used, so a data folder override never consults the default.
-const activationDataSegments = () => Object.freeze(['.local', 'share', 'opencode', defaultDataDirName(DATA_PARENT)]);
+const ACTIVATION_DATA_SEGMENTS = Object.freeze(['.local', 'share', 'opencode', defaultDataDirName(DATA_PARENT)]);
 const LOG_MAX_BYTES = 5_000_000;
 const ASK_DEFAULT_TIMEOUT_MS = 300_000;
 const ASK_MAX_TIMEOUT_MS = 600_000;
@@ -444,7 +443,7 @@ async function prepareActivationRuntime(context) {
   if (!requirePlainDirectory(current, 'the activation home')) {
     refuseActivation(`the canonical default home ${home} does not exist.`);
   }
-  for (const segment of activationDataSegments()) {
+  for (const segment of ACTIVATION_DATA_SEGMENTS) {
     current = join(current, segment);
     if (!requirePlainDirectory(current, 'the canonical mailbox component')) {
       refuseActivation(`the canonical default mailbox directory ${current} does not exist; no mailbox was created.`);
@@ -546,7 +545,7 @@ async function prepareSupervisionCutoverRuntime(context) {
   if (!requirePlainDirectory(current, 'the supervision qualification home', refuseSupervisionCutover)) {
     refuseSupervisionCutover(`the private qualification home ${home} does not exist.`);
   }
-  for (const segment of activationDataSegments()) {
+  for (const segment of ACTIVATION_DATA_SEGMENTS) {
     current = join(current, segment);
     if (!requirePlainDirectory(current, 'the canonical mailbox component', refuseSupervisionCutover)) {
       refuseSupervisionCutover(`the redirected private mailbox directory ${current} does not exist; no mailbox was created.`);
@@ -684,7 +683,7 @@ async function prepareProductionSupervisionRuntime(context) {
   if (!requirePlainDirectory(current, 'the production home', refuseSupervisionRelease)) {
     refuseSupervisionRelease(`the canonical home ${home} does not exist.`);
   }
-  for (const segment of activationDataSegments()) {
+  for (const segment of ACTIVATION_DATA_SEGMENTS) {
     current = join(current, segment);
     if (!requirePlainDirectory(current, 'the canonical mailbox component', refuseSupervisionRelease)) {
       refuseSupervisionRelease(`the canonical default mailbox directory ${current} does not exist; no mailbox was created.`);
@@ -941,6 +940,29 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     throw error;
   }
 
+  // The open panels refetch when the mailbox changes. data_version moves when
+  // another connection (another OpenCode window) commits; total_changes moves
+  // when this one writes. Both are read without touching any table.
+  let panelNotify = null;
+  let mailboxVersion = null;
+  function readMailboxVersion() {
+    try {
+      const other = db.prepare("PRAGMA data_version").get();
+      const own = db.prepare("SELECT total_changes() AS n").get();
+      return `${Object.values(other ?? {})[0]}:${own?.n}`;
+    } catch {
+      return null;
+    }
+  }
+  function notifyPanelIfChanged() {
+    if (!panelNotify) return;
+    const version = readMailboxVersion();
+    if (version === null || version === mailboxVersion) return;
+    const first = mailboxVersion === null;
+    mailboxVersion = version;
+    if (!first) panelNotify("mailbox");
+  }
+
   // Poller: retries anything still pending (cross-instance delivery, retries).
   const pollerKey = normDir(context.location?.directory ?? "") || instanceTag;
   const prevPoller = POLLERS.get(pollerKey);
@@ -992,6 +1014,9 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
         pollerState.watching = false;
       }
     }
+    // Live panel: tell open panels when the mailbox changed, from this or
+    // another OpenCode window. One cheap pragma read per tick; no model turn.
+    if (!pollerState.disposed) notifyPanelIfChanged();
   }, loop.pollIntervalMs);
   pollerState.handle.unref?.();
 
@@ -1752,6 +1777,51 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   }
   const unregisterModelScope = registerWorkerModelScope(MODEL_SCOPES, context);
   let disposePanel;
+
+  // A worker that starts or finishes a turn changes the panel without any
+  // mailbox write. Listen for exactly those host events, and only for
+  // sessions in the crew ledger.
+  const panelEvents = new AbortController();
+  const PANEL_SESSION_EVENTS = ["session.execution.started", "session.execution.succeeded", "session.execution.failed",
+    "session.execution.interrupted", "session.idle", "session.archived", "session.deleted"];
+  function watchSessionsForPanel() {
+    if (typeof context.event?.subscribe !== "function") return;
+    void (async () => {
+      try {
+        const stream = context.event.subscribe({ types: PANEL_SESSION_EVENTS, signal: panelEvents.signal });
+        for await (const event of stream) {
+          if (panelEvents.signal.aborted) break;
+          if (!PANEL_SESSION_EVENTS.includes(event?.type)) continue;
+          const id = event?.data?.sessionID ?? event?.properties?.sessionID;
+          if (typeof id !== "string" || !id) continue;
+          if (db.prepare("SELECT 1 FROM workers WHERE session_id=? OR manager=? LIMIT 1").get(id, id)) panelNotify?.("session");
+        }
+      } catch (e) {
+        if (!panelEvents.signal.aborted) log(`[${instanceTag}] panel session watch stopped: ${e?.message ?? e}`);
+      }
+    })();
+  }
+
+  // The manager is not woken by a panel action. A keyed instruction entry
+  // tells it at its next step what the person did, so it does not redo or
+  // undo the work. Best effort: older hosts have no instruction entries.
+  const panelNotes = new Map();
+  async function notePanelAction({ manager, summary }) {
+    log(`[${instanceTag}] panel action for ${manager}: ${oneLine(summary, 300)}`);
+    const entry = context.session?.instructions?.entry;
+    if (typeof entry?.put !== "function") return;
+    const line = `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC: ${oneLine(summary, 300)}`;
+    const lines = [line, ...(panelNotes.get(manager) ?? [])].slice(0, 5);
+    panelNotes.set(manager, lines);
+    try {
+      await entry.put({ sessionID: manager, key: "opencrew-panel", value: [
+        "The person acted on your crew from the OpenCrew panel (newest first). These are done; do not repeat them.",
+        ...lines.map((text) => `- ${text}`),
+      ].join("\n") });
+    } catch (e) {
+      log(`[${instanceTag}] panel note for ${manager} was not saved: ${e?.message ?? e}`);
+    }
+  }
   if (attachSupervision) {
     try { supervisor = await attachSupervision({ directory: DATA_DIR, context, db, getSessionInfo, engine: crewRuns, assignmentAdapter: assignments.runAdapter, runMode }); }
     catch { log(`[${instanceTag}] stage supervisor was not attached.`); }
@@ -1770,12 +1840,29 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     const readRunNotes = supervisor?.readNotes ?? (production
       ? () => [canSupervise ? 'Supervisor unavailable in this project. See the OpenCrew log.' : 'Automatic reviews are off. Manual runs are available.']
       : undefined);
-    try { disposePanel = await registerCrewPanel({ context, db, getSessionInfo, latestAssignment: assignments.latestAssignment, getModelScope: modelScope, readRuns: crewRuns.readRuns, readRunNotes }); }
+    // Panel actions run the same tools a manager session calls, as that
+    // manager, with all of their checks. panelActions: false turns them off.
+    const execute = (name) => toolDefs.find((def) => def.name === name)?.execute;
+    const actions = {
+      hire: toolHire, assign: execute("opencrew_assign"), assignment: execute("opencrew_assignment"),
+      stop: toolStopWorker, fire: toolFire,
+    };
+    try {
+      disposePanel = await registerCrewPanel({ context, db, getSessionInfo, latestAssignment: assignments.latestAssignment, getModelScope: modelScope, readRuns: crewRuns.readRuns, readRunNotes,
+        actions, actionsEnabled: context.options?.panelActions !== false, onAction: notePanelAction });
+      if (typeof disposePanel?.notify === "function") {
+        panelNotify = disposePanel.notify;
+        mailboxVersion = readMailboxVersion();
+        watchSessionsForPanel();
+      }
+    }
     catch (e) { log(`[${instanceTag}] OpenCrew panel registration failed: ${e?.message ?? e}`); }
   }
   log(`[${instanceTag}] setup complete (tools registered: ${toolDefs.length + playbookTools.length}; delivery policy: ${DELIVERY_POLICY_VERSION}; worker model controls: v1)`);
 
   return async () => {
+    panelNotify = null;
+    try { panelEvents.abort(); } catch {}
     unregisterModelScope();
     try { await supervisor?.dispose(); } catch {}
     try {

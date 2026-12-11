@@ -1,0 +1,214 @@
+// One-call crew snapshot for the live OpenCrew panel.
+//
+// The panel shows, for each of the manager's workers in this project: whether
+// it is running, its current tracked task in plain words, whether that task
+// stalled or needs the manager, and the worker's latest reply. Everything is
+// read in one RPC so the window can refresh on every change event without
+// paging or a second round trip.
+//
+// Scope is the same as the roster: the manager's own workers whose project
+// matches the manager's, or whose unverified project is at this exact panel
+// directory. Text that leaves this module is bounded: a one-line task summary,
+// a short role and a short reply excerpt, never a whole brief or report.
+// Nothing here writes, wakes or dispatches.
+
+import { readWorkerRoster } from './manager-controls.js';
+import { atPanelDirectory } from './crew-board.js';
+import { makeWorkerModelView } from './worker-model.js';
+
+export const OVERVIEW_MAX_WORKERS = 60;
+const SUMMARY_CHARS = 140;
+const ROLE_CHARS = 120;
+const EXCERPT_CHARS = 240;
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}​-‏‪-‮⁦-⁩]+/gu;
+
+// Collapse whitespace and controls to one display line.
+export function oneLineText(value, max) {
+  if (typeof value !== 'string') return '';
+  const flat = value.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  return flat.slice(0, Math.max(1, max - 1)).trimEnd() + '…';
+}
+
+// The first meaningful line of a task, without the markdown or quote markers
+// a manager often starts with.
+export function taskSummary(text) {
+  if (typeof text !== 'string') return '';
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/^(?:\s*(?:>|#{1,6}|[-*•]|\d+[.)])(?=\s))+/, '').trim();
+    if (line) return oneLineText(line, SUMMARY_CHARS);
+  }
+  return '';
+}
+
+function tableExists(db, name) {
+  return Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`).get(name));
+}
+
+function finite(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+// What the task is doing now, in the panel's words, and what (if anything)
+// the manager must do about it.
+export function taskPhase({ status, workState, admission, stalled }) {
+  if (status === 'accepted' || status === 'reviewed') return { phase: 'done', needs: null };
+  if (status === 'closed') return { phase: 'closed', needs: null };
+  if (admission === 'failed' && ['open', 'picked_up'].includes(status)) return { phase: 'undelivered', needs: 'delivery' };
+  if (stalled) return { phase: 'stalled', needs: 'stalled' };
+  if (status === 'blocked') return { phase: 'blocked', needs: 'blocked' };
+  if (status === 'submitted') return { phase: 'review', needs: 'review' };
+  if (status === 'changes_requested') return { phase: 'changes', needs: 'changes' };
+  if (status === 'picked_up' || workState === 'picked_up') return { phase: 'working', needs: null };
+  if (status === 'open') return { phase: admission === 'admitted' ? 'delivered' : 'queued', needs: null };
+  return { phase: 'unknown', needs: null };
+}
+
+function readTask(db, workerID, assignmentsReady) {
+  if (!assignmentsReady) return null;
+  const assignment = db.prepare(
+    `SELECT id, manager_session, text, status, current_attempt_id, created_at, updated_at
+     FROM assignments WHERE worker_session=? ORDER BY created_at DESC, id DESC LIMIT 1`
+  ).get(workerID);
+  if (!assignment) return null;
+  const attempt = db.prepare(
+    `SELECT id, revision, state, text, created_at, updated_at FROM assignment_attempts WHERE id=?`
+  ).get(assignment.current_attempt_id) ?? null;
+  const outbox = db.prepare(
+    `SELECT status, superseded_at, admitted_at FROM assignment_outbox
+     WHERE attempt_id=? AND kind='assignment' ORDER BY created_at DESC, id DESC LIMIT 1`
+  ).get(assignment.current_attempt_id) ?? null;
+  const watch = kind => db.prepare(
+    `SELECT created_at FROM assignment_outbox WHERE attempt_id=? AND kind=? ORDER BY created_at DESC, id DESC LIMIT 1`
+  ).get(assignment.current_attempt_id, kind) ?? null;
+  const nudge = watch('nudge');
+  const stall = watch('stall');
+  const admission = outbox
+    ? (outbox.status === 'admitted' ? 'admitted' : outbox.superseded_at ? 'superseded' : outbox.status)
+    : 'pending';
+  const status = assignment.status;
+  const workState = attempt?.state ?? null;
+  const open = ['open', 'picked_up'].includes(status) && ['created', 'picked_up'].includes(workState);
+  const stalled = Boolean(stall) && open;
+  const { phase, needs } = taskPhase({ status, workState, admission, stalled });
+  const handOffable = stalled || status === 'blocked' || status === 'changes_requested';
+  return {
+    assignmentID: assignment.id,
+    attemptID: assignment.current_attempt_id,
+    revision: Number.isSafeInteger(attempt?.revision) ? attempt.revision : null,
+    status,
+    workState,
+    admission,
+    phase,
+    needs,
+    summary: taskSummary(attempt?.text || assignment.text) || '(no task text)',
+    createdAt: finite(assignment.created_at),
+    updatedAt: finite(attempt?.updated_at ?? assignment.updated_at),
+    admittedAt: finite(outbox?.admitted_at),
+    nudgedAt: open ? finite(nudge?.created_at) : null,
+    stalledAt: stalled ? finite(stall?.created_at) : null,
+    canRetry: handOffable,
+    canHandOff: handOffable,
+    canClose: ['open', 'picked_up', 'blocked', 'changes_requested'].includes(status),
+    canReview: status === 'submitted',
+  };
+}
+
+// The worker's latest words to its manager: a tracked report with text, or a
+// direct message. Only a short excerpt leaves this module.
+function readReply(db, workerID, manager, task, tables) {
+  const candidates = [];
+  if (tables.reports && task) {
+    const report = db.prepare(
+      `SELECT state, text, created_at FROM assignment_reports
+       WHERE assignment_id=? AND text IS NOT NULL AND text != '' ORDER BY created_at DESC, id DESC LIMIT 1`
+    ).get(task.assignmentID);
+    if (report) candidates.push({ kind: 'report', state: report.state, text: report.text, at: finite(report.created_at) });
+  }
+  if (tables.mail) {
+    const mail = db.prepare(
+      `SELECT kind, text, created_at FROM mail WHERE from_session=? AND to_session=? AND kind IN ('send','ask','converse')
+       ORDER BY created_at DESC LIMIT 1`
+    ).get(workerID, manager);
+    if (mail) candidates.push({ kind: 'message', state: null, text: mail.text, at: finite(mail.created_at) });
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  const latest = candidates[0];
+  const excerpt = oneLineText(latest.text, EXCERPT_CHARS);
+  if (!excerpt) return null;
+  return { kind: latest.kind, state: latest.state, excerpt, at: latest.at };
+}
+
+function sessionTime(info, key) {
+  return finite(info?.time?.[key]);
+}
+
+export async function readCrewOverview({
+  db, manager, managerProject, getSessionInfo, getModelScope, location, retired = false, now = Date.now(),
+}) {
+  const notes = [];
+  const roster = await readWorkerRoster({
+    db, manager, getSessionInfo,
+    input: { mine: true, cross_project: false, all: retired === true, q: '', limit: 100 },
+  });
+  for (const note of roster.notes) if (!notes.includes(note)) notes.push(note);
+
+  const tables = {
+    assignments: tableExists(db, 'assignments') && tableExists(db, 'assignment_attempts') && tableExists(db, 'assignment_outbox'),
+    reports: tableExists(db, 'assignment_reports'),
+    mail: tableExists(db, 'mail'),
+  };
+  const modelView = makeWorkerModelView(getModelScope);
+  const workers = [];
+  let omitted = 0;
+  for (const row of roster.rows) {
+    if (row.project === 'unknown' ? !atPanelDirectory(row.info, location) : row.project !== managerProject) {
+      omitted += 1;
+      continue;
+    }
+    if (workers.length >= OVERVIEW_MAX_WORKERS) { omitted += 1; continue; }
+    const id = row.worker.session_id;
+    let task = null;
+    let reply = null;
+    try {
+      task = readTask(db, id, tables.assignments);
+      reply = readReply(db, id, manager, task, tables);
+    } catch {
+      notes.push('Some task details could not be read; the rest of the crew is shown.');
+    }
+    let model = null;
+    try { model = await modelView(row.info); } catch { model = null; }
+    workers.push({
+      sessionID: id,
+      name: oneLineText(row.worker.name, 100) || 'unnamed',
+      role: oneLineText(row.worker.role === '(no role description)' ? '' : row.worker.role, ROLE_CHARS),
+      state: row.state,
+      retired: row.worker.status !== 'active',
+      hiredAt: finite(row.worker.hired_at),
+      busySince: row.state === 'running' ? sessionTime(row.info, 'busy') : null,
+      idleSince: row.state === 'idle' ? sessionTime(row.info, 'idle') : null,
+      model,
+      task,
+      reply,
+    });
+  }
+  if (omitted > 0) notes.push(`${omitted} worker(s) outside this project or view were left out.`);
+
+  // Needs-you first, then running, then everyone else by most recent change.
+  const rank = worker => (worker.retired ? 3 : worker.task?.needs ? 0 : worker.state === 'running' ? 1 : 2);
+  const changed = worker => Math.max(worker.task?.updatedAt ?? 0, worker.reply?.at ?? 0, worker.hiredAt ?? 0);
+  workers.sort((a, b) => rank(a) - rank(b) || changed(b) - changed(a) || a.sessionID.localeCompare(b.sessionID));
+
+  const active = workers.filter(worker => !worker.retired);
+  const counts = {
+    workers: active.length,
+    running: active.filter(worker => worker.state === 'running').length,
+    idle: active.filter(worker => worker.state === 'idle').length,
+    needsYou: workers.filter(worker => worker.task?.needs).length,
+    stalled: workers.filter(worker => worker.task?.needs === 'stalled').length,
+    retired: workers.length - active.length,
+  };
+  return { now, counts, workers, more: roster.nextCursor !== null, notes };
+}

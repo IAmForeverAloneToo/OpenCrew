@@ -1,24 +1,27 @@
 'use strict';
-// Window half of the read-only OpenCrew panel. Plain DOM; every record
-// string is assigned through textContent only. No markup parsing, no dynamic
-// code, no links, and no action that writes. The panel displays this session's
-// own workers at this project and can open a worker's native tab. It cannot
-// assign, stop, review, approve or message anyone.
+// Window half of the OpenCrew panel: a live view of the routed session's crew
+// with the actions a manager takes on it.
 //
-// OpenCrew 0.4 views: Attention (default) and Active assignments read
-// crewWorkPage, Runs reads crewRunPage, and Workers keeps the legacy roster
-// (crewState) with its search and retired filter. Each view pages through its
-// own cursor stack, resets it on any session, server, location or view change,
-// and drops replies that belong to an older request. The only navigation is
-// opening the native tab of a worker id the server returned for this project.
-// Admission is only admission to a work queue, never execution, and a ready run
-// is only ready for a decision, never accepted work or human approval.
+// Live without polling the model: the panel reads one crewOverview snapshot,
+// then refetches only when the server emits its changed event (a mailbox
+// write from any OpenCode window, a worker turn starting or ending, or a panel
+// action). A slow safety refresh covers a dropped event connection. None of
+// this runs a model turn or costs tokens.
+//
+// It follows the routed session: switching to another session tab reloads the
+// panel for that session at once and drops any reply that belongs to the old
+// one. All record text is assigned through textContent; nothing is parsed as
+// markup. Actions go through crewAct, which runs the manager's own OpenCrew
+// tools as that manager with all of their checks.
 
 const PLUGIN_ID = 'opencrew.crew-panel';
 const ANY_OBJECT = { type: 'object' };
-const PAGE_LIMIT = 25;
+const VIEWS = ['crew', 'runs'];
 const RUN_LIMIT = 10;
-const VIEWS = ['attention', 'active', 'runs', 'workers'];
+const DEBOUNCE_MS = 150;
+const SAFETY_REFRESH_MS = 30_000;
+const WATCH_MS = 1_000;
+const CLOCK_MS = 15_000;
 
 // Must stay identical to DEFINITION in crew-panel.js.
 const DEFINITION = {
@@ -66,8 +69,54 @@ const DEFINITION = {
       },
       output: ANY_OBJECT,
     },
+    crewOverview: {
+      input: {
+        type: 'object',
+        properties: {
+          manager: { type: 'string', minLength: 4, maxLength: 128 },
+          retired: { type: 'boolean' },
+        },
+        required: ['manager'],
+        additionalProperties: false,
+      },
+      output: ANY_OBJECT,
+    },
+    crewAct: {
+      input: {
+        type: 'object',
+        properties: {
+          manager: { type: 'string', minLength: 4, maxLength: 128 },
+          action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire'] },
+          requestID: { type: 'string', minLength: 8, maxLength: 80 },
+          worker: { type: 'string', minLength: 1, maxLength: 128 },
+          name: { type: 'string', maxLength: 100 },
+          role: { type: 'string', maxLength: 500 },
+          text: { type: 'string', maxLength: 20000 },
+          model: { type: 'string', maxLength: 200 },
+          assignmentID: { type: 'string', minLength: 1, maxLength: 200 },
+          attemptID: { type: 'string', minLength: 1, maxLength: 200 },
+          reason: { type: 'string', maxLength: 2000 },
+          decision: { type: 'string', enum: ['accepted', 'changes_requested'] },
+        },
+        required: ['manager', 'action', 'requestID'],
+        additionalProperties: false,
+      },
+      output: ANY_OBJECT,
+    },
   },
-  events: {},
+  events: {
+    changed: {
+      schema: {
+        type: 'object',
+        properties: {
+          reason: { type: 'string', maxLength: 40 },
+          at: { type: 'number' },
+        },
+        required: ['reason', 'at'],
+        additionalProperties: false,
+      },
+    },
+  },
 };
 
 function sdk() {
@@ -80,242 +129,198 @@ function sdk() {
   throw new Error('No window SDK exposing Plugin and Panel was provided');
 }
 
+// Solid is shared with plugin windows by the desktop app. When it is there,
+// an effect follows the routed session the moment it changes; without it a
+// one-second local check does the same job.
+function optionalSolid() {
+  try {
+    const solid = require('solid-js');
+    return solid && typeof solid.createEffect === 'function' ? solid : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// ---- DOM helpers ---------------------------------------------------------
+
 function h(tag, props, children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props || {})) {
+    if (value === undefined || value === null || value === false) continue;
     if (key === 'text') el.textContent = String(value);
+    else if (key === 'cls') el.setAttribute('class', String(value));
     else if (key.startsWith('on')) el.addEventListener(key.slice(2).toLowerCase(), value);
     else el.setAttribute(key, String(value));
   }
-  for (const child of children || []) el.appendChild(child);
+  for (const child of children || []) if (child) el.appendChild(child);
   return el;
-}
-
-const MONO = 'font-family:monospace;font-size:12px;';
-const BUTTON = 'font-family:monospace;font-size:12px;border:1px solid #888;border-radius:4px;padding:3px 8px;margin:2px 2px 2px 0;cursor:pointer;background:transparent;color:inherit';
-const SELECTED_BUTTON = BUTTON + ';font-weight:600;background:color-mix(in srgb,currentColor 12%,transparent)';
-const DISABLED_BUTTON = BUTTON + ';opacity:.48;cursor:default';
-const INPUT = 'font-family:monospace;font-size:12px;border:1px solid #888;border-radius:4px;padding:3px 6px;margin:2px 4px 2px 0;background:transparent;color:inherit';
-const MUTED = MONO + 'color:#666;';
-const CELL = 'padding:2px 10px 2px 0;vertical-align:top;overflow-wrap:anywhere';
-const CELL_NOWRAP = 'padding:2px 10px 2px 0;vertical-align:top;white-space:nowrap';
-const CARD = 'box-sizing:border-box;min-width:0;padding:10px 12px;border:1px solid #8886;border-radius:8px;overflow-wrap:anywhere';
-const CARD_HEAD = 'display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;min-width:0';
-const LABEL = 'margin:0;font-size:13px;line-height:1.35;font-weight:600';
-const SMALL = 'font-size:12px;line-height:1.5';
-
-const text = (value) => (value === null || value === undefined ? '-' : String(value));
-
-function when(value) {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    try { return new Date(value).toISOString(); } catch { return 'unknown'; }
-  }
-  if (typeof value === 'string' && value) return value;
-  return '-';
-}
-
-function modelCell(model) {
-  if (!model?.providerID || !model.id) return 'unknown';
-  const marker = { session: 'session pin', agent: 'agent default', project: 'project default' }[model.source];
-  return marker ? `${model.id} (${marker})` : model.id;
-}
-
-function effortCell(model) {
-  return model?.effort || '-';
-}
-
-function assignmentCell(assignment) {
-  if (!assignment) return 'none';
-  if (assignment.unavailable) return 'unavailable';
-  return `${text(assignment.id)} [${text(assignment.state)}]`;
-}
-
-function workCell(assignment) {
-  if (!assignment || assignment.unavailable) return '-';
-  return text(assignment.workState);
-}
-
-function admissionCell(assignment) {
-  if (!assignment || assignment.unavailable) return '-';
-  return text(assignment.admissionState);
-}
-
-// Attention reasons are shown as plain readable labels. An unknown value from
-// a newer server is rendered verbatim as inert text, never reinterpreted.
-const REASON_LABELS = {
-  failed_delivery: 'failed delivery',
-  blocked: 'blocked',
-  changes_requested: 'changes requested',
-  awaiting_review: 'awaiting review (not accepted work)',
-  unconfirmed_delivery: 'unconfirmed delivery (missing or unverified admission record)',
-};
-
-function reasonCell(reason) {
-  if (reason === null || reason === undefined) return '-';
-  return Object.hasOwn(REASON_LABELS, reason) ? REASON_LABELS[reason] : (typeof reason === 'string' && reason ? reason : '-');
-}
-
-// A run's attention or ready state is a display label only. Ready is never
-// presented as accepted work or human approval; every other state is shown
-// verbatim, and nothing is ever displayed as completed unless the server
-// literally returned that state.
-function runStatusCell(status) {
-  if (status === 'attention') return 'ATTENTION';
-  if (status === 'ready_for_decision') return 'ready for decision (not accepted work, not human approval)';
-  return text(status);
 }
 
 function clear(el) {
   while (el.children && el.children.length) el.removeChild(el.children[0]);
 }
 
-function setDisabled(button, disabled) {
-  button.setAttribute('style', disabled ? DISABLED_BUTTON : BUTTON);
-  if (disabled) button.setAttribute('disabled', 'disabled');
-  else if (typeof button.removeAttribute === 'function') button.removeAttribute('disabled');
+function setDisabled(el, disabled) {
+  if (disabled) el.setAttribute('disabled', 'disabled');
+  else if (typeof el.removeAttribute === 'function') el.removeAttribute('disabled');
 }
 
-function table(rows) {
-  const headers = ['Worker', 'Session', 'State', 'Background model', 'Background effort', 'Assignment', 'Work', 'Admission', 'Updated', 'Open'];
-  const head = h('tr', {}, headers.map((label) => h('th', {
-    scope: 'col', style: 'text-align:left;padding:2px 10px 2px 0;white-space:nowrap', text: label,
-  })));
-  const body = rows.map((row) => h('tr', { 'data-crew-worker': row.sessionID }, [
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top;overflow-wrap:anywhere', text: `${row.name}${row.retired ? ' (retired)' : ''}` }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top;overflow-wrap:anywhere', text: row.sessionID }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top', text: row.state }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top;overflow-wrap:anywhere', title: row.model?.providerID ?? '', text: modelCell(row.model) }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top', text: effortCell(row.model) }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top;overflow-wrap:anywhere', text: assignmentCell(row.assignment) }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top', text: workCell(row.assignment) }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top', text: admissionCell(row.assignment) }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top;white-space:nowrap', text: when(row.assignment && row.assignment.updated) }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top' }, [row.open]),
-  ]));
-  return h('table', { style: MONO + 'width:100%;border-collapse:collapse' }, [head, ...body]);
+const text = (value) => (value === null || value === undefined ? '-' : String(value));
+
+function ago(ms, now) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
+  const d = Math.max(0, now - ms);
+  if (d < 45_000) return 'just now';
+  if (d < 3_600_000) return `${Math.max(1, Math.round(d / 60_000))}m ago`;
+  if (d < 86_400_000) return `${Math.round(d / 3_600_000)}h ago`;
+  return `${Math.round(d / 86_400_000)}d ago`;
 }
 
-const WORK_GROUPS = [
-  { id: 'review', title: 'Needs review', reasons: ['awaiting_review'] },
-  { id: 'blocked', title: 'Blocked or delivery issues', reasons: ['blocked', 'failed_delivery', 'unconfirmed_delivery'] },
-  { id: 'follow-up', title: 'Follow-up', reasons: [] },
-];
-const WORK_ACTION = {
-  awaiting_review: ['Review the submission', 'Submitted does not mean accepted.'],
-  blocked: ['Check the blocker', 'The worker reported a blocker.'],
-  failed_delivery: ['Check failed delivery', 'Delivery is marked failed. Check before retrying.'],
-  unconfirmed_delivery: ['Verify delivery', 'Check what reached the worker before resending.'],
-  changes_requested: ['Follow up on changes', 'Changes were requested on this assignment.'],
+function span(ms, now) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '';
+  const d = Math.max(0, now - ms);
+  if (d < 60_000) return '<1m';
+  if (d < 3_600_000) return `${Math.round(d / 60_000)}m`;
+  if (d < 86_400_000) return `${Math.round(d / 3_600_000)}h`;
+  return `${Math.round(d / 86_400_000)}d`;
+}
+
+function capitalize(value) {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+}
+
+function newRequestID() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return `ui_${crypto.randomUUID().replace(/-/g, '')}`;
+  } catch (error) { /* fall through */ }
+  return `ui_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function sameDirectory(a, b) {
+  const norm = (value) => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return norm(a) === norm(b);
+}
+
+// ---- styles ----------------------------------------------------------------
+
+const CSS = `
+.ocw{--oc-line:color-mix(in srgb,currentColor 14%,transparent);--oc-soft:color-mix(in srgb,currentColor 6%,transparent);--oc-mute:color-mix(in srgb,currentColor 62%,transparent);
+  --oc-green:#2f9e5f;--oc-amber:#c98a12;--oc-red:#d0453f;--oc-blue:#3b7ddd;--oc-gray:color-mix(in srgb,currentColor 45%,transparent);
+  font-size:13px;line-height:1.45;padding:12px 12px 20px;display:grid;gap:10px;min-width:0;box-sizing:border-box}
+.ocw *{box-sizing:border-box}
+.ocw button,.ocw input,.ocw textarea,.ocw select{font:inherit;color:inherit}
+.ocw-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.ocw-title{font-size:14px;font-weight:650;margin:0;letter-spacing:.01em}
+.ocw-live{display:flex;align-items:center;gap:6px;color:var(--oc-mute);font-size:12px;white-space:nowrap}
+.ocw-dot{width:8px;height:8px;border-radius:50%;background:var(--oc-gray);flex:none;display:inline-block}
+.ocw-dot[data-tone=green]{background:var(--oc-green);box-shadow:0 0 0 3px color-mix(in srgb,var(--oc-green) 22%,transparent)}
+.ocw-dot[data-tone=amber]{background:var(--oc-amber)}.ocw-dot[data-tone=red]{background:var(--oc-red)}.ocw-dot[data-tone=blue]{background:var(--oc-blue)}
+.ocw-tabs{display:flex;gap:2px;border-bottom:1px solid var(--oc-line)}
+.ocw-tab{background:none;border:0;border-bottom:2px solid transparent;padding:5px 10px 6px;cursor:pointer;color:var(--oc-mute);font-weight:550}
+.ocw-tab[aria-pressed=true]{color:inherit;border-bottom-color:currentColor}
+.ocw-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ocw-chips{display:flex;gap:6px;flex-wrap:wrap}
+.ocw-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;background:var(--oc-soft);font-size:12px;white-space:nowrap}
+.ocw-chip[data-tone=amber]{background:color-mix(in srgb,var(--oc-amber) 18%,transparent)}
+.ocw-btn{border:1px solid var(--oc-line);background:var(--oc-soft);border-radius:6px;padding:3px 10px;cursor:pointer;white-space:nowrap}
+.ocw-btn:hover{background:color-mix(in srgb,currentColor 11%,transparent)}
+.ocw-btn:focus-visible,.ocw-tab:focus-visible,.ocw-icon:focus-visible{outline:2px solid var(--oc-blue);outline-offset:1px}
+.ocw-btn[disabled]{opacity:.5;cursor:default}
+.ocw-btn[data-kind=primary]{background:var(--oc-blue);border-color:var(--oc-blue);color:#fff}
+.ocw-btn[data-kind=danger]{color:var(--oc-red);border-color:color-mix(in srgb,var(--oc-red) 45%,transparent);background:transparent}
+.ocw-btn[data-kind=ghost]{background:transparent;border-color:transparent;color:var(--oc-mute)}
+.ocw-icon{background:none;border:0;padding:2px 4px;border-radius:4px;cursor:pointer;color:var(--oc-mute);font-size:14px;line-height:1}
+.ocw-icon:hover{background:var(--oc-soft);color:inherit}
+.ocw-notice{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:7px;font-size:12px;overflow-wrap:anywhere}
+.ocw-notice[data-tone=ok]{background:color-mix(in srgb,var(--oc-green) 14%,transparent)}
+.ocw-notice[data-tone=error]{background:color-mix(in srgb,var(--oc-red) 14%,transparent)}
+.ocw-section{display:grid;gap:8px;min-width:0}
+.ocw-section-title{margin:6px 0 0;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--oc-mute)}
+.ocw-card{border:1px solid var(--oc-line);border-radius:9px;padding:10px 11px;display:grid;gap:7px;min-width:0;overflow-wrap:anywhere}
+.ocw-card[data-needs]{border-left:3px solid var(--oc-amber)}
+.ocw-card[data-needs=review]{border-left-color:var(--oc-blue)}
+.ocw-card[data-needs=delivery]{border-left-color:var(--oc-red)}
+.ocw-card[data-retired]{opacity:.65}
+.ocw-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.ocw-name{display:flex;align-items:center;gap:7px;font-weight:650;min-width:0}
+.ocw-name>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ocw-state{font-size:12px;color:var(--oc-mute);white-space:nowrap}
+.ocw-role{font-size:12px;color:var(--oc-mute);margin-top:-4px}
+.ocw-task{background:var(--oc-soft);border-radius:7px;padding:7px 9px;display:grid;gap:3px}
+.ocw-badge{display:inline-block;font-size:11px;font-weight:650;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);width:fit-content}
+.ocw-badge[data-tone=green]{background:color-mix(in srgb,var(--oc-green) 20%,transparent)}
+.ocw-badge[data-tone=amber]{background:color-mix(in srgb,var(--oc-amber) 22%,transparent)}
+.ocw-badge[data-tone=red]{background:color-mix(in srgb,var(--oc-red) 20%,transparent)}
+.ocw-badge[data-tone=blue]{background:color-mix(in srgb,var(--oc-blue) 20%,transparent)}
+.ocw-summary{font-weight:550}
+.ocw-meta{font-size:12px;color:var(--oc-mute)}
+.ocw-warn{font-size:12px;color:var(--oc-amber);font-weight:550}
+.ocw-reply{border-left:2px solid var(--oc-line);padding:1px 0 1px 9px;font-size:12px}
+.ocw-reply>div:first-child{color:var(--oc-mute)}
+.ocw-actions{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.ocw-more{position:relative}
+.ocw-more>summary{list-style:none;cursor:pointer;color:var(--oc-mute);padding:3px 8px;border-radius:6px}
+.ocw-more>summary::-webkit-details-marker{display:none}
+.ocw-more>summary:hover{background:var(--oc-soft);color:inherit}
+.ocw-more[open]>div{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.ocw-form{display:grid;gap:6px;border:1px solid var(--oc-line);border-radius:8px;padding:9px;background:var(--oc-soft)}
+.ocw-form label{display:grid;gap:3px;font-size:12px;color:var(--oc-mute)}
+.ocw-form input,.ocw-form textarea,.ocw-form select{border:1px solid var(--oc-line);border-radius:6px;padding:5px 7px;background:transparent;width:100%;min-width:0}
+.ocw-form textarea{min-height:72px;resize:vertical}
+.ocw-form-title{font-weight:650;font-size:12px}
+.ocw-empty{color:var(--oc-mute);text-align:center;padding:18px 8px;border:1px dashed var(--oc-line);border-radius:9px;display:grid;gap:8px;justify-items:center}
+.ocw-notes{font-size:12px;color:var(--oc-mute)}
+.ocw-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--oc-mute)}
+.ocw-foot label{display:flex;align-items:center;gap:5px;cursor:pointer}
+.ocw-ids{font-family:ui-monospace,monospace;font-size:11px;color:var(--oc-mute);user-select:text}
+.ocw-run{border:1px solid var(--oc-line);border-radius:9px;padding:10px 11px;display:grid;gap:6px;overflow-x:auto}
+.ocw-run table{border-collapse:collapse;font-size:12px;width:100%}
+.ocw-run th{text-align:left;color:var(--oc-mute);font-weight:550;padding:2px 8px 2px 0;white-space:nowrap}
+.ocw-run td{padding:2px 8px 2px 0;vertical-align:top;overflow-wrap:anywhere}
+@media (prefers-reduced-motion:no-preference){.ocw-card{transition:border-color .2s}}
+`;
+
+// ---- labels --------------------------------------------------------------
+
+const STATE_LABELS = { running: 'Working', idle: 'Idle', archived: 'Archived', unknown: 'Unknown' };
+const STATE_TONES = { running: 'green', idle: 'gray', archived: 'gray', unknown: 'gray' };
+
+// What a task is doing, in words. An unknown phase from a newer server is
+// shown as "Check status", never guessed.
+const PHASES = {
+  queued: ['Waiting to be delivered', 'gray'],
+  delivered: ['Delivered, not started yet', 'gray'],
+  working: ['In progress', 'green'],
+  review: ['Ready for your review', 'blue'],
+  blocked: ['Blocked', 'amber'],
+  changes: ['Changes requested', 'amber'],
+  stalled: ['Stalled', 'amber'],
+  undelivered: ['Could not be delivered', 'red'],
+  done: ['Done', 'green'],
+  closed: ['Closed', 'gray'],
 };
-const ASSIGNMENT_LABELS = {
-  open: 'Assigned', picked_up: 'Picked up', blocked: 'Blocked',
-  submitted: 'Submitted', changes_requested: 'Changes requested',
+const NEEDS_HINTS = {
+  review: 'Read the report, then accept it or ask for changes.',
+  blocked: 'The worker is stuck. Retry with clearer instructions, hand it to someone else, or close it.',
+  changes: 'Send the worker a new attempt with what should change, or hand it off.',
+  stalled: 'Retry, hand it off, close it, or keep waiting.',
+  delivery: 'The task never reached the worker. Hand it off or close it.',
 };
+const REPLY_LABELS = { submitted: 'Report', blocked: 'Blocker', picked_up: 'Note' };
 
-function workCard(row, makeOpen) {
-  const action = Object.hasOwn(WORK_ACTION, row.reason) && WORK_ACTION[row.reason];
-  const assignment = Object.hasOwn(ASSIGNMENT_LABELS, row.assignmentState) ? ASSIGNMENT_LABELS[row.assignmentState] : 'Check status';
-  const waiting = row.assignmentState === 'open' && (row.admissionState === 'pending' ? ['Waiting for delivery', '']
-    : row.admissionState === 'admitted' ? ['Waiting for pickup', 'The worker has not acknowledged this assignment.'] : null);
-  const [headline, hint] = action || (row.reason ? ['Check status', 'See the recorded reason below.'] : waiting || [assignment, '']);
-  // Delivery and worker reports are separate. A delivery concern can sort
-  // the row without burying the recorded work state or implying verification.
-  const deliveryIssue = row.reason === 'failed_delivery' || row.reason === 'unconfirmed_delivery';
-  const recordedWork = !deliveryIssue ? null
-    : row.workState === 'submitted' ? 'The current attempt is marked submitted.'
-    : row.workState === 'blocked' ? 'The current attempt is marked blocked.'
-    : row.assignmentState === 'blocked' && !row.workState ? 'Assignment marked blocked; the current attempt state is unknown.'
-    : row.assignmentState === 'submitted' && !row.workState ? 'Assignment marked submitted; the current attempt state is unknown.'
-    : null;
-  const details = [
-    ['Assignment ID', text(row.assignmentID)], ['Attempt ID', text(row.attemptID)],
-    ['Worker session', text(row.workerID)], ['Worker state', text(row.workerState)],
-    ['Assignment state', text(row.assignmentState)], ['Work state', text(row.workState)],
-    ['Admission', text(row.admissionState)], ['Updated', when(row.updatedAt)], ['Reason', reasonCell(row.reason)],
-  ];
-  const list = details.flatMap(([label, value]) => [
-    h('dt', { style: 'font-weight:600;margin-top:4px', text: label }),
-    h('dd', { style: MONO + 'margin:0;overflow-wrap:anywhere;user-select:text', text: value }),
-  ]);
-  return h('article', { 'data-crew-assignment': text(row.assignmentID), 'data-crew-worker': text(row.workerID), style: CARD }, [
-    h('div', { style: CARD_HEAD }, [
-      h('h4', { style: LABEL, text: headline }),
-      h('span', { style: SMALL, text: text(row.workerName) }),
-    ]),
-    ...(hint ? [h('p', { style: SMALL + 'margin:4px 0 0', text: hint })] : []),
-    ...(recordedWork ? [h('p', { style: SMALL + 'margin:4px 0 0', text: recordedWork })] : []),
-    ...((row.reason === 'awaiting_review' || row.workState === 'submitted') && row.assignmentID
-      ? [h('p', { style: SMALL + 'margin:4px 0 0', text: 'Use the assignment ID below in the manager chat to read the report.' })] : []),
-    h('div', { style: 'margin-top:6px;display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap' }, [makeOpen(row)]),
-    h('details', { 'data-crew-assignment-details': '', style: SMALL + 'margin-top:4px' }, [
-      h('summary', { style: 'cursor:pointer;width:fit-content', text: 'Assignment details' }),
-      h('dl', { style: 'margin:4px 0' }, list),
-    ]),
-  ]);
+function phaseOf(task) {
+  if (!task) return null;
+  return Object.hasOwn(PHASES, task.phase) ? PHASES[task.phase] : ['Check status', 'gray'];
 }
 
-// Group this page only. Preserve the server's immutable cursor order within
-// a group; do not claim a page count is the whole queue or make a second RPC.
-function workCards(rows, makeOpen, view) {
-  const groups = view === 'attention' ? WORK_GROUPS : [{ id: 'active', title: 'Active assignments' }];
-  const buckets = new Map(groups.map(group => [group.id, []]));
-  for (const row of rows) {
-    const group = view === 'attention' ? groups.find(g => g.reasons.includes(row.reason))?.id ?? 'follow-up' : 'active';
-    buckets.get(group).push(row);
-  }
-  return h('div', { style: 'display:grid;gap:12px;min-width:0' }, groups.flatMap(({ id, title }) => {
-    const entries = buckets.get(id);
-    if (!entries.length) return [];
-    return [h('section', { 'data-crew-work-group': id, style: 'display:grid;gap:6px;min-width:0' }, [
-      h('h3', { style: LABEL, text: `${title} (${entries.length})` }),
-      ...entries.map(row => workCard(row, makeOpen)),
-    ])];
-  }));
-}
-
-// One run and its current slots. Step states are the run's last observation,
-// never live execution, and are rendered verbatim.
-function stepTable(steps, makeOpen) {
-  const headers = ['Phase', 'Slot', 'Worker', 'Output', 'Generation', 'State', 'Assignment', 'Attempt', 'Work', 'Admission', 'Updated', 'Open'];
-  const head = h('tr', {}, headers.map((label) => h('th', {
-    scope: 'col', style: 'text-align:left;padding:2px 10px 2px 0;white-space:nowrap', text: label,
-  })));
-  const body = steps.map((step) => h('tr', { 'data-crew-worker': typeof step.worker === 'string' ? step.worker : '' }, [
-    h('td', { style: CELL, text: text(step.phase) }),
-    h('td', { style: CELL, text: text(step.slot) }),
-    h('td', { style: CELL, text: text(step.worker) }),
-    h('td', { style: CELL, text: text(step.output) }),
-    h('td', { style: CELL, text: text(step.generation) }),
-    h('td', { style: CELL, text: text(step.state) }),
-    h('td', { style: CELL, text: text(step.assignmentID) }),
-    h('td', { style: CELL, text: text(step.attemptID) }),
-    h('td', { style: CELL, text: text(step.workState) }),
-    h('td', { style: CELL, text: text(step.admissionState) }),
-    h('td', { style: CELL_NOWRAP, text: when(step.updatedAt) }),
-    h('td', { style: 'padding:2px 10px 2px 0;vertical-align:top' }, [makeOpen(step.worker)]),
-  ]));
-  return h('table', { style: MONO + 'width:100%;border-collapse:collapse' }, [head, ...body]);
-}
-
-function runCard(run, makeOpen) {
-  const steps = Array.isArray(run.steps) ? run.steps : [];
-  const children = [
-    h('div', { style: MONO + 'font-weight:bold', text: `run ${text(run.runID)} [${runStatusCell(run.status)}]` }),
-    h('div', { style: MUTED, text: `created ${when(run.createdAt)} / updated ${when(run.updatedAt)}` }),
-  ];
-  // A run whose steps are not visible (for example an attention run with an
-  // out-of-scope worker) shows the run id and no worker ids at all.
-  children.push(steps.length
-    ? stepTable(steps, makeOpen)
-    : h('div', { style: MUTED, text: 'No current steps are visible for this run.' }));
-  return h('div', { 'data-crew-run': text(run.runID), style: 'margin:0 0 12px 0' }, children);
-}
+// ---- plugin ----------------------------------------------------------------
 
 const gui = sdk();
 
 module.exports.default = gui.Plugin.define({
   setup(ctx) {
     const tab = { id: 'main', title: 'OpenCrew', closable: 'compact' };
+    const solid = optionalSolid();
 
     ctx.add(gui.Panel, {
       id: 'main',
@@ -323,301 +328,650 @@ module.exports.default = gui.Plugin.define({
       list: (input) => (input.open.includes('main') ? [tab] : []),
       render: (props) => {
         // Read the routed session where it is used: after a session switch the
-        // same render receives the next session, and Refresh follows it.
+        // same render receives the next session in place.
         const currentScope = () => {
           const session = props.session;
           const manager = typeof session?.id === 'string' ? session.id : '';
           const server = session?.server;
           const serverID = typeof server?.id === 'string' ? server.id : '';
-          const directory = typeof session?.location?.directory === 'string' ? session.location.directory : '';
+          const directory = typeof session?.location?.directory === 'string' ? session.location.directory
+            : typeof session?.directory === 'string' ? session.directory : '';
           return { manager, server, serverID, directory, key: JSON.stringify([serverID, manager, directory]) };
         };
 
-        let view = 'attention';
-        let cursors = [null];
-        let pageIndex = 0;
-        let nextCursor = null;
-        let loadedScope = '';
-        let busy = false;
-        let requestSeq = 0;
-        // The query and retired filter actually applied to the current cursor
-        // stack in the workers roster. Typing alone does not change it; Search,
-        // Enter, Refresh or the checkbox change does, and always restarts from
-        // page one. The other views never send a query.
-        const applied = { q: '', all: false };
-
-        const status = h('div', { 'data-crew-status': 'idle', style: MONO, text: 'loading attention ...' });
-        const notes = h('div', { 'data-crew-notes': 'none', style: MUTED });
-        const tableHost = h('div', { 'data-crew-rows': 'empty', style: 'margin:8px 0' });
-        const search = h('input', {
-          type: 'search', 'aria-label': 'Search workers by name or session id', placeholder: 'name or session id',
-          'data-crew-search': 'input', style: INPUT + 'width:220px',
-        });
-        const includeRetired = h('input', {
-          type: 'checkbox', 'aria-label': 'Include retired workers', 'data-crew-all': 'input',
-          onchange: () => refilter(),
-        });
-        const searchButton = h('button', { type: 'button', style: BUTTON, text: 'Search', 'data-crew-action': 'search', onclick: () => refilter() });
-        const refreshButton = h('button', { type: 'button', style: BUTTON, text: 'Refresh', 'data-crew-action': 'refresh', onclick: () => refilter() });
-        const prevButton = h('button', { type: 'button', style: BUTTON, text: 'Previous', 'data-crew-action': 'previous', onclick: () => { if (pageIndex > 0) { pageIndex -= 1; void load(); } } });
-        const nextButton = h('button', { type: 'button', style: BUTTON, text: 'Next', 'data-crew-action': 'next', onclick: () => { if (nextCursor) { cursors[pageIndex + 1] = nextCursor; pageIndex += 1; void load(); } } });
-        const pageLabel = h('span', { 'data-crew-page': '1', style: MONO, text: 'Page 1' });
-
-        const VIEW_TITLES = { attention: 'Attention', active: 'Active assignments', runs: 'Runs', workers: 'Workers (roster)' };
-        const VIEW_HINTS = {
-          attention: 'This page separates review, blockers and follow-up. Admission is only admission to a work queue, not execution. Read reports in the manager chat.',
-          active: 'Active assignments (open, picked up, blocked, submitted, changes requested) in this project. Admission is only admission to a work queue, not execution. Read reports in the manager chat.',
-          runs: "Runs recorded by the run controller. Step states are the run's last observation, not live execution. Ready for decision is not accepted work or human approval.",
-          workers: 'Your workers in this project only. Model and effort describe background assignments. The prompt box in a worker tab can use a different selection. This panel is read-only.',
+        const state = {
+          view: 'crew',
+          scopeKey: '',
+          overview: null,          // last ok crewOverview reply for scopeKey
+          runs: null,              // last ok crewRunPage reply for scopeKey
+          runCursor: null,
+          retired: false,
+          seq: 0,
+          busy: false,
+          dirty: false,
+          lastLoad: 0,
+          lastEvent: 0,
+          live: 'connecting',      // connecting | live | polling | offline
+          notice: null,            // { tone, text }
+          form: null,              // { kind, worker?, requestID, values }
+          pending: false,
+          disposed: false,
         };
 
-        const subtitle = h('div', { style: MUTED, text: VIEW_HINTS.attention });
-        const viewButtons = new Map(VIEWS.map((name) => [name, h('button', {
-          type: 'button',
-          style: BUTTON,
-          text: VIEW_TITLES[name],
-          'data-crew-view': name,
-          'aria-pressed': name === view ? 'true' : 'false',
-          onclick: () => switchView(name),
+        const style = h('style', { text: CSS });
+        const liveDot = h('span', { cls: 'ocw-dot', 'data-tone': 'gray' });
+        const liveText = h('span', { text: 'Connecting' });
+        const refreshButton = h('button', { type: 'button', cls: 'ocw-icon', title: 'Refresh now', 'aria-label': 'Refresh now', 'data-crew-action': 'refresh', text: '⟳', onclick: () => requestLoad('manual') });
+        const status = h('div', { 'data-crew-status': 'idle', cls: 'ocw-notes', text: '' });
+        const noticeHost = h('div', {});
+        const body = h('div', { cls: 'ocw-section', 'data-crew-rows': 'empty' });
+        const notes = h('div', { cls: 'ocw-notes', 'data-crew-notes': 'none' });
+        const tabs = new Map(VIEWS.map((name) => [name, h('button', {
+          type: 'button', cls: 'ocw-tab', 'data-crew-view': name, 'aria-pressed': name === state.view ? 'true' : 'false',
+          text: name === 'crew' ? 'Crew' : 'Runs', onclick: () => switchView(name),
         })]));
-        const workerControls = h('div', { 'data-crew-controls': 'hidden', style: 'display:none' }, [
-          search, searchButton,
-          h('label', { style: MONO }, [includeRetired, h('span', { text: ' include retired' })]),
+
+        const root = h('div', { cls: 'ocw', 'data-crew-panel': 'rendered', 'data-crew-current-view': state.view }, [
+          style,
+          h('div', { cls: 'ocw-head' }, [
+            h('h2', { cls: 'ocw-title', text: 'OpenCrew' }),
+            h('div', { cls: 'ocw-live', 'data-crew-live': 'indicator' }, [liveDot, liveText, refreshButton]),
+          ]),
+          h('div', { cls: 'ocw-tabs', role: 'tablist' }, VIEWS.map((name) => tabs.get(name))),
+          noticeHost, status, body, notes,
         ]);
 
-        const root = h('div', { 'data-crew-panel': 'rendered', 'data-crew-current-view': 'attention', style: 'padding:12px' }, [
-          h('div', { style: MONO + 'font-weight:bold;font-size:14px', text: 'OpenCrew (read-only)' }),
-          subtitle,
-          h('div', { style: 'margin:8px 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px' },
-            [...VIEWS.map((name) => viewButtons.get(name)), refreshButton]),
-          workerControls,
-          status, notes, tableHost,
-          h('div', { style: 'margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px' }, [prevButton, nextButton, pageLabel]),
-        ]);
+        // ---- live connection -------------------------------------------------
 
-        function applyViewChrome() {
-          for (const name of VIEWS) {
-            const selected = name === view;
-            const button = viewButtons.get(name);
-            button.setAttribute('aria-pressed', selected ? 'true' : 'false');
-            button.setAttribute('style', selected ? SELECTED_BUTTON : BUTTON);
+        let subscription = null;   // { client, off }
+        let debounceTimer = null;
+        const timers = [];
+        const every = (ms, fn) => {
+          const id = setInterval(fn, ms);
+          if (id && typeof id.unref === 'function') id.unref();
+          timers.push(id);
+        };
+
+        function setLive(mode) {
+          state.live = mode;
+          const tone = { live: 'green', polling: 'amber', offline: 'red', connecting: 'gray' }[mode] || 'gray';
+          liveDot.setAttribute('data-tone', tone);
+          liveDot.setAttribute('title', {
+            live: 'Live: updates arrive as they happen',
+            polling: 'Live updates unavailable; refreshing every 30 seconds',
+            offline: 'Cannot reach OpenCode; retrying',
+            connecting: 'Connecting',
+          }[mode] || '');
+          renderClock();
+        }
+
+        function renderClock() {
+          const now = Date.now();
+          if (state.live === 'offline') liveText.textContent = 'Offline';
+          else if (state.live === 'connecting') liveText.textContent = 'Connecting';
+          else if (state.held) liveText.textContent = 'Paused while you type';
+          else if (!state.lastLoad) liveText.textContent = state.live === 'live' ? 'Live' : 'Auto-refresh';
+          else liveText.textContent = `${state.live === 'live' ? 'Live' : 'Auto-refresh'} · ${ago(state.lastLoad, now)}`;
+          root.setAttribute('data-crew-live', state.live);
+        }
+
+        function unsubscribe() {
+          if (!subscription) return;
+          try { subscription.off?.(); } catch (error) { /* already closed */ }
+          subscription = null;
+        }
+
+        function onChanged(event) {
+          if (state.disposed) return;
+          const scope = currentScope();
+          const where = event && event.location && event.location.directory;
+          // External clients receive every location's events; keep this one.
+          if (where && scope.directory && !sameDirectory(where, scope.directory)) return;
+          state.lastEvent = Date.now();
+          if (state.live !== 'live') setLive('live');
+          requestLoad('event');
+        }
+
+        function subscribe(scope) {
+          const client = scope.server && scope.server.client;
+          if (subscription && subscription.client === client) return;
+          unsubscribe();
+          if (!client || typeof client.rpc !== 'function') return;
+          let off = null;
+          try {
+            const events = client.rpc(DEFINITION).events;
+            if (events && typeof events.on === 'function') off = events.on('changed', onChanged);
+          } catch (error) {
+            off = null;
           }
-          const roster = view === 'workers';
-          workerControls.setAttribute('style', roster ? 'margin:8px 0' : 'display:none');
-          workerControls.setAttribute('data-crew-controls', roster ? 'workers' : 'hidden');
-          subtitle.textContent = VIEW_HINTS[view] ?? '';
-          root.setAttribute('data-crew-current-view', view);
+          subscription = { client, off: typeof off === 'function' ? off : null };
+          setLive(subscription.off ? 'live' : 'polling');
         }
 
-        function resetPage() {
-          cursors = [null];
-          pageIndex = 0;
-          nextCursor = null;
+        // ---- loading -----------------------------------------------------------
+
+        function requestLoad(reason) {
+          if (state.disposed) return;
+          if (reason === 'manual' || reason === 'scope') { if (debounceTimer) clearTimeout(debounceTimer); debounceTimer = null; void load(); return; }
+          if (debounceTimer) return;
+          debounceTimer = setTimeout(() => { debounceTimer = null; void load(); }, DEBOUNCE_MS);
+          if (debounceTimer && typeof debounceTimer.unref === 'function') debounceTimer.unref();
         }
 
-        // Search and the retired filter belong to the workers roster only. In
-        // the other views the shared Refresh control just restarts the current
-        // view from page one; a typed roster query is never sent with them.
-        function refilter() {
-          if (view !== 'workers') {
-            resetPage();
-            void load();
+        function checkScope() {
+          if (state.disposed) return;
+          const scope = currentScope();
+          if (scope.key !== state.scopeKey) {
+            state.scopeKey = scope.key;
+            state.overview = null;
+            state.runs = null;
+            state.runCursor = null;
+            state.form = null;
+            state.notice = null;
+            subscribe(scope);
+            draw();
+            requestLoad('scope');
             return;
           }
-          applied.q = search.value.trim();
-          applied.all = includeRetired.checked === true;
-          resetPage();
-          clear(tableHost);
-          tableHost.setAttribute('data-crew-rows', 'empty');
-          void load();
-        }
-
-        // A changed view starts a fresh page traversal and removes the rows
-        // that belonged to the previous one, so a stale reply can never be
-        // mistaken for a result of the new view.
-        function switchView(name) {
-          if (!VIEWS.includes(name)) return;
-          view = name;
-          resetPage();
-          clear(tableHost);
-          tableHost.setAttribute('data-crew-rows', 'empty');
-          applyViewChrome();
-          void load();
-        }
-
-        function setButtons() {
-          setDisabled(prevButton, busy || pageIndex === 0);
-          setDisabled(nextButton, busy || !nextCursor);
-          setDisabled(searchButton, busy);
-          setDisabled(refreshButton, busy);
-          pageLabel.textContent = `Page ${pageIndex + 1}`;
-          pageLabel.setAttribute('data-crew-page', String(pageIndex + 1));
-        }
-
-        function showFailure(message) {
-          nextCursor = null;
-          status.setAttribute('data-crew-status', 'failed');
-          status.textContent = `RPC FAILED: ${message}`;
-          clear(tableHost);
-          tableHost.setAttribute('data-crew-rows', 'empty');
-        }
-
-        function openWorker(sessionID, scope) {
-          if (typeof sessionID !== 'string' || !sessionID) { status.textContent = 'No worker session to open.'; return; }
-          if (currentScope().key !== scope.key) { void load(); return; }
-          try {
-            ctx.tabs.open({ server: scope.serverID, id: sessionID }, { focus: true });
-          } catch (error) {
-            status.textContent = `Cannot open that worker: ${error && error.message ? error.message : String(error)}`;
-          }
-        }
-
-        // Navigation only, to a worker id the server returned as verified in
-        // this manager's project. The scope capture makes a button from an old
-        // server or location unusable after a session switch.
-        const openButton = (workerID, workerName, scope, label = 'Open') => h('button', {
-          type: 'button', style: BUTTON,
-          text: label,
-          'aria-label': `Open worker ${text(workerName)} (${text(workerID)})`,
-          'data-crew-open': typeof workerID === 'string' && workerID ? workerID : '',
-          onclick: () => openWorker(workerID, scope),
-        });
-
-        function pageSummary(entries, cursor, scopeText) {
-          if (view === 'workers') {
-            return entries.length === 0
-              ? (cursor ? 'No workers matched on this page; more rows may match.' : 'No workers matched in this view.')
-              : `${entries.length} worker(s) shown. Scope: ${text(scopeText)}.`;
-          }
-          if (entries.length === 0) {
-            // An empty page with a continuation is not a negative result.
-            if (cursor) return `No ${view === 'runs' ? 'runs' : 'assignments'} matched on this page; more may match.`;
-            if (view === 'attention') return 'No assignments need attention in this view.';
-            if (view === 'active') return 'No active assignments in this view.';
-            return 'No runs are visible in this view.';
-          }
-          if (view === 'attention') return `${entries.length} assignment(s) need attention on this page.`;
-          return `${entries.length} ${view === 'runs' ? 'run' : 'active assignment'}(s) shown.`;
+          subscribe(scope);
         }
 
         async function load() {
-          const seq = ++requestSeq;
+          if (state.disposed) return;
+          if (state.busy) { state.dirty = true; return; }
           const scope = currentScope();
-          const { manager, server, serverID, directory } = scope;
-          if (scope.key !== loadedScope) {
-            loadedScope = scope.key;
-            applied.q = '';
-            applied.all = includeRetired.checked === true;
-            resetPage();
-            if (search.value) search.value = '';
-            clear(tableHost);
-            tableHost.setAttribute('data-crew-rows', 'empty');
-          }
-          if (!manager || !serverID || !directory.trim()) {
-            busy = false;
+          if (scope.key !== state.scopeKey) { checkScope(); return; }
+          if (!scope.manager || !scope.serverID || !scope.directory.trim()) {
             status.setAttribute('data-crew-status', 'idle');
-            status.textContent = !manager ? 'No session is routed in this tab.'
-              : !serverID ? 'The routed session has no server. Refresh after it connects.'
-              : 'The session location is not available yet. Refresh after the session loads.';
-            clear(tableHost);
-            tableHost.setAttribute('data-crew-rows', 'empty');
-            setButtons();
+            draw();
             return;
           }
-
-          busy = true;
-          setButtons();
+          const client = scope.server && scope.server.client;
+          if (!client || typeof client.rpc !== 'function') {
+            status.setAttribute('data-crew-status', 'failed');
+            setLive('offline');
+            draw();
+            return;
+          }
+          const seq = ++state.seq;
+          state.busy = true;
           status.setAttribute('data-crew-status', 'loading');
-          status.textContent = `loading ${view} ...`;
-          notes.textContent = '';
-          notes.setAttribute('data-crew-notes', 'none');
           try {
-            const cursor = cursors[pageIndex];
-            let methodName;
-            let input;
-            if (view === 'workers') {
-              // Use the applied filter, never the live input: a typed query
-              // that was not submitted must not be paired with a cursor.
-              methodName = 'crewState';
-              const q = applied.q;
-              const all = applied.all;
-              input = {
-                manager,
-                limit: PAGE_LIMIT,
-                ...(q ? { q } : {}),
-                ...(cursor ? { cursor } : {}),
-                ...(all ? { all: true } : {}),
-              };
-            } else if (view === 'runs') {
-              methodName = 'crewRunPage';
-              input = { manager, limit: RUN_LIMIT, ...(cursor ? { cursor } : {}) };
-            } else {
-              methodName = 'crewWorkPage';
-              input = { manager, view, limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) };
-            }
-            // The renderer-global client has no location for this tab. Use
-            // the routed session's server and the SDK's per-call location;
-            // the request body is still only the read-only selection above.
-            const client = server.client;
-            if (typeof client?.rpc !== 'function') throw new Error('The routed session server has no plugin RPC client.');
-            const result = await client.rpc(DEFINITION)[methodName](input, { location: { directory } });
-            // A newer load (view, search, filter, page or session change)
-            // owns the panel now. Drop this reply instead of overwriting
-            // newer state.
-            if (seq !== requestSeq) return;
-            if (currentScope().key !== scope.key) { void load(); return; }
-            if (!result || result.status !== 'ok') {
-              showFailure(`${text(result && result.status)}: ${text(result && result.reason)}`);
-              return;
-            }
-            const entries = view === 'runs'
-              ? (Array.isArray(result.runs) ? result.runs : [])
-              : view === 'workers'
-                ? (Array.isArray(result.workers) ? result.workers : [])
-                : (Array.isArray(result.rows) ? result.rows : []);
-            nextCursor = typeof result.nextCursor === 'string' && result.nextCursor ? result.nextCursor : null;
-            status.setAttribute('data-crew-status', 'ok');
-            status.textContent = pageSummary(entries, nextCursor, result.scope);
-            const notesList = Array.isArray(result.notes) ? result.notes.filter(note => typeof note === 'string' && note) : [];
-            notes.textContent = notesList.join(' | ');
-            notes.setAttribute('data-crew-notes', notesList.length ? 'present' : 'none');
-            clear(tableHost);
-            tableHost.setAttribute('data-crew-rows', entries.length ? 'present' : 'empty');
-            if (view === 'workers') {
-              if (entries.length) {
-                tableHost.appendChild(table(entries.map((row) => ({
-                  ...row,
-                  open: openButton(row.sessionID, row.name, scope),
-                }))));
-              }
-            } else if (view === 'runs') {
-              for (const run of entries) {
-                tableHost.appendChild(runCard(run, (workerID) => openButton(workerID, workerID, scope)));
-              }
-            } else if (entries.length) {
-              tableHost.appendChild(workCards(entries, row => openButton(row.workerID, row.workerName, scope, 'Open worker'), view));
-            }
+            // The renderer-global client has no location for this tab: use
+            // the routed session's server with the SDK's per-call location.
+            const rpc = client.rpc(DEFINITION);
+            const options = { location: { directory: scope.directory } };
+            const view = state.view;
+            const result = view === 'runs'
+              ? await rpc.crewRunPage({ manager: scope.manager, limit: RUN_LIMIT, ...(state.runCursor ? { cursor: state.runCursor } : {}) }, options)
+              : await rpc.crewOverview({ manager: scope.manager, ...(state.retired ? { retired: true } : {}) }, options);
+            // A newer load or another session owns the panel now.
+            if (seq !== state.seq || currentScope().key !== scope.key || state.disposed) return;
+            if (view === 'runs') state.runs = result; else state.overview = result;
+            state.lastLoad = Date.now();
+            status.setAttribute('data-crew-status', result && result.status === 'ok' ? 'ok' : 'failed');
+            if (state.live === 'offline' || state.live === 'connecting') setLive(subscription && subscription.off ? 'live' : 'polling');
           } catch (error) {
-            if (seq !== requestSeq) return;
-            if (currentScope().key !== scope.key) { void load(); return; }
-            const detail = error && error.type ? `${error.type}: ${text(error && error.message)}` : text(error && error.message ? error.message : error);
-            showFailure(detail);
+            if (seq !== state.seq || currentScope().key !== scope.key || state.disposed) return;
+            const detail = error && error.type ? `${error.type}: ${text(error.message)}` : text(error && error.message ? error.message : error);
+            if (state.view === 'runs') state.runs = { status: 'error', reason: detail }; else state.overview = { status: 'error', reason: detail };
+            status.setAttribute('data-crew-status', 'failed');
+            setLive('offline');
           } finally {
-            if (seq === requestSeq) {
-              busy = false;
-              setButtons();
-            }
+            if (seq === state.seq) state.busy = false;
+            // A redraw would take the focus and caret away from someone typing
+            // in a form. Hold it until the form closes; the clock still moves.
+            if (!state.disposed) { if (state.form && !state.pending) { state.held = true; renderClock(); } else draw(); }
+            if (state.dirty && !state.busy) { state.dirty = false; requestLoad('event'); }
           }
         }
 
-        if (typeof search.addEventListener === 'function') {
-          search.addEventListener('keydown', (event) => {
-            if (event && event.key === 'Enter') refilter();
+        // ---- actions -------------------------------------------------------
+
+        async function act(input, done) {
+          const scope = currentScope();
+          const client = scope.server && scope.server.client;
+          if (!scope.manager || !client || typeof client.rpc !== 'function' || state.pending) return;
+          state.pending = true;
+          draw();
+          let result;
+          try {
+            result = await client.rpc(DEFINITION).crewAct({ manager: scope.manager, ...input }, { location: { directory: scope.directory } });
+          } catch (error) {
+            result = { status: 'error', message: error && error.message ? String(error.message) : 'The request failed.' };
+          }
+          state.pending = false;
+          if (currentScope().key !== scope.key || state.disposed) return;
+          const ok = result && result.status === 'ok';
+          const said = ok && typeof result.summary === 'string' && result.summary ? result.summary : result && (result.message || result.reason);
+          state.notice = { tone: ok ? 'ok' : 'error', text: capitalize(text(said)) };
+          if (ok) {
+            state.form = null;
+            if (typeof done === 'function') done();
+          }
+          draw();
+          requestLoad('manual');
+        }
+
+        function openForm(kind, worker) {
+          state.form = { kind, worker: worker || null, requestID: newRequestID(), values: {} };
+          state.notice = null;
+          draw();
+        }
+
+        function closeForm() {
+          state.form = null;
+          draw();
+        }
+
+        function openWorker(sessionID) {
+          const scope = currentScope();
+          if (typeof sessionID !== 'string' || !sessionID) return;
+          try {
+            ctx.tabs.open({ server: scope.serverID, id: sessionID }, { focus: true });
+          } catch (error) {
+            state.notice = { tone: 'error', text: `Cannot open that worker: ${error && error.message ? error.message : String(error)}` };
+            draw();
+          }
+        }
+
+        // ---- drawing -------------------------------------------------------
+
+        function button(label, onclick, kind, extra) {
+          return h('button', { type: 'button', cls: 'ocw-btn', 'data-kind': kind || null, text: label, onclick, ...(extra || {}) });
+        }
+
+        // A form field keeps its typed value across redraws (live updates can
+        // redraw while the person is typing).
+        function field(form, key, label, { multiline = false, placeholder = '', required = false, options = null } = {}) {
+          let input;
+          if (options) {
+            input = h('select', { 'data-crew-field': key, 'aria-label': label }, options.map(([value, name]) => {
+              const option = h('option', { value, text: name });
+              if (form.values[key] === value) option.setAttribute('selected', 'selected');
+              return option;
+            }));
+            if (form.values[key] === undefined && options.length) form.values[key] = options[0][0];
+            input.addEventListener('change', () => { form.values[key] = input.value; });
+          } else {
+            input = h(multiline ? 'textarea' : 'input', {
+              'data-crew-field': key, 'aria-label': label, placeholder, ...(multiline ? {} : { type: 'text' }),
+              ...(required ? { 'aria-required': 'true' } : {}),
+            });
+            input.value = form.values[key] || '';
+            input.addEventListener('input', () => { form.values[key] = input.value; });
+          }
+          return h('label', {}, [h('span', { text: required ? label : `${label} (optional)` }), input]);
+        }
+
+        function formFrame(title, fields, submitLabel, submit, kind) {
+          const go = button(state.pending ? 'Working…' : submitLabel, submit, kind || 'primary', { 'data-crew-submit': state.form.kind });
+          setDisabled(go, state.pending);
+          return h('div', { cls: 'ocw-form', 'data-crew-form': state.form.kind }, [
+            h('div', { cls: 'ocw-form-title', text: title }),
+            ...fields,
+            h('div', { cls: 'ocw-actions' }, [go, button('Cancel', closeForm, 'ghost')]),
+          ]);
+        }
+
+        const val = (key) => String((state.form && state.form.values[key]) || '').trim();
+        // True when every listed field has text; otherwise says which is missing.
+        const filled = (...pairs) => {
+          const missing = pairs.filter(([key]) => !val(key)).map(([, label]) => label);
+          if (!missing.length) return true;
+          state.notice = { tone: 'error', text: `Fill in ${missing.join(' and ')} first.` };
+          draw();
+          return false;
+        };
+
+        function hireForm() {
+          const form = state.form;
+          return formFrame('Hire a worker', [
+            field(form, 'name', 'Name', { placeholder: 'researcher', required: true }),
+            field(form, 'role', 'Role', { placeholder: 'What this worker is good at' }),
+            field(form, 'text', 'First instructions', { multiline: true, required: true, placeholder: 'What should it do first?' }),
+            field(form, 'model', 'Model', { placeholder: 'provider/model, or leave empty for the default' }),
+          ], 'Hire', () => {
+            if (!filled(['name', 'the name'], ['text', 'the first instructions'])) return;
+            void act({ action: 'hire', requestID: form.requestID, name: val('name'), text: val('text'),
+              ...(val('role') ? { role: val('role') } : {}), ...(val('model') ? { model: val('model') } : {}) });
           });
         }
 
-        applyViewChrome();
-        void load();
+        function workerForm(worker, others) {
+          const form = state.form;
+          const task = worker.task || {};
+          switch (form.kind) {
+            case 'assign':
+              return formFrame(`Assign a task to ${worker.name}`, [
+                field(form, 'text', 'Task', { multiline: true, required: true, placeholder: 'What should it do? Say what “done” looks like.' }),
+              ], 'Assign', () => {
+                if (!filled(['text', 'the task'])) return;
+                void act({ action: 'assign', requestID: form.requestID, worker: worker.sessionID, text: val('text') });
+              });
+            case 'retry':
+              return formFrame(`New attempt for ${worker.name}`, [
+                field(form, 'text', 'Updated instructions', { multiline: true, required: true, placeholder: 'Restate the task with what was missing.' }),
+              ], 'Send new attempt', () => {
+                if (!filled(['text', 'the updated instructions'])) return;
+                void act({ action: 'retry', requestID: form.requestID, worker: worker.sessionID, attemptID: task.attemptID, text: val('text') });
+              });
+            case 'handoff':
+              if (!others.length) {
+                return formFrame('Hand this task to another worker', [
+                  h('div', { cls: 'ocw-meta', text: 'There is no other active worker. Hire one first.' }),
+                ], 'Hand off', () => {});
+              }
+              return formFrame('Hand this task to another worker', [
+                field(form, 'to', 'Give it to', { required: true, options: others.map((other) => [other.sessionID, `${other.name} · ${STATE_LABELS[other.state] || other.state}`]) }),
+                field(form, 'text', 'Task', { multiline: true, required: true, placeholder: 'The task as the new worker should read it.' }),
+                field(form, 'reason', 'Why hand it off', { required: true, placeholder: `${worker.name} is stuck` }),
+              ], 'Hand off', () => {
+                if (!filled(['to', 'who gets it'], ['text', 'the task'], ['reason', 'the reason'])) return;
+                void act({ action: 'handoff', requestID: form.requestID, worker: val('to'), attemptID: task.attemptID, text: val('text'), reason: val('reason') });
+              });
+            case 'changes':
+              return formFrame('Ask for changes', [
+                field(form, 'text', 'What should change', { multiline: true, required: true }),
+              ], 'Request changes', () => {
+                if (!filled(['text', 'what should change'])) return;
+                void act({ action: 'review', requestID: form.requestID, assignmentID: task.assignmentID, attemptID: task.attemptID, decision: 'changes_requested', text: val('text') });
+              });
+            case 'close':
+              return formFrame('Close this task without finishing it?', [
+                field(form, 'text', 'Note'),
+              ], 'Close task', () => {
+                void act({ action: 'close', requestID: form.requestID, assignmentID: task.assignmentID, attemptID: task.attemptID, ...(val('text') ? { text: val('text') } : {}) });
+              }, 'danger');
+            case 'stop':
+              return formFrame(`Stop ${worker.name}'s current turn?`, [
+                h('div', { cls: 'ocw-meta', text: 'This interrupts the model turn. It does not undo work already done or stop programs it started.' }),
+              ], 'Stop', () => void act({ action: 'stop', requestID: form.requestID, worker: worker.sessionID }), 'danger');
+            case 'fire':
+              return formFrame(`Fire ${worker.name}?`, [
+                h('div', { cls: 'ocw-meta', text: 'It leaves your crew and gets no new work. The session and its transcript are kept.' }),
+              ], 'Fire', () => void act({ action: 'fire', requestID: form.requestID, worker: worker.sessionID }), 'danger');
+            default:
+              return null;
+          }
+        }
+
+        function taskBlock(worker, now) {
+          const task = worker.task;
+          if (!task) {
+            return h('div', { cls: 'ocw-meta', text: worker.retired ? 'Fired.' : 'No task yet.' });
+          }
+          const [label, tone] = phaseOf(task);
+          const lines = [
+            h('div', { cls: 'ocw-row' }, [
+              h('span', { cls: 'ocw-badge', 'data-tone': tone, 'data-crew-phase': text(task.phase), text: label }),
+              h('span', { cls: 'ocw-meta', text: ago(task.updatedAt, now) }),
+            ]),
+            h('div', { cls: 'ocw-summary', 'data-crew-task': text(task.assignmentID), text: task.summary || '(no task text)' }),
+          ];
+          if (task.phase === 'stalled') {
+            lines.push(h('div', { cls: 'ocw-warn', text: `No report after a reminder${task.stalledAt ? ` · flagged ${ago(task.stalledAt, now)}` : ''}.` }));
+          } else if (task.nudgedAt) {
+            lines.push(h('div', { cls: 'ocw-meta', text: `Went quiet without reporting; reminded ${ago(task.nudgedAt, now)}.` }));
+          } else if (task.phase === 'working' && worker.state === 'idle' && worker.idleSince) {
+            lines.push(h('div', { cls: 'ocw-meta', text: `Idle for ${span(worker.idleSince, now)} with this task open.` }));
+          }
+          if (task.needs && NEEDS_HINTS[task.needs]) lines.push(h('div', { cls: 'ocw-meta', text: NEEDS_HINTS[task.needs] }));
+          lines.push(h('div', { cls: 'ocw-ids', text: `${text(task.assignmentID)}${task.revision > 1 ? ` · attempt ${task.revision}` : ''}` }));
+          return h('div', { cls: 'ocw-task' }, lines);
+        }
+
+        function replyBlock(worker, now) {
+          const reply = worker.reply;
+          if (!reply) return null;
+          const label = reply.kind === 'report' ? (REPLY_LABELS[reply.state] || 'Report') : 'Message';
+          return h('div', { cls: 'ocw-reply', 'data-crew-reply': reply.kind }, [
+            h('div', { text: `${label} · ${ago(reply.at, now)}` }),
+            h('div', { text: reply.excerpt }),
+          ]);
+        }
+
+        function modelLine(model) {
+          if (!model || !model.id) return null;
+          const source = { session: 'pinned', agent: 'agent default', project: 'project default' }[model.source];
+          return h('div', { cls: 'ocw-meta', text: `Model ${model.id}${model.effort ? ` · ${model.effort}` : ''}${source ? ` (${source})` : ''}` });
+        }
+
+        function workerCard(worker, others, actionsOn, now) {
+          const task = worker.task;
+          const stateLabel = STATE_LABELS[worker.state] || 'Unknown';
+          const since = worker.state === 'running' ? worker.busySince : worker.state === 'idle' ? worker.idleSince : null;
+          const card = h('article', {
+            cls: 'ocw-card', 'data-crew-worker': worker.sessionID,
+            'data-needs': task && task.needs ? task.needs : null, 'data-retired': worker.retired ? 'true' : null,
+          }, [
+            h('div', { cls: 'ocw-row' }, [
+              h('div', { cls: 'ocw-name' }, [
+                h('span', { cls: 'ocw-dot', 'data-tone': STATE_TONES[worker.state] || 'gray' }),
+                h('span', { text: worker.name, title: worker.sessionID }),
+              ]),
+              h('span', { cls: 'ocw-state', 'data-crew-state': text(worker.state), text: `${worker.retired ? 'Fired · ' : ''}${stateLabel}${since ? ` ${span(since, now)}` : ''}` }),
+            ]),
+            worker.role ? h('div', { cls: 'ocw-role', text: worker.role }) : null,
+            taskBlock(worker, now),
+            replyBlock(worker, now),
+            modelLine(worker.model),
+          ]);
+
+          const formHere = state.form && state.form.worker === worker.sessionID ? workerForm(worker, others) : null;
+          const buttons = [];
+          const more = [];
+          if (actionsOn && !worker.retired) {
+            if (task && task.canReview) {
+              buttons.push(button('Accept', () => {
+                void act({ action: 'review', requestID: newRequestID(), assignmentID: task.assignmentID, attemptID: task.attemptID, decision: 'accepted' });
+              }, 'primary', { 'data-crew-act': 'accept' }));
+              buttons.push(button('Ask for changes', () => openForm('changes', worker.sessionID), null, { 'data-crew-act': 'changes' }));
+            }
+            if (task && task.canRetry) buttons.push(button('Retry', () => openForm('retry', worker.sessionID), task.needs ? 'primary' : null, { 'data-crew-act': 'retry' }));
+            if (task && task.canHandOff) buttons.push(button('Reassign', () => openForm('handoff', worker.sessionID), null, { 'data-crew-act': 'handoff' }));
+            // Assign is the main action only for a worker with nothing open.
+            const free = !task || task.phase === 'done' || task.phase === 'closed';
+            const assign = button(free ? 'Assign' : 'Assign another task', () => openForm('assign', worker.sessionID), free ? 'primary' : null, { 'data-crew-act': 'assign' });
+            if (free) buttons.push(assign); else more.push(assign);
+            if (worker.state === 'running') buttons.push(button('Stop', () => openForm('stop', worker.sessionID), 'danger', { 'data-crew-act': 'stop' }));
+            if (task && task.canClose) more.push(button('Close task', () => openForm('close', worker.sessionID), null, { 'data-crew-act': 'close' }));
+            more.push(button('Fire', () => openForm('fire', worker.sessionID), 'danger', { 'data-crew-act': 'fire' }));
+          }
+          buttons.push(button('Open', () => openWorker(worker.sessionID), 'ghost', { 'data-crew-open': worker.sessionID, 'aria-label': `Open worker ${worker.name}` }));
+          if (formHere) {
+            card.appendChild(formHere);
+          } else {
+            const row = h('div', { cls: 'ocw-actions' }, buttons);
+            if (more.length) {
+              row.appendChild(h('details', { cls: 'ocw-more' }, [
+                h('summary', { text: 'More', 'aria-label': `More actions for ${worker.name}` }),
+                h('div', {}, more),
+              ]));
+            }
+            card.appendChild(row);
+          }
+          return card;
+        }
+
+        function drawNotice() {
+          clear(noticeHost);
+          if (!state.notice) return;
+          noticeHost.appendChild(h('div', { cls: 'ocw-notice', 'data-tone': state.notice.tone, 'data-crew-notice': state.notice.tone, role: 'status' }, [
+            h('span', { text: state.notice.text }),
+            h('button', { type: 'button', cls: 'ocw-icon', 'aria-label': 'Dismiss', text: '×', onclick: () => { state.notice = null; draw(); } }),
+          ]));
+        }
+
+        function drawEmpty(message, extra) {
+          body.appendChild(h('div', { cls: 'ocw-empty' }, [h('div', { text: message }), ...(extra || [])]));
+        }
+
+        function drawCrew() {
+          const scope = currentScope();
+          const result = state.overview;
+          const now = Date.now();
+          if (!scope.manager) { drawEmpty('Open a session to see its crew.'); return; }
+          if (!scope.serverID || !scope.directory.trim()) { drawEmpty('Waiting for this session to finish loading.'); return; }
+          if (!result) { drawEmpty('Loading the crew…'); return; }
+          if (result.status === 'unavailable') { drawEmpty("This session's crew is not visible from this window."); return; }
+          if (result.status !== 'ok') {
+            drawEmpty(`Could not load the crew: ${text(result.reason || result.message)}`, [button('Try again', () => requestLoad('manual'))]);
+            return;
+          }
+          const workers = Array.isArray(result.workers) ? result.workers : [];
+          const actionsOn = result.actions === true;
+          const counts = result.counts || {};
+          const chips = [
+            h('span', { cls: 'ocw-chip', 'data-crew-count': 'running' }, [h('span', { cls: 'ocw-dot', 'data-tone': 'green' }), h('span', { text: `${counts.running || 0} working` })]),
+            h('span', { cls: 'ocw-chip', 'data-crew-count': 'idle', text: `${counts.idle || 0} idle` }),
+          ];
+          if (counts.needsYou) chips.push(h('span', { cls: 'ocw-chip', 'data-tone': 'amber', 'data-crew-count': 'needs', text: `${counts.needsYou} need${counts.needsYou === 1 ? 's' : ''} you` }));
+          const hire = actionsOn ? button('+ Hire', () => openForm('hire'), 'primary', { 'data-crew-act': 'hire' }) : null;
+          body.appendChild(h('div', { cls: 'ocw-bar' }, [h('div', { cls: 'ocw-chips' }, chips), hire]));
+          if (state.form && state.form.kind === 'hire') body.appendChild(hireForm());
+
+          const active = workers.filter((worker) => !worker.retired);
+          if (!workers.length) {
+            drawEmpty(actionsOn ? 'No workers yet. Hire one to get started.' : 'No workers yet. Ask the manager session to hire one.',
+              actionsOn && !(state.form && state.form.kind === 'hire') ? [button('Hire a worker', () => openForm('hire'), 'primary')] : []);
+          }
+          const needs = workers.filter((worker) => worker.task && worker.task.needs && !worker.retired);
+          const rest = workers.filter((worker) => !needs.includes(worker));
+          const section = (title, list, id) => {
+            if (!list.length) return;
+            body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': id }, [
+              h('h3', { cls: 'ocw-section-title', text: `${title} (${list.length})` }),
+              ...list.map((worker) => workerCard(worker, active.filter((other) => other.sessionID !== worker.sessionID), actionsOn, now)),
+            ]));
+          };
+          section('Needs you', needs, 'needs');
+          section(needs.length ? 'Rest of the crew' : 'Crew', rest, 'crew');
+
+          const toggle = h('input', { type: 'checkbox', 'data-crew-all': 'input', 'aria-label': 'Show fired workers' });
+          toggle.checked = state.retired;
+          toggle.addEventListener('change', () => { state.retired = toggle.checked === true; requestLoad('manual'); });
+          body.appendChild(h('div', { cls: 'ocw-foot' }, [
+            h('label', {}, [toggle, h('span', { text: `Show fired workers${counts.retired ? ` (${counts.retired})` : ''}` })]),
+            h('span', { text: actionsOn ? '' : 'Read-only: panel actions are off.' }),
+          ]));
+          body.setAttribute('data-crew-rows', workers.length ? 'present' : 'empty');
+          const list = Array.isArray(result.notes) ? result.notes.filter((note) => typeof note === 'string' && note) : [];
+          notes.textContent = list.join(' ');
+          notes.setAttribute('data-crew-notes', list.length ? 'present' : 'none');
+        }
+
+        // ---- runs view (run controller, unchanged semantics) ----------------
+
+        function runStatusLabel(value) {
+          if (value === 'attention') return 'Needs attention';
+          if (value === 'ready_for_decision') return 'Ready for decision (not accepted work)';
+          return text(value);
+        }
+
+        function runCard(run) {
+          const steps = Array.isArray(run.steps) ? run.steps : [];
+          const now = Date.now();
+          const headers = ['Phase', 'Slot', 'Worker', 'State', 'Work', 'Updated', ''];
+          const table = h('table', {}, [
+            h('tr', {}, headers.map((label) => h('th', { scope: 'col', text: label }))),
+            ...steps.map((step) => h('tr', { 'data-crew-worker': typeof step.worker === 'string' ? step.worker : '' }, [
+              h('td', { text: text(step.phase) }), h('td', { text: text(step.slot) }),
+              h('td', { cls: 'ocw-ids', text: text(step.worker) }), h('td', { text: text(step.state) }),
+              h('td', { text: text(step.workState) }), h('td', { text: ago(step.updatedAt, now) || '-' }),
+              h('td', {}, [typeof step.worker === 'string' && step.worker ? button('Open', () => openWorker(step.worker), 'ghost', { 'data-crew-open': step.worker }) : null]),
+            ])),
+          ]);
+          return h('div', { cls: 'ocw-run', 'data-crew-run': text(run.runID) }, [
+            h('div', { cls: 'ocw-row' }, [
+              h('span', { cls: 'ocw-ids', text: text(run.runID) }),
+              h('span', { cls: 'ocw-badge', 'data-tone': run.status === 'attention' ? 'amber' : 'gray', text: runStatusLabel(run.status) }),
+            ]),
+            steps.length ? table : h('div', { cls: 'ocw-meta', text: 'No current steps are visible for this run.' }),
+          ]);
+        }
+
+        function drawRuns() {
+          const scope = currentScope();
+          const result = state.runs;
+          if (!scope.manager) { drawEmpty('Open a session to see its runs.'); return; }
+          if (!result) { drawEmpty('Loading runs…'); return; }
+          if (result.status !== 'ok') { drawEmpty(`Runs are not available: ${text(result.reason || result.message)}`); return; }
+          const runs = Array.isArray(result.runs) ? result.runs : [];
+          if (!runs.length) drawEmpty('No runs yet. Runs appear when the manager starts a review run.');
+          for (const run of runs) body.appendChild(runCard(run));
+          if (typeof result.nextCursor === 'string' && result.nextCursor) {
+            body.appendChild(button('Older runs', () => { state.runCursor = result.nextCursor; requestLoad('manual'); }));
+          }
+          if (state.runCursor) body.appendChild(button('Newest runs', () => { state.runCursor = null; requestLoad('manual'); }, 'ghost'));
+          body.setAttribute('data-crew-rows', runs.length ? 'present' : 'empty');
+          const list = Array.isArray(result.notes) ? result.notes.filter((note) => typeof note === 'string' && note) : [];
+          notes.textContent = list.join(' ');
+          notes.setAttribute('data-crew-notes', list.length ? 'present' : 'none');
+        }
+
+        function draw() {
+          if (state.disposed) return;
+          state.held = false;
+          for (const name of VIEWS) tabs.get(name).setAttribute('aria-pressed', name === state.view ? 'true' : 'false');
+          root.setAttribute('data-crew-current-view', state.view);
+          drawNotice();
+          clear(body);
+          notes.textContent = '';
+          notes.setAttribute('data-crew-notes', 'none');
+          body.setAttribute('data-crew-rows', 'empty');
+          if (state.view === 'runs') drawRuns(); else drawCrew();
+          renderClock();
+        }
+
+        function switchView(name) {
+          if (!VIEWS.includes(name) || name === state.view) return;
+          state.view = name;
+          state.form = null;
+          state.seq += 1; // drop a reply that belongs to the other view
+          state.busy = false;
+          draw();
+          requestLoad('manual');
+        }
+
+        // ---- lifetime -----------------------------------------------------
+
+        let seenConnected = false;
+        function dispose() {
+          if (state.disposed) return;
+          state.disposed = true;
+          unsubscribe();
+          if (debounceTimer) clearTimeout(debounceTimer);
+          for (const id of timers) clearInterval(id);
+        }
+
+        every(WATCH_MS, () => {
+          if (root.isConnected === true) seenConnected = true;
+          else if (root.isConnected === false && seenConnected) { dispose(); return; }
+          checkScope();
+        });
+        every(SAFETY_REFRESH_MS, () => {
+          const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+          if (!hidden && Date.now() - state.lastLoad >= SAFETY_REFRESH_MS - 1000) requestLoad('safety');
+        });
+        every(CLOCK_MS, () => { if (!state.busy) renderClock(); });
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', () => {
+            if (!state.disposed && document.visibilityState === 'visible') requestLoad('event');
+          });
+        }
+        if (ctx.signal && typeof ctx.signal.addEventListener === 'function') ctx.signal.addEventListener('abort', dispose, { once: true });
+        if (solid) {
+          try {
+            solid.createEffect(() => {
+              void currentScope().key; // tracks props.session
+              Promise.resolve().then(checkScope);
+            });
+            if (typeof solid.onCleanup === 'function') solid.onCleanup(dispose);
+          } catch (error) { /* the one-second check still follows the session */ }
+        }
+
+        checkScope();
         return root;
       },
     });
@@ -626,7 +980,7 @@ module.exports.default = gui.Plugin.define({
       const session = ctx.sessions.current();
       if (session) ctx.layout.open(`${ctx.id}:main`, session);
     };
-    ctx.add(gui.Command, { id: 'open', title: 'OpenCrew: open panel', keywords: 'opencrew crew workers', run: openPanel });
+    ctx.add(gui.Command, { id: 'open', title: 'OpenCrew: open panel', keywords: 'opencrew crew workers hire assign', run: openPanel });
     ctx.add(gui.MenuItem, { menu: 'session.panel', id: 'open', title: 'OpenCrew', run: openPanel });
   },
 });

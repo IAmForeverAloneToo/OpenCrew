@@ -1,0 +1,119 @@
+# OpenCrew panel
+
+The OpenCrew panel is a side panel in OpenCode Desktop. Open it from the
+session's panel menu (**OpenCrew**) or the command palette (**OpenCrew: open
+panel**). It shows the crew of the session you are looking at and lets you act
+on it.
+
+## What it shows
+
+One card per worker the session manages in this project:
+
+- **Status**: Working (a model turn is running) or Idle, and for how long.
+- **Current task**: a one-line summary of the latest tracked assignment and
+  where it stands: waiting to be delivered, delivered but not started, in
+  progress, ready for your review, blocked, changes requested, stalled, could
+  not be delivered, done or closed.
+- **Stalls**: when the stall watch reminded a worker, or told the manager the
+  work stalled, the card says so and when.
+- **Latest reply**: the worker's most recent report or message to the manager,
+  shortened to one paragraph. Read the whole report in the manager chat.
+- **Model**: the model and effort the worker's background turns use.
+
+Workers that need you (a report to review, a blocker, a stall, a failed
+delivery or requested changes) are listed first under **Needs you**. Fired
+workers are hidden unless you tick **Show fired workers**.
+
+The **Runs** tab lists review runs recorded by the run controller.
+
+## What you can do
+
+| Button | What it does | Same as |
+| --- | --- | --- |
+| + Hire | Hires a worker with a name, an optional role and model, and its first instructions. | `opencrew_hire` |
+| Assign | Gives the worker a tracked task. | `opencrew_assign` |
+| Accept / Ask for changes | Reviews a submitted report. Asking for changes needs a note. | `opencrew_assignment` review |
+| Retry | Sends the same worker a new attempt of a blocked, stalled or changes-requested task. | `opencrew_assign` with `retry_of` |
+| Reassign | Hands a blocked, stalled or changes-requested task to another worker, with a reason. | `opencrew_assign` with `handoff_of` |
+| Close task | Closes the task without finishing it. | `opencrew_assignment` close |
+| Stop | Interrupts the worker's current model turn. Work already done and programs it started are not undone. | `opencrew_stop_worker` |
+| Fire | Retires the worker. Its session and transcript are kept. | `opencrew_fire` |
+| Open | Opens the worker's own session tab. | |
+
+Each button runs the same tool the manager session would call, as that
+manager, with all of the tool's checks: a manager can act only on its own
+workers in its own project. A panel action does not wake the manager or cost
+a model turn. Instead, OpenCrew adds a short note to the manager's session
+instructions ("The person acted on your crew from the OpenCrew panel...") so
+that its next turn knows what changed and does not redo it. A repeated click
+or a retried request reuses the same request ID, so it cannot create a second
+assignment.
+
+To make the panel read-only, set the plugin option `panelActions` to `false`:
+
+```jsonc
+{
+  "plugins": [{ "package": "opencrew", "options": { "panelActions": false } }],
+}
+```
+
+## How it stays live
+
+The panel does not poll a model and costs no tokens. It reads one snapshot
+(`crewOverview`) and refetches only when the plugin's `changed` event says
+something happened:
+
+- the mailbox changed, from this window or any other OpenCode window on the
+  same mailbox (checked once per delivery poll, `pollIntervalMs`, with SQLite's
+  `data_version`; no table is read),
+- a crew session started or finished a turn, or was archived (host session
+  events),
+- an action was taken from a panel.
+
+Events are coalesced to at most one every 250 ms, and the panel waits 150 ms
+before refetching, so a burst of changes costs one read. The event carries only
+a reason and a time. A 30-second safety refresh covers a dropped event
+connection. The dot next to **Live** turns amber when the host offers no event
+stream (the panel then refreshes every 30 seconds) and red when OpenCode cannot
+be reached.
+
+Switching to another session tab reloads the panel for that session at once.
+A reply that arrives late for the previous session is dropped. While you type
+in a form, updates are held so the text box keeps its focus; they show as soon
+as the form closes.
+
+## RPC contract
+
+`opencrew.crew-panel` keeps `crewState`, `crewWorkPage` and `crewRunPage`
+unchanged (see [run panel](opencrew-run-panel.md)) and adds:
+
+| Method | Input | Reply |
+| --- | --- | --- |
+| `crewOverview` | `{manager, retired?}` | `{status:"ok", actions, now, counts, workers, more, notes}` |
+| `crewAct` | `{manager, action, requestID, ...}` | `{status:"ok"|"error", action, message, summary?}` |
+
+A worker is `{sessionID, name, role, state, retired, hiredAt, busySince,
+idleSince, model, task, reply}`. `task` is `null` or `{assignmentID, attemptID,
+revision, status, workState, admission, phase, needs, summary, createdAt,
+updatedAt, admittedAt, nudgedAt, stalledAt, canRetry, canHandOff, canClose,
+canReview}`. `reply` is `null` or `{kind: "report"|"message", state, excerpt,
+at}`. Text fields are one line: `summary` at most 140 characters, `role` 120,
+`excerpt` 240.
+
+`crewAct` actions and their fields: `hire` (`name`, `text`, optional `role`,
+`model`), `assign` (`worker`, `text`), `retry` (`worker`, `attemptID`,
+`text`), `handoff` (`worker` = the new worker, `attemptID`, `text`, `reason`),
+`review` (`assignmentID`, `attemptID`, `decision` accepted or
+changes_requested, `text` required for changes), `close` (`assignmentID`,
+`attemptID`, optional `text`), `stop` and `fire` (`worker`). `worker` is
+always the exact session ID. `requestID` is 8 to 80 letters, digits, `-` or
+`_`, and becomes the tool call ID.
+
+The `changed` event's data is `{reason, at}`.
+
+The manager ID is checked the same way as the read methods: it must be a
+session at this plugin instance's location and project, otherwise the reply is
+`{status:"unavailable"}`. Plugin RPC carries no caller identity, so anyone who
+can call the local OpenCode server can call `crewAct` for a manager at this
+location, just as they could call the server's own session APIs. Set
+`panelActions: false` if that is not acceptable on a shared machine.

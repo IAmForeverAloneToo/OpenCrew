@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const version = '0.4.0-dev';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
-const CORE_MODULES = Object.freeze(`activation-permit activation-schema assignments crew-board crew-panel crew-runs delivery
+const CORE_MODULES = Object.freeze(`activation-permit activation-schema assignments crew-board crew-overview crew-panel crew-runs delivery
   hire-policy legacy-names manager-controls peer-text release-profile requests run-mode server stage-mailbox standalone-hire
   store-utils supervision-release-guard worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
 
