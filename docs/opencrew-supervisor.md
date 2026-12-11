@@ -83,9 +83,7 @@ and OpenCode link-handler target were unchanged, and all four owned test
 processes exited. No live supervisor ran. Screenshot and receipt:
 `%LOCALAPPDATA%/OpenCode/OpenCrew/development-proofs/supervision-stage-a4e735d5f98f-visual`.
 
-Next: design a separate release and recovery path with a real operator
-enrolment boundary. Do not copy these development files into the installed
-plugin. For 0.4.0 recovery, use the original qualified source instead of this
-development checkout. Its exact Windows checkout bytes and receipt are kept
-under `%LOCALAPPDATA%/OpenCode/OpenCrew/qualified/0.4.0-4c79161f6aa4`, in
-`recovery-source-74fd606d` and `activation-qualification.json` respectively.
+Next: design a release path with a real operator enrolment boundary. Do not
+copy these development files into the installed plugin. The signed-grant
+supervisor in `src/messaging/supervision/production-host.js` is not wired into
+any build since the 0.5 supervision-release package was retired.

@@ -62,10 +62,12 @@ if it stays quiet you get one `STALLED ASSIGNMENT` notice. Then retry it
 - `opencrew_send` is async mail. To answer an ask, use it with the exact
   `reply_to` ID.
 - `opencrew_ask`, `opencrew_converse` and `opencrew_broadcast`
-  wait inside one tool call, which costs no tokens while waiting. Use them for
-  short answers you need now. Answer a conversation with `opencrew_reply`
-  or `opencrew_final` and its `conversation_id`. If one times out, a later
-  answer still reaches you once as a message; don't ask again.
+  wait inside one tool call (2 minutes by default), which costs no tokens but
+  holds your turn. Use them for short answers you need now. With
+  `wait: false` they return at once and the answer comes back once as a
+  message. Answer a conversation with `opencrew_reply` or `opencrew_final`
+  and its `conversation_id`. If one times out, a later answer still reaches
+  you once as a message; don't ask again.
 - `opencrew_dispatch` sends a longer request to several sessions. You are
   woken with the answers when all are in. Recipients reply with
   `opencrew_answer`. `opencrew_collect` reads results on demand.

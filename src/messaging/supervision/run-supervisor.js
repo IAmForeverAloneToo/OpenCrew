@@ -25,7 +25,7 @@ function transact(db, mode, operation) {
     db.exec('COMMIT');
     return outcome;
   } catch (error) {
-    db.exec('ROLLBACK');
+    try { db.exec('ROLLBACK'); } catch { /* keep the original failure */ }
     throw error;
   }
 }

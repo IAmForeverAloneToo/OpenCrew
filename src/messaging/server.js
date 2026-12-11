@@ -2,10 +2,8 @@
 // v2 lane: setup(context) with context.tool.transform + context.session.*
 // v1 lane: inert (log only)
 // Storage: ~/.local/share/opencode/opencrew/{mailbox.db,opencrew.log}
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, appendFileSync, lstatSync, realpathSync, statSync, renameSync, readFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
-import { pathToFileURL } from 'node:url';
+import { existsSync, mkdirSync, appendFileSync, statSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import { homedir } from "node:os";
 import { ensureWaitsSchema, registerWait, clearWait, findWaitCycle, expireTransientState, pruneMailbox } from "./store-utils.js";
 import { DELIVERY_POLICY_VERSION, makeSyntheticDelivery, acceptedDeliveryText, deliveryModeForMail } from "./delivery.js";
@@ -13,18 +11,13 @@ import { createStandaloneWorker } from "./standalone-hire.js";
 import { closeRetiredWorkerAssignments, createAssignmentTools } from "./assignments.js";
 import { makeCrewRuns } from "./crew-runs.js";
 import { makeRunMode } from "./run-mode.js";
-import { ACTIVATION_PERMIT_MAX_BYTES, ACTIVATION_PERMIT_NAME, readActivationPermit } from "./activation-permit.js";
-import { assertActivationCatalog } from "./activation-schema.js";
-import { readActivationProfile, readReleaseProfile, readSupervisionCutoverProfile, readSupervisionReleaseProfile, verifyManifestFiles } from "./release-profile.js";
-import {
-  SUPERVISION_BASELINE_MANIFEST_SHA256, isSupervisionQualificationHome, readSupervisionCutoverPermit,
-} from "./supervision-release-guard.js";
+import { readReleaseProfile, verifyManifestFiles } from "./release-profile.js";
 import { isSupervisorStageDirectory, runStageMailboxAllowed } from "./stage-mailbox.js";
 import { createRequestTools } from "./requests.js";
 import { registerCrewPanel } from "./crew-panel.js";
 import { createOrganization } from "./organization.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
-import { LEGACY_LOG_NAMES, LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, LOG_NAMES, defaultDataDirName, readEnv } from './legacy-names.js';
+import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
 import { authorizeHire, readHireGrants, resolveHirePermissions } from './hire-policy.js';
 import { changeManagedWorkerModel, describeWorkerModel, getWorkerModelScope, makeWorkerModelView, parseWorkerModel, registerWorkerModelScope, selectWorkerModel } from "./worker-model.js";
 import {
@@ -60,11 +53,12 @@ const MAX_TEXT_CHARS = 100_000;
 const MAX_BROADCAST_TARGETS = 20;
 const MAX_BROADCAST_BODY_CHARS = 100_000;
 export const MAILBOX_SCHEMA_VERSION = 2;
-// Segments of the canonical default mailbox directory below homedir().
-const ACTIVATION_DATA_SEGMENTS = Object.freeze(['.local', 'share', 'opencode', defaultDataDirName(DATA_PARENT)]);
 const LOG_MAX_BYTES = 5_000_000;
-const ASK_DEFAULT_TIMEOUT_MS = 300_000;
-const ASK_MAX_TIMEOUT_MS = 600_000;
+// ask, converse and broadcast hold the caller's turn while they wait, so the
+// wait is short by default. wait:false returns at once and the answer comes
+// back once as a message, like a dispatch.
+const ASK_DEFAULT_TIMEOUT_MS = 120_000;
+const ASK_MAX_TIMEOUT_MS = 300_000;
 
 const POLLERS = (globalThis.__opencrewPollers ??= new Map());
 const MODEL_SCOPES = (globalThis.__opencrewModelScopes ??= new Map());
@@ -372,441 +366,6 @@ function isOpenCode2HostContext(context) {
   );
 }
 
-// ---------- activation runtime (0.4.0 activation-release packages) ----------
-
-// Refusal is total: no log write, no database open, no registration, no
-// migration, no creation and no repair. The message says what was refused.
-function refuseActivation(message) {
-  throw new Error(`OpenCrew activation refused startup: ${message} Nothing was migrated, created or repaired.`);
-}
-
-const activationPathKey = value => {
-  const normal = resolve(value);
-  return process.platform === 'win32' ? normal.toLowerCase() : normal;
-};
-
-function requirePlainDirectory(path, label, refuse = refuseActivation) {
-  const node = lstatSync(path, { throwIfNoEntry: false });
-  if (!node) return null;
-  if (!node.isDirectory() || node.isSymbolicLink() || activationPathKey(realpathSync(path)) !== activationPathKey(path)) {
-    refuse(`${label} ${path} is not a plain directory; links and aliases are refused.`);
-  }
-  return node;
-}
-
-function requirePlainFile(path, label, { optional = false } = {}, refuse = refuseActivation) {
-  const node = lstatSync(path, { throwIfNoEntry: false, bigint: true });
-  if (!node && optional) return null;
-  if (!node) refuse(`${label} ${path} is missing.`);
-  if (!node.isFile() || node.isSymbolicLink() || node.nlink !== 1n || activationPathKey(realpathSync(path)) !== activationPathKey(path)) {
-    refuse(`${label} ${path} is not a plain, single-link regular file.`);
-  }
-  return node;
-}
-
-// No CREATE/ALTER, journal-mode change, or schema stamp on activation startup.
-// Read the supported catalog first, then open the same writable mailbox.
-// The supervision candidate additionally requires the paused run policy.
-async function openActivationDatabase(dbPath, checkIdentity, { requirePaused = false, existingOnly = requirePaused } = {}) {
-  let open;
-  try {
-    const { DatabaseSync } = await import("node:sqlite");
-    open = readOnly => {
-      if (!existingOnly) return new DatabaseSync(dbPath, { readOnly });
-      // The supervision profiles must not create a new file if it disappears
-      // after an identity check. Keep 0.4's connection path unchanged.
-      const uri = pathToFileURL(dbPath);
-      uri.searchParams.set('mode', readOnly ? 'ro' : 'rw');
-      return new DatabaseSync(uri, { readOnly });
-    };
-  } catch (e) {
-    const bun = await import("bun:sqlite").catch(() => null);
-    if (!bun) throw e;
-    open = readOnly => new bun.Database(dbPath, { readonly: readOnly, create: false });
-  }
-  const validate = db => {
-    db.exec('PRAGMA busy_timeout = 5000');
-    assertActivationCatalog(db, MAILBOX_SCHEMA_VERSION);
-    const policy = makeRunMode(db).read();
-    if (requirePaused && policy.mode !== 'paused') throw new Error('the mailbox run policy is not paused; candidate startup is refused.');
-    if (db.prepare('PRAGMA main.journal_mode').get().journal_mode !== 'wal') throw new Error('the adopted mailbox must already be in WAL mode.');
-  };
-  checkIdentity();
-  const probe = open(true);
-  try { validate(probe); } finally { probe.close(); }
-  checkIdentity();
-  const db = open(false);
-  try {
-    checkIdentity();
-    validate(db);
-    return db;
-  } catch (error) {
-    try { db.close(); } catch {}
-    throw error;
-  }
-}
-
-// Validate the exact activation preconditions before any log or database side
-// effect: canonical default mailbox only (no alternative data env), plain
-// components, own package bytes re-verified against the release manifest, a
-// published permit pinning that exact manifest SHA and this exact mailbox by
-// bigint decimal identity, and an exact schema-2 database. Returns null for a
-// non-activation code tree; development and stage packages keep the ordinary
-// stage fence.
-async function prepareActivationRuntime(context) {
-  let manifest;
-  try {
-    manifest = readActivationProfile();
-  } catch (e) {
-    refuseActivation(e?.message ?? e);
-  }
-  if (!manifest) return null;
-  if (!isOpenCode2HostContext(context)) refuseActivation('this host does not expose the required OpenCode 2 session API.');
-  if (readEnv('OPENCREW_DATA_DIR') !== undefined) {
-    refuseActivation('OPENCREW_DATA_DIR is set; the activation runtime uses only the canonical default mailbox.');
-  }
-  const home = homedir();
-  let current = home;
-  if (!requirePlainDirectory(current, 'the activation home')) {
-    refuseActivation(`the canonical default home ${home} does not exist.`);
-  }
-  for (const segment of ACTIVATION_DATA_SEGMENTS) {
-    current = join(current, segment);
-    if (!requirePlainDirectory(current, 'the canonical mailbox component')) {
-      refuseActivation(`the canonical default mailbox directory ${current} does not exist; no mailbox was created.`);
-    }
-  }
-  const dataDir = current;
-  if (DATA_DIR !== dataDir) {
-    refuseActivation('this plugin instance was initialized with a non-default data directory.');
-  }
-  const dbPath = join(dataDir, 'mailbox.db');
-  // Re-read own manifest and every packaged file before trusting the permit.
-  try {
-    verifyManifestFiles(manifest);
-  } catch (e) {
-    refuseActivation(e?.message ?? e);
-  }
-  let permit;
-  try {
-    permit = readActivationPermit({ directory: dataDir, packageSha256: manifest.manifestSha256 });
-  } catch (e) {
-    refuseActivation(e?.message ?? e);
-  }
-  const checkIdentity = () => {
-    const dbStat = requirePlainFile(dbPath, 'the canonical mailbox');
-    if (dbStat.ino <= 0n || String(dbStat.dev) !== permit.mailboxIdentity.dev || String(dbStat.ino) !== permit.mailboxIdentity.ino) {
-      refuseActivation(`the permit pins a different mailbox than ${dbPath}.`);
-    }
-    for (const suffix of ['-wal', '-shm', '-journal']) requirePlainFile(dbPath + suffix, 'the canonical mailbox sidecar', { optional: true });
-    for (const name of [...LOG_NAMES, ...LEGACY_LOG_NAMES]) requirePlainFile(join(dataDir, name), 'the canonical mailbox log', { optional: true });
-  };
-  let db;
-  try {
-    db = await openActivationDatabase(dbPath, checkIdentity);
-  } catch (e) {
-    refuseActivation(`the mailbox at ${dbPath} failed activation validation (${e?.message ?? e}).`);
-  }
-  return { db, manifest, permit };
-}
-
-// ---------- supervision cutover candidate runtime (0.5.0-rc.1) ----------
-
-// Refusal is total, exactly like the activation lane: no log write, no
-// database open, no registration, no migration, no creation and no repair.
-// The candidate never opens the default real profile and never enrolls a
-// supervisor; this is the same-mailbox, no-DDL qualification runtime.
-function refuseSupervisionCutover(message) {
-  throw new Error(`OpenCrew supervision cutover refused startup: ${message} Nothing was migrated, created or repaired.`);
-}
-
-function redirectedEnvMatches(value, expected) {
-  if (typeof value !== 'string' || !isAbsolute(value)) return false;
-  try {
-    return activationPathKey(value) === activationPathKey(expected);
-  } catch {
-    return false;
-  }
-}
-
-// Validate the exact supervision-cutover preconditions before any log or
-// database side effect: the home must be the redirected private
-// qualification home (exact basename, exact parent, approved temp
-// ancestry, plain components) with redirected HOME/USERPROFILE and
-// LOCALAPPDATA on Windows and no alternative data env; the candidate
-// package bytes re-verified against its own manifest; the original 0.4
-// activation permit still intact and pinning the exact 0.4 manifest SHA;
-// and the secondary supervision-release marker binding the exact baseline,
-// the exact candidate manifest and this exact mailbox by bigint decimal
-// identity. The adopted mailbox must be schema 2 with a paused run policy.
-// Returns null for any other code tree; development, activation and stage
-// packages keep their own fences unchanged.
-async function prepareSupervisionCutoverRuntime(context) {
-  let manifest;
-  try {
-    manifest = readSupervisionCutoverProfile();
-  } catch (e) {
-    refuseSupervisionCutover(e?.message ?? e);
-  }
-  if (!manifest) return null;
-  if (!isOpenCode2HostContext(context)) refuseSupervisionCutover('this host does not expose the required OpenCode 2 session API.');
-  if (readEnv('OPENCREW_DATA_DIR') !== undefined) {
-    refuseSupervisionCutover('OPENCREW_DATA_DIR is set; the supervision candidate uses only the redirected private qualification mailbox.');
-  }
-  const home = homedir();
-  if (process.platform === 'win32') {
-    if (!redirectedEnvMatches(process.env.USERPROFILE, home)) {
-      refuseSupervisionCutover('USERPROFILE is not redirected to the private qualification home.');
-    }
-    if (!redirectedEnvMatches(process.env.LOCALAPPDATA, join(home, 'AppData', 'Local'))) {
-      refuseSupervisionCutover('LOCALAPPDATA is not redirected to the private qualification home.');
-    }
-  }
-  if (!redirectedEnvMatches(process.env.HOME, home)) {
-    refuseSupervisionCutover('HOME is not redirected to the private qualification home.');
-  }
-  if (!isSupervisionQualificationHome(home)) {
-    refuseSupervisionCutover(`the home ${home} is not the exact private qualification home under Temp/opencode/sc-activation-qualification-*/home.`);
-  }
-  let current = home;
-  if (!requirePlainDirectory(current, 'the supervision qualification home', refuseSupervisionCutover)) {
-    refuseSupervisionCutover(`the private qualification home ${home} does not exist.`);
-  }
-  for (const segment of ACTIVATION_DATA_SEGMENTS) {
-    current = join(current, segment);
-    if (!requirePlainDirectory(current, 'the canonical mailbox component', refuseSupervisionCutover)) {
-      refuseSupervisionCutover(`the redirected private mailbox directory ${current} does not exist; no mailbox was created.`);
-    }
-  }
-  const dataDir = current;
-  if (DATA_DIR !== dataDir) {
-    refuseSupervisionCutover('this plugin instance was initialized with a non-default data directory.');
-  }
-  const dbPath = join(dataDir, 'mailbox.db');
-  // Re-read own manifest and every packaged file before trusting the markers.
-  try {
-    verifyManifestFiles(manifest);
-  } catch (e) {
-    refuseSupervisionCutover(e?.message ?? e);
-  }
-  // The original 0.4 activation permit stays intact and still pins the exact
-  // installed 0.4 release manifest; the rollback path it protects is not
-  // weakened by the candidate.
-  let permit;
-  try {
-    permit = readActivationPermit({ directory: dataDir, packageSha256: SUPERVISION_BASELINE_MANIFEST_SHA256 });
-  } catch (e) {
-    refuseSupervisionCutover(e?.message ?? e);
-  }
-  // The secondary marker additionally pins this exact candidate package.
-  let supervision;
-  try {
-    supervision = readSupervisionCutoverPermit({ directory: dataDir, packageSha256: manifest.manifestSha256 });
-  } catch (e) {
-    refuseSupervisionCutover(e?.message ?? e);
-  }
-  const checkIdentity = () => {
-    const currentBaseline = readActivationPermit({ directory: dataDir, packageSha256: SUPERVISION_BASELINE_MANIFEST_SHA256 });
-    const currentSupervision = readSupervisionCutoverPermit({ directory: dataDir, packageSha256: manifest.manifestSha256 });
-    if (JSON.stringify(currentBaseline) !== JSON.stringify(permit) || JSON.stringify(currentSupervision) !== JSON.stringify(supervision)) {
-      refuseSupervisionCutover('a published marker changed during startup.');
-    }
-    const dbStat = requirePlainFile(dbPath, 'the redirected qualification mailbox', {}, refuseSupervisionCutover);
-    if (dbStat.ino <= 0n) {
-      refuseSupervisionCutover(`the mailbox at ${dbPath} has no stable file identity.`);
-    }
-    for (const identity of [permit.mailboxIdentity, supervision.mailboxIdentity]) {
-      if (String(dbStat.dev) !== identity.dev || String(dbStat.ino) !== identity.ino) {
-        refuseSupervisionCutover(`a published marker pins a different mailbox than ${dbPath}.`);
-      }
-    }
-    for (const suffix of ['-wal', '-shm', '-journal']) requirePlainFile(dbPath + suffix, 'the qualification mailbox sidecar', { optional: true }, refuseSupervisionCutover);
-    for (const name of [...LOG_NAMES, ...LEGACY_LOG_NAMES]) requirePlainFile(join(dataDir, name), 'the qualification mailbox log', { optional: true }, refuseSupervisionCutover);
-  };
-  let db;
-  try {
-    db = await openActivationDatabase(dbPath, checkIdentity, { requirePaused: true });
-  } catch (e) {
-    refuseSupervisionCutover(`the mailbox at ${dbPath} failed supervision qualification validation (${e?.message ?? e}).`);
-  }
-  return { db, manifest, permit, supervision };
-}
-
-// ---------- production supervision runtime (0.5.0 supervision-release) ----------
-
-// Refusal is total, exactly like the activation and cutover lanes: no log
-// write, no database open, no registration, no migration, no creation and
-// no repair. The production runtime never trusts a signer identity supplied
-// in a tool, an envelope or an environment variable: the operator key is the
-// canonical SPKI pinned by the installer-published permit, and without a
-// verified operator-signed grant the attached supervisor stays inert.
-function refuseSupervisionRelease(message, options) {
-  throw new Error(`OpenCrew supervision release refused startup: ${message} No mailbox data was changed.`, options);
-}
-
-// An environment variable is acceptable only when it is unset (the canonical
-// default applies) or when it resolves to the exact canonical location under
-// the current — possibly redirected service — home. A noncanonical redirect
-// is refused; a canonical XDG_DATA_HOME under the redirected home is not.
-function canonicalEnvMatches(value, expected) {
-  return value === undefined || redirectedEnvMatches(value, expected);
-}
-
-function sha256Of(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
-// Validate the exact supervision-release preconditions before any log or
-// database side effect: the canonical default mailbox of the current home
-// only (no alternative data env, no noncanonical APPDATA/LOCALAPPDATA/XDG
-// redirect), plain components, own package bytes re-verified against the
-// release manifest, the installer-published supervision-release.json v2
-// permit pinning this exact package, the exact baseline, this exact mailbox
-// by bigint decimal identity, the whole bytes of the unchanged original 0.4
-// activation permit, and the canonical operator Ed25519 SPKI; the original
-// 0.4 activation permit itself still intact and pinning the archived 0.4
-// manifest SHA. The adopted mailbox must be an existing schema-2 WAL
-// catalog; a previously saved active run mode is allowed after restart, and
-// nothing is pruned, repaired or migrated. Returns null for any other code
-// tree; development, activation, cutover and stage packages keep their own
-// fences unchanged.
-async function prepareProductionSupervisionRuntime(context) {
-  let manifest;
-  try {
-    manifest = readSupervisionReleaseProfile();
-  } catch (e) {
-    refuseSupervisionRelease(e?.message ?? e);
-  }
-  if (!manifest) return null;
-  // The permit reader ships only in the supervision-release package; every
-  // other profile (development, activation, cutover, stage) keeps its exact
-  // frozen file set and never links it.
-  let readProductionSupervisionPermit;
-  try {
-    ({ readProductionSupervisionPermit } = await import('./supervision/production-permit.js'));
-  } catch (e) {
-    refuseSupervisionRelease(`this package does not carry the production permit reader (${e?.message ?? e}).`);
-  }
-  if (!isOpenCode2HostContext(context)) refuseSupervisionRelease('this host does not expose the required OpenCode 2 session API.');
-  if (readEnv('OPENCREW_DATA_DIR') !== undefined) {
-    refuseSupervisionRelease('OPENCREW_DATA_DIR is set; the production runtime uses only the canonical default mailbox of the current home.');
-  }
-  const home = homedir();
-  if (process.platform === 'win32') {
-    if (!canonicalEnvMatches(process.env.APPDATA, join(home, 'AppData', 'Roaming'))) {
-      refuseSupervisionRelease('APPDATA does not resolve to the canonical location of the current home.');
-    }
-    if (!canonicalEnvMatches(process.env.LOCALAPPDATA, join(home, 'AppData', 'Local'))) {
-      refuseSupervisionRelease('LOCALAPPDATA does not resolve to the canonical location of the current home.');
-    }
-  }
-  if (!canonicalEnvMatches(process.env.HOME, home)) {
-    refuseSupervisionRelease('HOME does not resolve to the current home.');
-  }
-  if (!canonicalEnvMatches(process.env.XDG_DATA_HOME, join(home, '.local', 'share'))) {
-    refuseSupervisionRelease('XDG_DATA_HOME does not resolve to the canonical data location of the current home.');
-  }
-  let current = home;
-  if (!requirePlainDirectory(current, 'the production home', refuseSupervisionRelease)) {
-    refuseSupervisionRelease(`the canonical home ${home} does not exist.`);
-  }
-  for (const segment of ACTIVATION_DATA_SEGMENTS) {
-    current = join(current, segment);
-    if (!requirePlainDirectory(current, 'the canonical mailbox component', refuseSupervisionRelease)) {
-      refuseSupervisionRelease(`the canonical default mailbox directory ${current} does not exist; no mailbox was created.`);
-    }
-  }
-  const dataDir = current;
-  if (DATA_DIR !== dataDir) {
-    refuseSupervisionRelease('this plugin instance was initialized with a non-default data directory.');
-  }
-  const dbPath = join(dataDir, 'mailbox.db');
-  // Re-read own manifest and every packaged file before trusting the permit.
-  try {
-    verifyManifestFiles(manifest);
-  } catch (e) {
-    refuseSupervisionRelease(e?.message ?? e);
-  }
-  // The original 0.4 activation permit stays intact, still pinning the exact
-  // installed 0.4 release manifest; the production permit additionally pins
-  // its whole current file bytes so any later edit is refused.
-  let activationPermit;
-  try {
-    activationPermit = readActivationPermit({ directory: dataDir, packageSha256: SUPERVISION_BASELINE_MANIFEST_SHA256 });
-  } catch (e) {
-    refuseSupervisionRelease(e?.message ?? e);
-  }
-  let permit;
-  try {
-    permit = readProductionSupervisionPermit({ directory: dataDir, packageSha256: manifest.manifestSha256 });
-  } catch (e) {
-    refuseSupervisionRelease(e?.message ?? e);
-  }
-  const readActivationPermitBytes = () => {
-    const permitPath = join(dataDir, ACTIVATION_PERMIT_NAME);
-    requirePlainFile(permitPath, 'the original activation permit', {}, refuseSupervisionRelease);
-    let bytes;
-    try {
-      bytes = readFileSync(permitPath);
-    } catch (error) {
-      refuseSupervisionRelease(`the original activation permit ${permitPath} could not be read.`, { cause: error });
-    }
-    if (bytes.length === 0 || bytes.length > ACTIVATION_PERMIT_MAX_BYTES) {
-      refuseSupervisionRelease(`the original activation permit ${permitPath} is empty or larger than ${ACTIVATION_PERMIT_MAX_BYTES} bytes.`);
-    }
-    return bytes;
-  };
-  if (sha256Of(readActivationPermitBytes()) !== permit.activationPermitSha256) {
-    refuseSupervisionRelease('the production supervision permit does not pin the whole current bytes of the original activation permit.');
-  }
-  const checkIdentity = () => {
-    if (JSON.stringify(readProductionSupervisionPermit({ directory: dataDir, packageSha256: manifest.manifestSha256 })) !== JSON.stringify(permit) ||
-        sha256Of(readActivationPermitBytes()) !== permit.activationPermitSha256) {
-      refuseSupervisionRelease('a published permit changed during startup.');
-    }
-    const dbStat = requirePlainFile(dbPath, 'the canonical mailbox', {}, refuseSupervisionRelease);
-    if (dbStat.ino <= 0n) {
-      refuseSupervisionRelease(`the mailbox at ${dbPath} has no stable file identity.`);
-    }
-    for (const identity of [activationPermit.mailboxIdentity, permit.mailboxIdentity]) {
-      if (String(dbStat.dev) !== identity.dev || String(dbStat.ino) !== identity.ino) {
-        refuseSupervisionRelease(`a published permit pins a different mailbox than ${dbPath}.`);
-      }
-    }
-    for (const suffix of ['-wal', '-shm', '-journal']) requirePlainFile(dbPath + suffix, 'the mailbox sidecar', { optional: true }, refuseSupervisionRelease);
-    for (const name of [...LOG_NAMES, ...LEGACY_LOG_NAMES]) requirePlainFile(join(dataDir, name), 'the mailbox log', { optional: true }, refuseSupervisionRelease);
-  };
-  let db;
-  try {
-    // A previously saved active run mode is valid after restart; only the
-    // separately approved installer path requires paused. No DDL, no schema
-    // stamp, no repair and no transient-state pruning happen here.
-    db = await openActivationDatabase(dbPath, checkIdentity, { existingOnly: true });
-  } catch (e) {
-    refuseSupervisionRelease(`the mailbox at ${dbPath} failed production supervision validation (${e?.message ?? e}).`);
-  }
-  const release = Object.freeze({
-    packageSha256: manifest.manifestSha256,
-    publicKey: permit.operatorPublicKey,
-    mailboxIdentity: Object.freeze({ dev: permit.mailboxIdentity.dev, ino: permit.mailboxIdentity.ino }),
-  });
-  // Synchronous revalidation of the exact verified database path, physical
-  // file, published permits and pinned operator key. Used by the production
-  // supervisor and the run engine inside their guarded write boundaries.
-  const isVerifiedMailbox = target => {
-    try {
-      if (target !== db) return false;
-      const file = target.prepare('PRAGMA database_list').all().find(row => row.name === 'main')?.file;
-      if (typeof file !== 'string' || activationPathKey(file) !== activationPathKey(dbPath)) return false;
-      checkIdentity();
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  return { db, manifest, permit, activationPermit, release, isVerifiedMailbox };
-}
-
 // ---------- local release (the normal install) ----------
 
 // A package built with the default "release" profile is the normal install:
@@ -831,41 +390,23 @@ function readLocalRelease() {
   return profile;
 }
 
-async function setup(context, attachSupervision, attachProductionSupervision) {
+async function setup(context, attachSupervision) {
   if (attachSupervision && (!readEnv('OPENCREW_DATA_DIR') || !isSupervisorStageDirectory(DATA_DIR))) {
     throw new Error('Supervision builds require a dedicated stage mailbox. No mailbox was opened.');
   }
-  // The activation runtime validates its exact preconditions (canonical
-  // default mailbox, permit, manifest and schema-2 state) before any log
-  // write, database side effect or tool registration. The supervision
-  // cutover candidate does the same against the redirected private
-  // qualification home with both published markers and a paused run policy.
-  // The production supervision release does the same against the canonical
-  // home with the v2 permit and the intact 0.4 activation permit. A null
-  // operator key means manual-only. Every other code tree stays on the development
-  // stage fence, unchanged.
-  const activation = await prepareActivationRuntime(context);
-  const supervisionCutover = activation ? null : await prepareSupervisionCutoverRuntime(context);
-  const production = activation || supervisionCutover ? null : await prepareProductionSupervisionRuntime(context);
-  const canSupervise = typeof production?.release.publicKey === 'string';
-  const guarded = activation ?? supervisionCutover ?? production;
-  // A production attach function is only ever wired by the supervision
-  // release package wrapper; development and rc profiles cannot use it.
-  if (attachProductionSupervision && !production) {
-    throw new Error('Production supervision can only be attached by the verified supervision-release runtime. No mailbox was opened.');
-  }
-  const localRelease = guarded || attachSupervision ? null : readLocalRelease();
-  if (!guarded && !localRelease && !runStageMailboxAllowed(DATA_DIR)) throw new Error('OpenCrew development builds require a separate synthetic test mailbox. Install a release with scripts/install.mjs to use your real mailbox. No mailbox was opened.');
+  // A release built by scripts/install.mjs uses the real mailbox once its
+  // manifest matches every packaged file. A source tree (development build)
+  // only runs against a separate synthetic test mailbox.
+  const localRelease = attachSupervision ? null : readLocalRelease();
+  if (!localRelease && !runStageMailboxAllowed(DATA_DIR)) throw new Error('OpenCrew development builds require a separate synthetic test mailbox. Install a release with scripts/install.mjs to use your real mailbox. No mailbox was opened.');
   if (!isOpenCode2HostContext(context)) {
     log("setup() called on a host without session.hook; staying inert");
-    try { guarded?.db.close(); } catch {}
     return async () => {};
   }
   // A pre-rename copy loaded in the same host would register a second set of
   // tools and a second poller on the same mailbox. Stay inert instead.
   if (globalThis[LEGACY_POLLERS_GLOBAL] instanceof Map) {
     log(`setup() found the older ${LEGACY_PLUGIN_ID} plugin loaded in this host; OpenCrew stays inert. Remove the old plugin entry (docs/opencrew-rename-upgrade.md).`);
-    try { guarded?.db.close(); } catch {}
     return async () => {};
   }
   const instanceTag = `v2:${normDir(context.location?.directory ?? "").slice(-40)}`;
@@ -873,19 +414,13 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
   log(`[${instanceTag}] setup start`);
   let db;
   try {
-    db = guarded ? guarded.db : await openDatabase();
+    db = await openDatabase();
   } catch (e) {
     log(`[${instanceTag}] FATAL: cannot open mailbox db: ${e?.message ?? e}`);
     return async () => {};
   }
 
-  // Keep expired rows as well as active rows intact in the same-data
-  // candidate and in the production release: pruning is a data-preservation
-  // refusal, not a startup repair. Normal 0.4 transient maintenance is
-  // unchanged.
-  if (!supervisionCutover && !production) {
-    try { expireTransientState(db); } catch (e) { log(`[${instanceTag}] expiry failed: ${e?.message ?? e}`); }
-  }
+  try { expireTransientState(db); } catch (e) { log(`[${instanceTag}] expiry failed: ${e?.message ?? e}`); }
 
   const session = context.session;
   const modelScope = directory => getWorkerModelScope(MODEL_SCOPES, context, directory);
@@ -937,8 +472,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       // ID, which the host reconciles instead of adding a second copy.
       if (pollerState.disposed) return false;
       if (!admitted) return false;
-      markDelivered(db, dbRow.id);
-      log(`[${instanceTag}] admitted mail ${dbRow.id} to ${dbRow.to_session} delivery=${deliveryModeForMail(dbRow)}`);
+      if (recordAdmission(dbRow.id)) log(`[${instanceTag}] admitted mail ${dbRow.id} to ${dbRow.to_session} delivery=${deliveryModeForMail(dbRow)}`);
       return true;
     } catch (e) {
       if (pollerState.disposed) return false;
@@ -955,6 +489,23 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     }
   }
 
+  // The host admitted the message, so it must never be sent again. If the
+  // mailbox cannot record that now (for example SQLite stays busy), the row
+  // keeps its lease instead of going back to pending, and the poller records
+  // it before it looks for pending mail. A row whose lease ran out meanwhile
+  // is skipped, not delivered a second time.
+  function recordAdmission(id) {
+    try {
+      markDelivered(db, id);
+      pollerState.unrecorded.delete(id);
+      return true;
+    } catch (e) {
+      if (!pollerState.unrecorded.has(id)) log(`[${instanceTag}] mail ${id} was admitted but not recorded yet: ${e?.message ?? e}`);
+      pollerState.unrecorded.add(id);
+      return false;
+    }
+  }
+
   async function admitTrackedMail(row) {
     if (claimMail(db, row.id)) await tryDeliver(row);
     const mail = db.prepare(`SELECT status,last_error FROM mail WHERE id=?`).get(row.id);
@@ -962,32 +513,25 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     return { ok: status === "admitted", status, error: mail?.last_error ?? null };
   }
 
-  const coordinationDeps = { db, getSessionInfo, insertMail: row => insertMail(db, row), admitMail: admitTrackedMail, initialize: !guarded };
+  const coordinationDeps = { db, getSessionInfo, insertMail: row => insertMail(db, row), admitMail: admitTrackedMail, initialize: true };
   let assignments, requests, crewRuns, runMode, supervisor;
   try {
-    // The guarded activation and supervision-cutover paths already verified
-    // the run-mode policy and the exact schema version above; they never
-    // initialize, stamp or repair them.
-    runMode = guarded ? makeRunMode(db) : makeRunMode(db, { initialize: true });
+    runMode = makeRunMode(db, { initialize: true });
     assignments = createAssignmentTools({ ...coordinationDeps, runMode });
     requests = createRequestTools(coordinationDeps);
-    // The stage boolean keeps its exact meaning; the production runtime wires
-    // the private {isVerifiedMailbox} supervision object instead, so the run
-    // engine can revalidate the verified mailbox inside its boundaries.
-    crewRuns = makeCrewRuns({ db, assignmentAdapter: assignments.runAdapter, runMode, initialize: !guarded,
-      supervision: attachSupervision ? true : canSupervise ? { isVerifiedMailbox: production.isVerifiedMailbox } : false });
-    if (!guarded) confirmMailboxSchema(db);
+    crewRuns = makeCrewRuns({ db, assignmentAdapter: assignments.runAdapter, runMode, initialize: true,
+      supervision: Boolean(attachSupervision) });
+    confirmMailboxSchema(db);
   } catch (error) {
     log(`[${instanceTag}] FATAL: cannot initialize coordination: ${error?.message ?? error}`);
     db.close();
     throw error;
   }
 
-  // Goals, the work queue with schedules, and budgets. Off in the frozen
-  // guarded profiles, which never add tables; plugin option organization:
-  // false turns it off everywhere.
+  // Goals, the work queue with schedules, and budgets. Plugin option
+  // organization: false turns them off.
   let organization = null;
-  if (!guarded && context.options?.organization !== false) {
+  if (context.options?.organization !== false) {
     try {
       organization = createOrganization({
         db, getSessionInfo, insertMail: coordinationDeps.insertMail, admitMail: admitTrackedMail,
@@ -1031,7 +575,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     prevPoller.disposed = true;
     try { clearInterval(prevPoller.handle); } catch {}
   }
-  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, organizing: false, lastWatch: 0, inflight: null, lastPrune: 0, delivering: new Map() };
+  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, organizing: false, lastWatch: 0, inflight: null, lastPrune: 0, delivering: new Map(), unrecorded: new Set() };
   POLLERS.set(pollerKey, pollerState);
   pollerState.handle = setInterval(() => {
     if (pollerState.disposed) {
@@ -1051,8 +595,9 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
   async function pollOnce() {
     pollerState.ticks++;
     try {
+      for (const id of [...pollerState.unrecorded]) recordAdmission(id);
       releaseStale(db);
-      if (!supervisionCutover && !production && pollerState.ticks % 900 === 0) {
+      if (pollerState.ticks % 900 === 0) {
         const expired = expireTransientState(db);
         if (Object.values(expired).some((n) => n > 0)) log(`[${instanceTag}] periodic expiry: ${JSON.stringify(expired)}`);
       }
@@ -1064,6 +609,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       for (const row of pending) {
         if (pollerState.disposed) return;
         if (pollerState.delivering.size >= MAX_PARALLEL_DELIVERIES) break;
+        if (pollerState.unrecorded.has(row.id)) continue;
         if (blocked.has(row.to_session)) continue;
         blocked.add(row.to_session);
         if (!claimMail(db, row.id)) continue;
@@ -1091,7 +637,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     if (pollerState.disposed) return;
     // Retention: delete old delivered or failed mail and finished
     // conversations, a bounded batch every few hours.
-    if (canPrune && loop.retentionMs && nowMs() - pollerState.lastPrune >= RETENTION_EVERY_MS) {
+    if (loop.retentionMs && nowMs() - pollerState.lastPrune >= RETENTION_EVERY_MS) {
       pollerState.lastPrune = nowMs();
       pruneNow("periodic");
     }
@@ -1128,8 +674,6 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     if (!pollerState.disposed) notifyPanelIfChanged();
   }
 
-  // The frozen supervision lanes keep every row (see expiry above).
-  const canPrune = !supervisionCutover && !production;
   function pruneNow(when) {
     try {
       const pruned = pruneMailbox(db, { retentionMs: loop.retentionMs });
@@ -1269,7 +813,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     const text = boundedBody(input?.text);
     if (!to || !text) return { content: "Error: 'to' (session id) and 'text' are required." };
     if (to === call.sessionID) return { content: "Error: cannot ask yourself (this session)." };
-    const timeoutMs = Math.min(ASK_MAX_TIMEOUT_MS, Math.max(10_000, Number(input?.timeout_sec ?? 0) * 1000 || ASK_DEFAULT_TIMEOUT_MS));
+    const timeoutMs = waitMsOf(input);
     const target = await getSessionInfo(to);
     if (!target) return { content: `Error: session ${to} not found. Use opencrew_list to see valid ids.` };
     if (isArchived(target)) return { content: 'Error: recipient is archived; no wake was requested.' };
@@ -1305,14 +849,18 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       return { content: `ask ${row.id}: could not deliver to ${to} (status=${st0?.status}, error=${st0?.last_error ?? "none"}).${st0?.status === "failed" ? "" : " It is retried automatically; if it is answered later, the answer is sent to you as a message."}` };
     }
 
-    const deadline = nowMs() + timeoutMs;
+    const startedAt = nowMs();
+    const deadline = startedAt + timeoutMs;
     while (nowMs() < deadline) {
       const reply = db.prepare(`SELECT text FROM crew_ask_replies WHERE request_id=? AND from_session=? AND to_session=?`).get(row.id, to, call.sessionID);
       if (reply) return { content: `Reply from session ${to} [request ${row.id}]:\n\n${reply.text}` };
-      await sleep(Math.min(500, Math.max(0, deadline - nowMs())));
+      await sleep(waitPause(startedAt, deadline));
     }
     const lastLook = stopWaitingForAsk(row.id, to, call.sessionID);
     if (lastLook) return { content: `Reply from session ${to} [request ${row.id}]:\n\n${lastLook.text}` };
+    if (!timeoutMs) {
+      return { content: `ask ${row.id}: the question reached ${to}'s inbox. You are not waiting: its answer is sent to you once as a message. Do not ask again or poll.` };
+    }
     return {
       content: `ask ${row.id}: no correlated reply from ${to} before timeout. The question reached its inbox. If it answers later, the answer is sent to you once as a message; do not ask again or poll. Prefer dispatch for longer work.`,
     };
@@ -1339,6 +887,13 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
 
   function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
+  }
+
+  // Look often at first, when a quick answer is likely, then less often.
+  function waitPause(startedAt, deadline) {
+    const waited = nowMs() - startedAt;
+    const step = waited < 10_000 ? 250 : waited < 60_000 ? 1_000 : 2_000;
+    return Math.min(step, Math.max(0, deadline - nowMs()));
   }
 
   // ---- live conversations (clarification loops + broadcast) ----
@@ -1432,7 +987,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     const convId = input?.conversation_id ? String(input.conversation_id).trim() : null;
     if (!to || (!text && !convId)) return { content: "Error: 'to' and 'text' are required for a new conversation." };
     if (to === call.sessionID) return { content: "Error: cannot converse with yourself (this session)." };
-    const timeoutMs = Math.min(ASK_MAX_TIMEOUT_MS, Math.max(10_000, Number(input?.timeout_sec ?? 0) * 1000 || ASK_DEFAULT_TIMEOUT_MS));
+    const timeoutMs = waitMsOf(input);
     const closed = () => ({ content: `Conversation ${convId} is closed. Your text was not sent. Start a new conversation, or read the stored answer by omitting text.` });
 
     let conv;
@@ -1470,7 +1025,8 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       return { content: `Conversation ${conv.id}: the turn could not be delivered to ${to} yet (mail status=${delivery}). It is queued and retried automatically with backoff; continue later with opencrew_converse and conversation_id "${conv.id}".` };
     }
 
-    const deadline = nowMs() + timeoutMs;
+    const startedAt = nowMs();
+    const deadline = startedAt + timeoutMs;
     while (nowMs() < deadline) {
       const c = db.prepare(`SELECT * FROM conversations WHERE id=?`).get(conv.id);
       if (!c) return { content: `Error: conversation ${conv.id} disappeared.` };
@@ -1483,7 +1039,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
         const q = db.prepare(`SELECT text FROM turns WHERE conversation_id=? AND sender_session=? ORDER BY seq DESC LIMIT 1`).get(conv.id, to);
         return { content: `Clarification question from session ${to} [conversation ${conv.id}]. Answer it by calling opencrew_converse again with {"to": "${to}", "conversation_id": "${conv.id}", "text": "<your answer>"}:\n\n${q.text}` };
       }
-      await sleep(Math.min(500, Math.max(0, deadline - nowMs())));
+      await sleep(waitPause(startedAt, deadline));
     }
     // Stop waiting in one write transaction with a last look, so a turn that
     // lands at the deadline is either returned here or sent as a late message.
@@ -1498,6 +1054,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     });
     if (late?.final) return { content: `Final answer from session ${to} (${oneLine(target.title, 200) || "untitled"}, agent ${oneLine(target.agent, 100) || "?"}) [conversation ${conv.id}]:\n\n${late.text}` };
     if (late) return { content: `Clarification question from session ${to} [conversation ${conv.id}]. Answer it by calling opencrew_converse again with {"to": "${to}", "conversation_id": "${conv.id}", "text": "<your answer>"}:\n\n${late.text}` };
+    if (!timeoutMs) return { content: `Conversation ${conv.id}: your turn reached ${to}. You are not waiting: its answer or question is sent to you once as a message; do not poll.` };
     return { content: `Conversation ${conv.id}: timed out after ${Math.round(timeoutMs / 1000)}s waiting for session ${to}. If it answers later, its answer or question is sent to you once as a message; do not poll.` };
   }
 
@@ -1575,7 +1132,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     const targets = [...new Set(Array.isArray(input?.to) ? input.to.map((s) => String(s).trim()).filter(Boolean) : [])];
     const text = boundedBody(input?.text);
     if (!targets.length || !text) return { content: "Error: 'to' (array of session ids) and 'text' are required." };
-    const timeoutMs = Math.min(ASK_MAX_TIMEOUT_MS, Math.max(10_000, Number(input?.timeout_sec ?? 0) * 1000 || ASK_DEFAULT_TIMEOUT_MS));
+    const timeoutMs = waitMsOf(input);
     const mine = await getSessionInfo(call.sessionID);
     const results = [];
     for (const to of targets) {
@@ -1594,7 +1151,8 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
       }
     }
     const markFinal = (r, answerText) => { r.answer = answerText; r.status = "answered"; };
-    const deadline = nowMs() + timeoutMs;
+    const startedAt = nowMs();
+    const deadline = startedAt + timeoutMs;
     while (nowMs() < deadline && results.some((r) => r.status === "delivered")) {
       for (const r of results) {
         if (r.status !== "delivered") continue;
@@ -1605,7 +1163,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
         const q = lastTarget();
         if (q) { r.clarification = q.text; r.status = "clarification"; continue; }
       }
-      if (results.some((r) => r.status === "delivered")) await sleep(Math.min(500, Math.max(0, deadline - nowMs())));
+      if (results.some((r) => r.status === "delivered")) await sleep(waitPause(startedAt, deadline));
     }
     for (const r of results) {
       if (r.status !== "delivered") continue;
@@ -1627,7 +1185,7 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
     const lines = results.map((r) => {
       if (r.status === "answered") return `${r.to} (${r.title || "untitled"}): ANSWERED [${r.conversation_id}]\n${fullOrReference(r, r.answer)}`;
       if (r.status === "clarification") return `${r.to} (${r.title || "untitled"}): ASKED FOR CLARIFICATION [${r.conversation_id}]\n${fullOrReference(r, r.clarification)}`;
-      if (r.status === "delivered") return `${r.to} (${r.title || "untitled"}): no answer before timeout [${r.conversation_id}]. A later answer is sent to you once as a message.`;
+      if (r.status === "delivered") return `${r.to} (${r.title || "untitled"}): ${timeoutMs ? "no answer before timeout" : "sent, not waiting"} [${r.conversation_id}]. A later answer is sent to you once as a message.`;
       return `${r.to}: ${r.status}`;
     });
     return { content: `Broadcast results (${results.length} target(s)):\n\n${lines.join("\n\n")}` };
@@ -1827,8 +1385,13 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
   function timeoutOf(input) {
     return Math.min(ASK_MAX_TIMEOUT_MS, Math.max(10_000, Number(input?.timeout_sec ?? 0) * 1000 || ASK_DEFAULT_TIMEOUT_MS));
   }
+  function waitMsOf(input) {
+    return input?.wait === false ? 0 : timeoutOf(input);
+  }
   function withWait(inner, targetsOf) {
     return async (input, call) => {
+      // A call that does not wait cannot deadlock.
+      if (input?.wait === false) return inner(input, call);
       const targets = [...new Set(targetsOf(input).filter((t) => t && t !== call.sessionID))];
       const ids = [];
       if (targets.length) {
@@ -1900,7 +1463,8 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
           to: { type: "string", description: "Target session id (from opencrew_list)" },
           text: { type: "string", description: "Question" },
           request_id: { type: "string", description: "Read an earlier ask receipt; omit all other fields" },
-          timeout_sec: { type: "number", description: "Max seconds to wait (default 300, max 600)" },
+          timeout_sec: { type: "number", description: "Max seconds to wait (default 120, max 300)" },
+          wait: { type: "boolean", description: "false: return at once; the answer comes back once as a message (default true)" },
         },
         additionalProperties: false,
       },
@@ -1915,7 +1479,8 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
           to: { type: "string", description: "Target session id (from opencrew_list)" },
           text: { type: "string", description: "Your message or clarification answer. Omit only to read an existing conversation." },
           conversation_id: { type: "string", description: "Existing conversation id (when continuing)" },
-          timeout_sec: { type: "number", description: "Max seconds to wait per turn (default 300, max 600)" },
+          timeout_sec: { type: "number", description: "Max seconds to wait per turn (default 120, max 300)" },
+          wait: { type: "boolean", description: "false: return at once; the answer or question comes back once as a message (default true)" },
         },
         required: ["to"],
         additionalProperties: false,
@@ -1952,7 +1517,8 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
         properties: {
           to: { type: "array", items: { type: "string" }, description: "Target session ids (from opencrew_list)" },
           text: { type: "string", description: "Question for all targets" },
-          timeout_sec: { type: "number", description: "Max seconds to wait (default 300, max 600)" },
+          timeout_sec: { type: "number", description: "Max seconds to wait (default 120, max 300)" },
+          wait: { type: "boolean", description: "false: return at once; each answer comes back once as a message (default true)" },
         },
         required: ["to", "text"],
         additionalProperties: false,
@@ -2129,21 +1695,9 @@ async function setup(context, attachSupervision, attachProductionSupervision) {
   if (attachSupervision) {
     try { supervisor = await attachSupervision({ directory: DATA_DIR, context, db, getSessionInfo, engine: crewRuns, assignmentAdapter: assignments.runAdapter, runMode }); }
     catch { log(`[${instanceTag}] stage supervisor was not attached.`); }
-  } else if (canSupervise && attachProductionSupervision) {
-    // The package-loaded production supervisor receives only verified
-    // startup facts; it stays inert without an active operator-signed
-    // grant and never receives identities from public input.
-    try {
-      supervisor = await attachProductionSupervision({ directory: DATA_DIR, context, db, getSessionInfo,
-        engine: crewRuns, assignmentAdapter: assignments.runAdapter, runMode, release: production.release,
-        isVerifiedMailbox: production.isVerifiedMailbox });
-    }
-    catch (e) { log(`[${instanceTag}] production supervisor was not attached: ${e?.message ?? e}`); }
   }
   if (context.rpc?.register) {
-    const readRunNotes = supervisor?.readNotes ?? (production
-      ? () => [canSupervise ? 'Supervisor unavailable in this project. See the OpenCrew log.' : 'Automatic reviews are off. Manual runs are available.']
-      : undefined);
+    const readRunNotes = supervisor?.readNotes;
     // Panel actions run the same tools a manager session calls, as that
     // manager, with all of their checks. panelActions: false turns them off.
     const execute = (name) => toolDefs.find((def) => def.name === name)?.execute;

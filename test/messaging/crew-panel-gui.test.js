@@ -180,6 +180,22 @@ test('the crew loads in one scoped crewOverview call and shows status, task, sta
   } finally { m.restore(); }
 });
 
+test('a worker card lists the worker\'s other live tasks under the one that needs you', async () => {
+  const lead = { ...worker().task, assignmentID: 'asg_lead', phase: 'review', needs: 'review', summary: 'Check the report' };
+  const queued = { ...worker().task, assignmentID: 'asg_next', phase: 'queued', needs: null, summary: 'Write the next part' };
+  const m = mount({ rpc: { crewOverview: async () => overview([worker({ task: lead, tasks: [queued, lead], moreTasks: 2 })]) } });
+  try {
+    await settle();
+    const card = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0001');
+    const list = byAttr(card, 'data-crew-other-tasks');
+    assert.equal(list.attrs['data-crew-other-tasks'], '3');
+    const text = allText(card);
+    for (const expected of ['Check the report', 'Also open: 3', 'Write the next part', 'and 2 more']) assert.match(text, new RegExp(expected), expected);
+    assert(find(list, el => el.attrs['data-crew-task'] === 'asg_next'));
+    assert.equal(find(list, el => el.attrs['data-crew-task'] === 'asg_lead'), undefined, 'the lead task is not listed twice');
+  } finally { m.restore(); }
+});
+
 test('hostile record text is shown verbatim and never becomes markup', async () => {
   const hostile = '<img src=x onerror=alert(1)><script>bad()</script>';
   const m = mount({ rpc: { crewOverview: async () => overview([worker({ name: hostile, role: hostile, task: { ...worker().task, summary: hostile }, reply: { kind: 'message', excerpt: hostile, at: Date.now() } })]) } });

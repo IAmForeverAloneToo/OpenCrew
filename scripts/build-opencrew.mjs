@@ -4,63 +4,27 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const version = '0.6.0';
+// The package version is the one in the repository's package.json.
+const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
-const CORE_MODULES = Object.freeze(`activation-permit activation-schema assignments crew-board crew-overview crew-panel crew-runs delivery
+const CORE_MODULES = Object.freeze(`assignments crew-board crew-overview crew-panel crew-runs delivery
   hire-policy legacy-names manager-controls organization peer-text release-profile requests run-mode server stage-mailbox standalone-hire
-  store-utils supervision-release-guard worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
-
-export function assertRunReleaseBoundary(releaseVersion, entries) {
-  if (/^0\.3\./.test(releaseVersion) && (entries.has('dist/crew-runs.js') || entries.has('dist/run-mode.js') ||
-      /\brunAdapter\b/.test(entries.get('dist/assignments.js')?.toString('utf8') ?? ''))) {
-    throw new Error('A 0.3.x package cannot ship run code. Rebuild the hotfix from its release commit.');
-  }
-}
+  store-utils worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
 
 // Build a relocatable plugin from source. No downloads, edits to the installed
 // plugin, or dependence on previously installed dist files. Fail if the output
 // already exists; installation is an independent, native qualification gate.
-export function buildOpenCrew(destination, { coreOnly = false, activation = false, supervisionStage = false, supervisionCutover = false, supervisionRelease = false } = {}) {
+export function buildOpenCrew(destination, { coreOnly = false, supervisionStage = false } = {}) {
   if (typeof destination !== 'string' || !destination.trim()) throw new Error('Provide a new output directory.');
-  if (typeof activation !== 'boolean') throw new TypeError('The "activation" build option must be a boolean.');
-  if (typeof supervisionCutover !== 'boolean') throw new TypeError('The "supervisionCutover" build option must be a boolean.');
-  if (typeof supervisionRelease !== 'boolean') throw new TypeError('The "supervisionRelease" build option must be a boolean.');
-  if (typeof supervisionStage !== 'boolean' || (supervisionStage && (activation || coreOnly))) throw new Error('Supervision stage is incompatible with activation or core-only builds.');
-  // The supervision cutover candidate is the frozen 0.5.0-rc.1 same-data
-  // qualification build: profile supervision-cutover-qualification, manifest
-  // schema 2, mailbox schema 2. It is exclusive with every other lane and
-  // ships no stage supervisor code; its runtime refuses to run anywhere
-  // except the redirected private qualification home with both published
-  // markers and a paused run policy.
-  if (supervisionCutover && (activation || coreOnly || supervisionStage)) {
-    throw new Error('The supervision cutover candidate is exclusive: it cannot be combined with activation, core-only or supervision-stage builds.');
-  }
-  // The supervision release is the frozen 0.5.0 production package: profile
-  // supervision-release, manifest schema 2, mailbox schema 2. It is exclusive
-  // with every other lane and ships only the nested production supervisor
-  // modules plus their dependencies — never the offline signer, the stage
-  // opt-in or any stage wrapper. Its runtime refuses to start without the
-  // installer-published supervision-release.json v2 permit and the intact
-  // 0.4 activation permit on the exact adopted schema-2 WAL mailbox.
-  if (supervisionRelease && (activation || coreOnly || supervisionStage || supervisionCutover)) {
-    throw new Error('The supervision release is exclusive: it cannot be combined with activation, core-only, supervision-stage or cutover builds.');
-  }
-  // The activation package is the explicit 0.4.0 opt-in: profile
-  // activation-release, manifest schema 1, mailbox schema 2. It is a complete
-  // release, never core-only, and the runtime it ships refuses to run without
-  // the installer's published permit. Every other build stays development
-  // (stage-fenced) bytes.
-  if (activation && coreOnly) throw new Error('The activation package is a complete release and cannot be built core-only.');
-  const pkgVersion = activation ? '0.4.0' : supervisionCutover ? '0.5.0-rc.1' : supervisionRelease ? '0.5.0' : version;
+  if (typeof supervisionStage !== 'boolean' || (supervisionStage && coreOnly)) throw new Error('Supervision stage is incompatible with core-only builds.');
+  const pkgVersion = version;
   const withDesktop = !coreOnly;
   const source = join(root, 'src', 'messaging');
   const entries = new Map([
     ['index.js', Buffer.from('export { default, setup, server } from "./dist/index.js";\n')],
     ['LICENSE', readFileSync(join(root, 'LICENSE'))],
-    ['README.md', readFileSync(join(root, 'docs', activation ? 'opencrew-activation-installer.md' :
-      supervisionCutover ? 'opencrew-cutover-package.md' :
-      supervisionRelease ? 'opencrew-supervision-release-package.md' : 'opencrew-package.md'))],
+    ['README.md', readFileSync(join(root, 'docs', 'opencrew-package.md'))],
     ['package.json', json({
       name: 'opencrew', version: pkgVersion, type: 'module', license: 'MIT',
       description: 'OpenCrew: persistent workers and cross-session coordination for OpenCode',
@@ -87,26 +51,6 @@ export default { ...core, setup };
     // authority readers are not part of this profile.
     for (const name of ['host.js', 'production-catalog.js', 'run-supervisor.js']) entries.set(`dist/supervision/${name}`, readFileSync(join(source, 'supervision', name)));
   }
-  if (supervisionRelease) {
-    // The production package loads its own nested supervisor entry. The
-    // wrapper passes the production attach function explicitly in the third
-    // setup slot so the stage slot stays unused; development and rc profiles
-    // never receive it. The nested set is exactly the frozen production
-    // supervisor catalog: no stage opt-in (host.js), no offline signer.
-    entries.set('index.js', Buffer.from(`import core from './dist/index.js';
-import { attachProductionSupervision } from './dist/supervision/production-host.js';
-export const server = core.server;
-export const setup = context => core.setup(context, undefined, attachProductionSupervision);
-export default { ...core, setup };
-`));
-    for (const name of ['authority.js', 'author-plan.js', 'grant-file.js', 'grant.js', 'production-catalog.js',
-      'production-host.js', 'production-permit.js', 'run-supervisor.js']) {
-      const modulePath = join(source, 'supervision', name);
-      if (!existsSync(modulePath)) throw new Error(`Release sources are incomplete: the supervision release cannot ship without src/messaging/supervision/${name}.`);
-      entries.set(`dist/supervision/${name}`, readFileSync(modulePath));
-    }
-  }
-  assertRunReleaseBoundary(pkgVersion, entries);
   if (!entries.has('dist/index.js')) throw new Error('Missing OpenCrew server source.');
   if (withDesktop) {
     const gui = join(source, 'gui-experimental.cjs');
@@ -115,8 +59,8 @@ export default { ...core, setup };
     entries.set('gui-experimental.cjs', readFileSync(gui));
     entries.set('skills/opencrew-manager/SKILL.md', readFileSync(skill));
   }
-  const manifest = { displayName: 'OpenCrew', pluginID: 'opencrew', version: pkgVersion, schemaVersion: supervisionCutover || supervisionRelease ? 2 : 1, mailboxSchemaVersion: 2,
-    profile: activation ? 'activation-release' : supervisionCutover ? 'supervision-cutover-qualification' : supervisionRelease ? 'supervision-release' : coreOnly ? 'core-qualification' : supervisionStage ? 'supervision-stage' : 'release',
+  const manifest = { displayName: 'OpenCrew', pluginID: 'opencrew', version: pkgVersion, schemaVersion: 1, mailboxSchemaVersion: 2,
+    profile: coreOnly ? 'core-qualification' : supervisionStage ? 'supervision-stage' : 'release',
     files: [...entries].map(([name, bytes]) => ({ path: name, sha256: sha256(bytes), bytes: bytes.length })) };
   const directory = resolve(destination);
   mkdirSync(directory);
@@ -132,11 +76,11 @@ export default { ...core, setup };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [destination, flag, ...extra] = process.argv.slice(2);
-  if (!destination || extra.length || (flag !== undefined && !['--core-only', '--activation', '--supervision-stage', '--supervision-cutover', '--supervision-release'].includes(flag))) {
-    console.error('Usage: node scripts/build-opencrew.mjs <new-output-directory> [--core-only|--activation|--supervision-stage|--supervision-cutover|--supervision-release]');
+  if (!destination || extra.length || (flag !== undefined && !['--core-only', '--supervision-stage'].includes(flag))) {
+    console.error('Usage: node scripts/build-opencrew.mjs <new-output-directory> [--core-only|--supervision-stage]');
     process.exitCode = 2;
   } else {
-    try { console.log(JSON.stringify(buildOpenCrew(destination, { coreOnly: flag === '--core-only', activation: flag === '--activation', supervisionStage: flag === '--supervision-stage', supervisionCutover: flag === '--supervision-cutover', supervisionRelease: flag === '--supervision-release' }))); }
+    try { console.log(JSON.stringify(buildOpenCrew(destination, { coreOnly: flag === '--core-only', supervisionStage: flag === '--supervision-stage' }))); }
     catch (error) { console.error(error.message); process.exitCode = 1; }
   }
 }

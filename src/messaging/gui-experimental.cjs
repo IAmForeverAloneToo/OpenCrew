@@ -273,6 +273,8 @@ const CSS = `
 .ocw-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--oc-mute)}
 .ocw-foot label{display:flex;align-items:center;gap:5px;cursor:pointer}
 .ocw-ids{font-family:ui-monospace,monospace;font-size:11px;color:var(--oc-mute);user-select:text}
+.ocw-tasks{margin:2px 0 0;padding-left:16px;display:grid;gap:3px}
+.ocw-tasks .ocw-badge{margin-right:6px}
 .ocw-run{border:1px solid var(--oc-line);border-radius:9px;padding:10px 11px;display:grid;gap:6px;overflow-x:auto}
 .ocw-run table{border-collapse:collapse;font-size:12px;width:100%}
 .ocw-run th{text-align:left;color:var(--oc-mute);font-weight:550;padding:2px 8px 2px 0;white-space:nowrap}
@@ -726,6 +728,22 @@ module.exports.default = gui.Plugin.define({
           }
           if (task.needs && NEEDS_HINTS[task.needs]) lines.push(h('div', { cls: 'ocw-meta', text: NEEDS_HINTS[task.needs] }));
           lines.push(h('div', { cls: 'ocw-ids', text: `${text(task.assignmentID)}${task.revision > 1 ? ` · attempt ${task.revision}` : ''}` }));
+          // The card leads with the task that needs you; the worker's other
+          // live tasks are listed under it so none is hidden.
+          const others = (Array.isArray(worker.tasks) ? worker.tasks : []).filter((other) => other && other.assignmentID !== task.assignmentID);
+          const extra = Number.isSafeInteger(worker.moreTasks) && worker.moreTasks > 0 ? worker.moreTasks : 0;
+          if (others.length || extra) {
+            const items = others.map((other) => {
+              const [otherLabel, otherTone] = phaseOf(other);
+              return h('li', { 'data-crew-task': text(other.assignmentID), title: text(other.assignmentID) }, [
+                h('span', { cls: 'ocw-badge', 'data-tone': otherTone, 'data-crew-phase': text(other.phase), text: otherLabel }),
+                h('span', { text: other.summary || '(no task text)' }),
+              ]);
+            });
+            if (extra) items.push(h('li', { cls: 'ocw-meta', text: `and ${extra} more` }));
+            lines.push(h('div', { cls: 'ocw-meta', text: `Also open: ${others.length + extra}` }));
+            lines.push(h('ul', { cls: 'ocw-tasks', 'data-crew-other-tasks': String(others.length + extra) }, items));
+          }
           return h('div', { cls: 'ocw-task' }, lines);
         }
 

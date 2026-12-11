@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { assertRunReleaseBoundary, buildOpenCrew } from '../../scripts/build-opencrew.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 
 function fixture(t) {
   const temp = join(process.env.LOCALAPPDATA || tmpdir(), ...(process.env.LOCALAPPDATA ? ['Temp', 'opencode'] : ['opencode']));
@@ -14,18 +14,6 @@ function fixture(t) {
   t.after(() => rmSync(dir, { recursive: true }));
   return dir;
 }
-
-test('0.3.x release boundary rejects either half of the run workflow in a hotfix', () => {
-  const legacy = new Map([['dist/assignments.js', Buffer.from('export const assignments = {}')]]);
-  const separateModule = new Map([...legacy, ['dist/crew-runs.js', Buffer.from('export const runs = {}')]]);
-  const runPolicyOnly = new Map([...legacy, ['dist/run-mode.js', Buffer.from('export const mode = {}')]]);
-  const adapterOnly = new Map([['dist/assignments.js', Buffer.from('export const runAdapter = {}')]]);
-  assert.doesNotThrow(() => assertRunReleaseBoundary('0.3.2', legacy));
-  for (const contents of [separateModule, runPolicyOnly, adapterOnly]) {
-    assert.throws(() => assertRunReleaseBoundary('0.3.2', contents), /0\.3\.x package cannot ship run code/);
-    assert.doesNotThrow(() => assertRunReleaseBoundary('0.4.0-dev', contents));
-  }
-});
 
 test('core build is relocatable and manifest authenticates every generated file', async t => {
   const home = fixture(t);
@@ -57,11 +45,10 @@ test('building never overwrites an existing directory or file', t => {
   assert.equal(readFileSync(sentinel, 'utf8'), 'unchanged');
 });
 
-test('older profiles cannot include production grant code or the offline signer', t => {
+test('no profile ships production grant code or the offline signer', t => {
   const home = fixture(t);
   for (const [name, options] of Object.entries({
-    core: { coreOnly: true }, development: {}, activation: { activation: true },
-    privateCutover: { supervisionCutover: true }, stage: { supervisionStage: true },
+    core: { coreOnly: true }, release: {}, stage: { supervisionStage: true },
   })) {
     const { manifest } = buildOpenCrew(join(home, name), options);
     assert(!manifest.files.some(f => /(?:\/supervision\/(?:authority|author-plan|grant|grant-file|production-permit|production-host)\.js$|sign-grant)/.test(f.path)),
@@ -83,15 +70,25 @@ test('a new core helper cannot enter a package without a package-boundary review
   assert(!existsSync(out));
 });
 
-test('the release ships the organization module and the frozen profiles build without stage-only code', t => {
+test('every profile ships the organization module and no stage-only folders', t => {
   const home = fixture(t);
   for (const [name, options] of Object.entries({
-    core: { coreOnly: true }, release: {}, activation: { activation: true },
-    oldCandidate: { supervisionCutover: true }, stage: { supervisionStage: true }, production: { supervisionRelease: true },
+    core: { coreOnly: true }, release: {}, stage: { supervisionStage: true },
   })) {
     const { manifest } = buildOpenCrew(join(home, name), options);
     assert(manifest.files.some(file => file.path === 'dist/organization.js'), `${name} must ship the organization module`);
     assert(!manifest.files.some(file => /(?:^|\/)(?:playbooks|organization)\//.test(file.path)), `${name} must not ship stage-only folders`);
+  }
+});
+
+test('the retired 0.4 and 0.5 build lanes are gone', t => {
+  const home = fixture(t);
+  const { manifest } = buildOpenCrew(join(home, 'release'));
+  assert.equal(manifest.profile, 'release');
+  assert(!manifest.files.some(file => /activation|supervision-release|production-permit/.test(file.path)));
+  // Old flags are not silently accepted as a different profile.
+  for (const flag of ['activation', 'supervisionCutover', 'supervisionRelease']) {
+    assert.equal(buildOpenCrew(join(home, flag), { [flag]: true }).manifest.profile, 'release');
   }
 });
 

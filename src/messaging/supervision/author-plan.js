@@ -64,7 +64,7 @@ export function readSupervisionAuthorPlan({ db, assignmentAdapter, manager, runI
     db.exec('COMMIT');
     return result;
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
+    try { if (db.isTransaction) db.exec('ROLLBACK'); } catch { /* keep the original failure */ }
     throw error;
   }
 }

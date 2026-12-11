@@ -44,11 +44,11 @@ test('opt-in is exact to the session, directory, project and physical mailbox, a
 
 test('the wrapped stage package is not installed by ordinary builds and refuses an inappropriate DB before setup', async t => {
   const dir = stage(t), built = buildOpenCrew(join(dir, 'wrapped'), { supervisionStage: true });
-  const release = buildOpenCrew(join(dir, 'regular'), { activation: true });
+  const release = buildOpenCrew(join(dir, 'regular'));
   assert.equal(built.manifest.profile, 'supervision-stage');
   assert(built.manifest.files.some(f => f.path === 'dist/supervision/host.js'));
   assert(!release.manifest.files.some(f => f.path.startsWith('dist/supervision/')));
-  assert.throws(() => buildOpenCrew(join(dir, 'not-allowed'), { supervisionStage: true, activation: true }), /incompatible/);
+  assert.throws(() => buildOpenCrew(join(dir, 'not-allowed'), { supervisionStage: true, coreOnly: true }), /incompatible/);
   const before = process.env.OPENCREW_DATA_DIR;
   process.env.OPENCREW_DATA_DIR = join(dir, 'inappropriate-mailbox');
   try {

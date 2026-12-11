@@ -273,3 +273,37 @@ test('with organization off the overview has no organization field', async (t) =
   await hire(host, 'alpha');
   assert.equal((await crew(host)).organization, undefined);
 });
+
+test('a worker with several live tasks shows all of them, led by the one that needs the manager', async (t) => {
+  const host = await panelHost(t);
+  host.brainFor = () => null; // the worker does not run on its own
+  const beta = await hire(host, 'beta');
+  for (const text of ['First task', 'Second task', 'Third task']) {
+    const assigned = await act(host, { action: 'assign', worker: beta, text });
+    assert.equal(assigned.status, 'ok', assigned.message);
+  }
+  let view = await crew(host);
+  let worker = view.workers.find(w => w.sessionID === beta);
+  assert.deepEqual(worker.tasks.map(task => task.summary), ['Third task', 'Second task', 'First task']);
+  assert.equal(worker.task.summary, 'Third task');
+  assert.equal(worker.moreTasks, 0);
+
+  // The oldest task is submitted: the card now leads with it.
+  const first = worker.tasks.find(task => task.summary === 'First task');
+  const report = await host.call('opencrew_report', { attempt_id: first.attemptID, state: 'submitted', text: 'DONE first' }, { sessionID: beta });
+  assert.match(report, /submitted/i);
+  view = await crew(host);
+  worker = view.workers.find(w => w.sessionID === beta);
+  assert.equal(worker.task.summary, 'First task');
+  assert.equal(worker.task.needs, 'review');
+  assert.equal(worker.tasks.length, 3);
+  assert.equal(view.counts.needsYou, 1);
+
+  // Accepted work leaves the live list.
+  const accepted = await act(host, { action: 'review', assignmentID: first.assignmentID, attemptID: first.attemptID, decision: 'accepted' });
+  assert.equal(accepted.status, 'ok', accepted.message);
+  view = await crew(host);
+  worker = view.workers.find(w => w.sessionID === beta);
+  assert.deepEqual(worker.tasks.map(task => task.summary), ['Third task', 'Second task']);
+  assert.equal(worker.task.summary, 'Third task');
+});

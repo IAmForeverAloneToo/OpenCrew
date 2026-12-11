@@ -1,8 +1,9 @@
 // One-call crew snapshot for the live OpenCrew panel.
 //
 // The panel shows, for each of the manager's workers in this project: whether
-// it is running, its current tracked task in plain words, whether that task
-// stalled or needs the manager, and the worker's latest reply. Everything is
+// it is running, its live tracked tasks in plain words (the one that needs the
+// manager first), whether a task stalled or needs the manager, and the
+// worker's latest reply. Everything is
 // read in one RPC so the window can refresh on every change event without
 // paging or a second round trip.
 //
@@ -17,6 +18,9 @@ import { atPanelDirectory } from './crew-board.js';
 import { makeWorkerModelView } from './worker-model.js';
 
 export const OVERVIEW_MAX_WORKERS = 60;
+// Live tasks listed per worker; the rest are counted.
+export const OVERVIEW_MAX_TASKS = 8;
+const LIVE_STATUSES = ['open', 'picked_up', 'blocked', 'changes_requested', 'submitted'];
 const SUMMARY_CHARS = 140;
 const ROLE_CHARS = 120;
 const EXCERPT_CHARS = 240;
@@ -65,13 +69,36 @@ export function taskPhase({ status, workState, admission, stalled }) {
   return { phase: 'unknown', needs: null };
 }
 
-function readTask(db, workerID, assignmentsReady) {
-  if (!assignmentsReady) return null;
-  const assignment = db.prepare(
-    `SELECT id, manager_session, text, status, current_attempt_id, created_at, updated_at
-     FROM assignments WHERE worker_session=? ORDER BY created_at DESC, id DESC LIMIT 1`
-  ).get(workerID);
-  if (!assignment) return null;
+const ASSIGNMENT_COLUMNS = 'id, manager_session, text, status, current_attempt_id, created_at, updated_at';
+
+// Every live task of a worker, newest first, and the one the card leads
+// with: the newest that needs the manager, else the newest live one. A
+// worker with nothing live shows its last finished task.
+function readTasks(db, workerID, assignmentsReady) {
+  const none = { task: null, tasks: [], moreTasks: 0 };
+  if (!assignmentsReady) return none;
+  const marks = LIVE_STATUSES.map(() => '?').join(',');
+  const live = db.prepare(
+    `SELECT ${ASSIGNMENT_COLUMNS} FROM assignments WHERE worker_session=? AND status IN (${marks})
+     ORDER BY created_at DESC, id DESC LIMIT ?`
+  ).all(workerID, ...LIVE_STATUSES, OVERVIEW_MAX_TASKS + 1);
+  if (!live.length) {
+    const last = db.prepare(
+      `SELECT ${ASSIGNMENT_COLUMNS} FROM assignments WHERE worker_session=? ORDER BY created_at DESC, id DESC LIMIT 1`
+    ).get(workerID);
+    return last ? { task: describeTask(db, last), tasks: [], moreTasks: 0 } : none;
+  }
+  let moreTasks = 0;
+  if (live.length > OVERVIEW_MAX_TASKS) {
+    live.length = OVERVIEW_MAX_TASKS;
+    const total = db.prepare(`SELECT COUNT(*) AS n FROM assignments WHERE worker_session=? AND status IN (${marks})`).get(workerID, ...LIVE_STATUSES);
+    moreTasks = Math.max(0, Number(total?.n ?? 0) - OVERVIEW_MAX_TASKS);
+  }
+  const tasks = live.map(row => describeTask(db, row));
+  return { task: tasks.find(task => task.needs) ?? tasks[0], tasks, moreTasks };
+}
+
+function describeTask(db, assignment) {
   const attempt = db.prepare(
     `SELECT id, revision, state, text, idempotency_source, created_at, updated_at FROM assignment_attempts WHERE id=?`
   ).get(assignment.current_attempt_id) ?? null;
@@ -174,9 +201,11 @@ export async function readCrewOverview({
     if (workers.length >= OVERVIEW_MAX_WORKERS) { omitted += 1; continue; }
     const id = row.worker.session_id;
     let task = null;
+    let tasks = [];
+    let moreTasks = 0;
     let reply = null;
     try {
-      task = readTask(db, id, tables.assignments);
+      ({ task, tasks, moreTasks } = readTasks(db, id, tables.assignments));
       reply = readReply(db, id, manager, task, tables);
     } catch {
       notes.push('Some task details could not be read; the rest of the crew is shown.');
@@ -194,6 +223,8 @@ export async function readCrewOverview({
       idleSince: row.state === 'idle' ? sessionTime(row.info, 'idle') : null,
       model,
       task,
+      tasks,
+      moreTasks,
       reply,
     });
   }
@@ -210,7 +241,7 @@ export async function readCrewOverview({
     running: active.filter(worker => worker.state === 'running').length,
     idle: active.filter(worker => worker.state === 'idle').length,
     needsYou: workers.filter(worker => worker.task?.needs).length,
-    stalled: workers.filter(worker => worker.task?.needs === 'stalled').length,
+    stalled: workers.filter(worker => worker.tasks.some(task => task.needs === 'stalled')).length,
     retired: workers.length - active.length,
   };
   return { now, counts, workers, more: roster.nextCursor !== null, notes };

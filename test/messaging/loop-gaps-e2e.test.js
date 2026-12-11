@@ -270,3 +270,50 @@ test('a hung delivery to one session does not hold up mail to others, and nothin
   const text = existsSync(log) ? readFileSync(log, 'utf8') : '';
   assert(!/poller error|database is not open|delivery of .* failed: .*(closed|not open)/i.test(text), text.split('\n').slice(-5).join('\n'));
 });
+
+test('mail the host admitted but the mailbox could not record is recorded later and never sent twice', async t => {
+  const host = await setup(t, { label: 'e2e-unrecorded' });
+  host.addSession('ses_peer', { title: 'peer' });
+  // The mailbox refuses to mark the row delivered, like a database that stays busy.
+  host.mailbox.exec(`CREATE TRIGGER test_busy_mark BEFORE UPDATE OF status ON mail
+    WHEN NEW.status='delivered' BEGIN SELECT RAISE(ABORT, 'database is locked'); END`);
+  const receipt = await host.call('opencrew_send', { to: 'ses_peer', text: 'only once' }, { sessionID: MANAGER });
+  assert.match(receipt, /admitted|delivered|accepted/i);
+  const id = host.row(`SELECT id FROM mail WHERE to_session='ses_peer'`).id;
+  assert.equal(host.row(`SELECT status FROM mail WHERE id=?`, id).status, 'delivering');
+  // The lease runs out while the mailbox is still busy: nothing is sent again.
+  host.expireLeases();
+  await delay(200);
+  host.skipBackoff();
+  await delay(200);
+  assert.equal(host.syntheticCalls.filter(c => c.sessionID === 'ses_peer').length, 1);
+  host.mailbox.exec('DROP TRIGGER test_busy_mark');
+  await host.until(() => host.row(`SELECT status FROM mail WHERE id=?`, id).status === 'delivered', { what: 'the admission to be recorded' });
+  assert.equal(host.syntheticCalls.filter(c => c.sessionID === 'ses_peer').length, 1);
+  assert.equal(host.inbox('ses_peer').length, 1);
+  assert.match(readFileSync(join(host.dataDir, 'opencrew.log'), 'utf8'), /was admitted but not recorded yet: database is locked/);
+});
+
+test('ask, converse and broadcast with wait:false return at once and the answers still arrive once as messages', async t => {
+  const host = await setup(t, { label: 'e2e-nowait' });
+  for (const id of ['ses_asked', 'ses_talker', 'ses_crowd']) host.addSession(id, { title: id });
+  const started = Date.now();
+  const asked = await host.call('opencrew_ask', { to: 'ses_asked', text: 'What is the port?', wait: false }, { sessionID: MANAGER });
+  const conversed = await host.call('opencrew_converse', { to: 'ses_talker', text: 'Which branch?', wait: false }, { sessionID: MANAGER });
+  const broadcast = await host.call('opencrew_broadcast', { to: ['ses_crowd'], text: 'Any blockers?', wait: false }, { sessionID: MANAGER });
+  assert(Date.now() - started < 3000, 'none of the calls waited');
+  assert.match(asked, /You are not waiting: its answer is sent to you once as a message/);
+  assert.match(conversed, /You are not waiting/);
+  assert.match(broadcast, /sent, not waiting/);
+
+  const askId = /ask (sl_\S+):/.exec(asked)[1];
+  const talk = /Conversation (cnv_\S+):/.exec(conversed)[1];
+  const crowd = /\[(cnv_\S+)\]/.exec(broadcast)[1];
+  await host.call('opencrew_send', { to: MANAGER, reply_to: askId, text: 'Port 8080.' }, { sessionID: 'ses_asked' });
+  await host.call('opencrew_final', { conversation_id: talk, text: 'Use main.' }, { sessionID: 'ses_talker' });
+  await host.call('opencrew_final', { conversation_id: crowd, text: 'None.' }, { sessionID: 'ses_crowd' });
+  await host.settle();
+  assert.equal(managerMail(host, /Late answer to your question[\s\S]*Port 8080\./).length, 1);
+  assert.equal(managerMail(host, /Late final answer[\s\S]*Use main\./).length, 1);
+  assert.equal(managerMail(host, /Late final answer[\s\S]*None\./).length, 1);
+});
