@@ -1,118 +1,98 @@
-# OpenCrew organization controls
+# Goals, queue, schedules and budgets
 
-## Goals and manager delegation
+These ship in the normal install and are on by default. Each manager has its
+own goals, queue and budgets; a worker that manages its own crew has its own
+too.
 
-A goal groups existing assignments and saved playbook runs. It is not an
-assignment, an execution lease, or an approval. The manager who creates a goal
-owns it in the current native project and location.
+## Goals
 
-The private organization fixture adds `opencrew_goal`:
-
-| Action | Fields | Effect |
-| --- | --- | --- |
-| `create` | `title`, `brief`, `idempotency_key` | Create one goal. Repeating the same key and details returns that goal. |
-| `list` | Optional `limit`, `after` | Read a page of goals you own or may access. |
-| `read` | `goal_id` | Read the goal and visible work IDs. An inaccessible goal looks like a missing one. |
-| `delegate` | `goal_id`, `manager` | Grant access to that goal to an active worker the owner directly manages in this location. Repeating an active grant returns its existing ID. |
-| `revoke` | `goal_id`, `grant_id` | Revoke that exact grant. A later grant has a different ID. |
-| `link` | `goal_id`, `kind`, `id` | Associate an exact assignment or playbook run you own. Does not send or change the work. |
-
-A delegate can link their own work and see their own links for that goal. The
-owner can see the goal's link and grant history. A delegate cannot pass on
-access to that goal or control another manager's workers, assignments or runs.
-Retirement suspends access without deleting the unrevoked grant. Directory,
-project and session state are checked through OpenCode immediately before
-the SQLite transaction. Native session changes and mailbox writes do not
-share a transaction. These checks are not a filesystem or process sandbox.
-
-Links are immutable in this slice. A link records the work owner and scope
-when linked, not a guarantee that the work never moves or changes afterward.
-Link and grant views show IDs, not worker messages, reports or approvals.
-Fixed review run IDs are not accepted as playbook run IDs.
-
-## Shared queue
-
-The private fixture also exposes `opencrew_queue`. Members of a goal can
-create and list jobs. Only an explicit new claim can send one tracked job,
-and only to a worker the claimant manages. Merely enqueuing a job does not
-send work. Pausing runs stops new claims from dispatching, not work that was
-already admitted.
-Queue text uses the tracked assignment outer-whitespace rule at creation;
-dispatch uses the persisted body and never truncates it.
+`opencrew_goal` gives tracked work a purpose.
 
 | Action | Fields | Effect |
 | --- | --- | --- |
-| `enqueue` | `goal_id`, `text`, `idempotency_key` | Record one job, without dispatch. |
-| `list` | `goal_id`, optional `limit`, `after` | Read job IDs and their current states, including a previous claim after restart, without sending. |
-| `claim` | `goal_id`, `job_id`, `worker` | Reserve an available slot and dispatch once. Contenders do not become owners. |
-| `reconcile` | `goal_id`, `job_id` | Release your claim if its exact receipt and idle proof qualify. Otherwise report why it is still held. Never resend. |
+| `create` | `title`, optional `brief`, `parent_goal` | New active goal, or a sub-goal of one of yours. |
+| `list` | optional `all` | Your goals as a tree with progress. `all` includes done and dropped goals. |
+| `read` | `goal_id` | The brief, progress, sub-goals, linked assignments and queued tasks. |
+| `update` | `goal_id`, any of `status`, `title`, `brief`, `parent_goal` | `status` is `active`, `done` or `dropped`. Leaving `active` cancels the goal's queued tasks. `parent_goal: ""` makes it top level. |
+| `link` / `unlink` | `goal_id`, `assignment_id` | Count one of your existing assignments toward the goal, or stop counting it. |
 
-The private fixture allows one held queue slot per native project, including
-across locations, and never more than one held slot per worker. This is not a
-limit on manual assignments or native model turns. If admission is uncertain,
-the slot stays held. An applied submission on the current admitted attempt
-and a native idle timestamp at or after that submission release the slot.
-An idle timestamp tied with a busy timestamp does not establish which came last.
-Closing, revoking, retiring, losing contact, or waiting does not release a slot
-by itself. There is no automatic retry or recovery for a claim with no receipt.
-Dispatch checks the native session snapshots it just read. OpenCode can move
-a session between those reads and the mailbox commit; the queue cannot lock
-the native sessions as part of its SQLite transaction.
+`opencrew_assign` and `opencrew_queue` take an optional `goal`, which links
+the new assignment. Progress is counted from the linked assignments:
+accepted or reviewed is done, submitted is waiting for review, blocked is
+blocked, closed is not counted, everything else is in progress. Queued tasks
+are counted too.
 
-## Queue budget
+Workers can read the goals of the managers above them, so a task can point a
+worker at its goal for context. Only the owner can change a goal.
 
-The optional private budget fixture reserves a fixed number of units before
-sending work. It creates the reservation and queue claim together. If the
-project does not have enough units, neither is recorded and no work is sent.
-Two managers cannot reserve the same remaining units. The check does not
-apply to ordinary assignments or direct model calls.
+## Queue and schedules
 
-Reserved units are estimates, not money charged by a provider. A worker
-submission or released queue slot does not settle cost. An exact observation
-from a trusted source can settle a reservation once; if none is available,
-the estimate stays held. The fixture does not read or measure live bills, and
-no agent tool can set the cap or submit actuals.
+`opencrew_queue` is a backlog that OpenCrew works through for you.
 
-## Qualification boundary
+| Action | Fields | Effect |
+| --- | --- | --- |
+| `add` | `text`, optional `worker`, `goal`, `priority`, `every`, `idempotency_key` | Queue a task. Without `worker`, any of your active workers can take it. `priority` is -100 to 100, higher first. With `every` ("30m", "2h", "1d"; 5 minutes to 31 days) it creates a schedule instead. |
+| `list` | optional `all` | Waiting, in-flight and failed tasks plus schedules. `all` adds dispatched tasks. |
+| `cancel` | `id` | Cancel a waiting task (`job_...`) or remove a schedule (`sch_...`). |
+| `pause` / `resume` | optional `id` | Pause or resume the whole queue, or one schedule. |
 
-The organization fixture is an explicit programmatic build of the private
-keyless playbook stage. Ordinary packages and the default keyless stage do
-not expose these tools. Run
-`node scripts/verify-opencrew-organization-stage.mjs` for the private
-Windows 2.2.5 chat and restart checks. It uses synthetic sessions and a
-scripted provider, not a live Desktop session or installed release.
-Pass `--queue` for the separate queue qualification.
-Pass `--budget` to verify refusal and restart with two slots and a budget for
-one job. This test uses fixed synthetic units, not provider pricing. These
-fixture variants are not a way to convert an existing queue to a new policy.
+A worker is free when it has no assignment that is open, picked up, blocked or
+has changes requested. A submitted assignment does not hold the worker. When a
+worker is free, OpenCrew hands it the highest-priority waiting task as an
+ordinary tracked assignment, through the same checks as `opencrew_assign`.
+Among free workers, the one that has waited longest for work goes first.
+Dispatch happens in the plugin's existing poller: it wakes only the worker
+that gets the task, never the manager. The worker's report wakes the manager
+as usual.
 
-## Passive queue notices
+Each task is dispatched with one fixed idempotency key, so a crash, a restart
+or a second OpenCode window on the same mailbox never creates a second
+assignment for it. If a worker can't take a task meant for any worker (for
+example it moved to another project), the task goes back to the queue for
+another worker. A task for a named worker that is retired, or that fails to
+dispatch five times, is marked failed and the manager gets one notice.
 
-The alert fixture adds `opencrew_queue_alert` for an exact `goal_id` and
-`job_id`. `inspect` checks your claimed job and can record one notice. `read`
-only returns an existing notice. Neither action sends a message, wakes a
-worker, retries dispatch, or changes an assignment.
+A schedule queues its task every interval. While the previous run is still
+waiting or being worked on, the next run is skipped and counted, so a slow
+worker never piles up copies.
 
-A failed or unconfirmed admission is not a worker stall. For admitted work,
-an idle worker with no confirmed progress is reported separately from a job
-whose progress could not be verified. The notice records the exact attempt
-when known, an observation time, and a suggested next action, not the job
-body. Repeated inspection does not repost it. A stored notice is historical,
-not proof that work is still stalled.
+## Budgets
 
-Pass `--alerts` to exercise this on the private service. This fixture uses
-on-demand inspection, not automatic detection or scheduled dispatch.
+`opencrew_budget` caps what workers spend, in US dollars, from the cost
+OpenCode reports for each worker session.
 
-## Opt-in scheduling fixture
+| Action | Fields | Effect |
+| --- | --- | --- |
+| `status` | none | Spend and limits for each worker and the crew. |
+| `set` | `limit_usd`, optional `scope`, `worker`, `period` | `scope` is `each` (default: every worker without its own budget), `worker` (one worker, needs `worker`) or `crew` (all your workers together). `period` is `monthly` (default, calendar month in UTC) or `total`. Setting a budget again changes it. |
+| `remove` | `scope`, `worker` | Remove that budget. |
 
-`--schedule` exercises one explicitly enrolled queue job on the private
-Windows service. The enrollment names the exact job, manager, worker,
-project, and due time and is bound to that mailbox. No manager or worker
-tool can create a schedule or supply its clock. There is no default or
-recurring scheduler.
+Spend is checked about once a minute (plugin option `budgetCheckMs`) and
+before each dispatch or assignment to a worker with a budget. When a budget
+reaches 80%, the manager gets one warning; at 100% it gets one notice. Each is
+sent once per budget, worker and period, and again only after the limit is
+changed. From 100%, the worker (or the whole crew) gets no new tracked work:
+`opencrew_assign` refuses, queued tasks wait, and a crew at its limit cannot
+hire. Raising the limit, removing the budget or the start of a new month
+releases waiting tasks. Work already running continues unless the plugin
+option `budgetInterrupt: true` is set, which also interrupts the worker's
+running turn when it reaches its limit.
 
-A due schedule uses the normal queue to check pause, authority, worker
-capacity, and budget. A committed occurrence is not attempted again after
-restart. A hold or unclear outcome is not an admission or a completion.
-Turning the clock off does not cancel work already admitted. This qualifies
-the private fixture, not production user configuration or deployment.
+Cost comes only from the worker's own session. Subagent sessions a worker
+starts are not counted, and nothing is charged for a session whose cost
+OpenCode does not report. Monthly spend is counted from the first time the
+worker is seen in that month, so spend from before OpenCrew first saw a
+worker counts as earlier.
+
+## Options
+
+In the plugin options of `opencode.json`:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `organization` | `true` | `false` turns off goals, the queue and budgets. An object such as `{ "budgets": false }` turns off one part. |
+| `budgetCheckMs` | `60000` | How often worker spend is read. |
+| `budgetInterrupt` | `false` | Interrupt a worker's running turn when it reaches its limit. |
+
+The tables live in the same mailbox (`org_*`). Turning a part off hides its
+tools and stops its background work; its data is kept.

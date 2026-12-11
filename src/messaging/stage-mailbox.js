@@ -2,8 +2,8 @@
 // development plugin use the same path check. This is a startup guard against
 // accidental live use, not an OS sandbox or a promise about later path swaps.
 import { lstatSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { tmpdir } from 'node:os';
 import { LEGACY_LOG_NAMES, LOG_NAMES } from './legacy-names.js';
 
 export function runStageMailboxAllowed(directory) {
@@ -43,15 +43,4 @@ export function isSupervisorStageMailbox(db) {
 
 export function isSupervisorStageDirectory(dir) {
   return typeof dir === 'string' && /^crew-supervisor-[A-Za-z0-9-]+$/.test(basename(dir)) && runStageMailboxAllowed(dir);
-}
-
-export function isPlaybookStageDirectory(dir) {
-  const home = homedir();
-  // A stage in the real user's temp tree is not a private OpenCode profile.
-  // Require the owned redirected native test home as well as the mailbox fence.
-  return process.platform === 'win32' && process.env.OPENCODE_SIMULATE === '1' &&
-    basename(home) === 'home' && /^sc-activation-qualification-[A-Za-z0-9]+$/.test(basename(dirname(home))) &&
-    typeof process.env.LOCALAPPDATA === 'string' &&
-    resolve(process.env.LOCALAPPDATA).toLowerCase() === resolve(home, 'AppData', 'Local').toLowerCase() &&
-    typeof dir === 'string' && /^crew-playbook-[A-Za-z0-9-]+$/.test(basename(dir)) && runStageMailboxAllowed(dir);
 }

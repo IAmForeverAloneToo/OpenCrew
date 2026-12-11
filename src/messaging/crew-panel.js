@@ -416,7 +416,7 @@ function actionSummary(db, act, message) {
 
 export function makePanelHandlers({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled = true, onAction,
+  actions, actionsEnabled = true, onAction, readOrganization,
 }) {
   if (!db || typeof db.prepare !== 'function') throw new TypeError('the crew panel requires the mailbox database');
   if (typeof getSessionInfo !== 'function') throw new TypeError('the crew panel requires getSessionInfo');
@@ -446,7 +446,11 @@ export function makePanelHandlers({
           db, manager, managerProject: workerProject(managerInfo), getSessionInfo, getModelScope,
           location: context.location, retired,
         });
-        return { status: 'ok', actions: canAct, ...overview };
+        let organization;
+        // Goals, queue and budgets are extra; the crew still shows without them.
+        try { organization = typeof readOrganization === 'function' ? readOrganization(manager) : undefined; }
+        catch { organization = undefined; }
+        return { status: 'ok', actions: canAct, ...overview, ...(organization ? { organization } : {}) };
       } catch (error) {
         if (error instanceof ManagerControlError) return failure('INVALID_INPUT', error.message);
         return failure('UNAVAILABLE', 'the crew could not be read from this location');
@@ -596,14 +600,14 @@ export function makePanelHandlers({
 export const EMIT_GAP_MS = 250;
 export async function registerCrewPanel({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled, onAction,
+  actions, actionsEnabled, onAction, readOrganization,
 } = {}) {
   if (!context || typeof context.rpc?.register !== 'function') {
     throw new Error('this OpenCode host does not provide plugin RPC; the crew panel was not registered');
   }
   let notify = () => {};
   const handlers = makePanelHandlers({
-    context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled,
+    context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled, readOrganization,
     onAction: async (done) => {
       try { await onAction?.(done); } finally { notify('action'); }
     },

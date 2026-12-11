@@ -72,18 +72,26 @@ jobs stopped. `opencrew_fire` retires a worker but keeps its session. To
 close unfinished work, use `opencrew_assignment` with `action: "close"` and
 the exact `attempt_id`.
 
+## Goals, queue and budgets
+
+- `opencrew_goal` keeps the why: create a goal (with `parent_goal` for a
+  sub-goal), pass `goal` to `opencrew_assign` or `opencrew_queue`, and read
+  progress with `list`. Mark it `done` or `dropped` with `update`.
+- `opencrew_queue` with `action: "add"` is a backlog. OpenCrew gives each
+  task to a free worker (or the named `worker`) as a tracked assignment,
+  without waking you. Prefer it over waiting to assign the next task by hand.
+  `every: "1h"` repeats a task; a run is skipped while the last is open.
+- `opencrew_budget` sets dollar limits per worker (`each` or `worker`) or for
+  the `crew`, `monthly` or `total`. A worker at its limit gets no new tracked
+  work; tell the user instead of working around it.
+
 ## Review runs
 
-`opencrew_run_start` prepares a three-worker cross-review; it sends nothing.
-`opencrew_run` with `action: "advance"` dispatches the next step, and
-`opencrew_runs` lists runs. If run mode is paused, tell the operator. Three
-cross-reviews mean ready for a decision, not human approval.
-
-## Check for reusable playbooks
-
-Saved playbooks are a separate workflow that this skill does not assume. If
-the host doesn't show playbook tools, tell the user instead of substituting a
-review run or an untracked assignment.
+`opencrew_run_start` prepares a cross-review with 2 to 6 workers, each
+reviewing the next one's work; it sends nothing. `opencrew_run` with
+`action: "advance"` dispatches the next step, and `opencrew_runs` lists runs.
+If run mode is paused, tell the operator. Cross-reviews mean ready for a
+decision, not human approval.
 
 ## Safety and reporting
 

@@ -221,3 +221,28 @@ test('overview text is bounded to one display line', () => {
   assert.equal(taskPhase({ status: 'open', workState: 'created', admission: 'admitted', stalled: false }).phase, 'delivered');
   assert.equal(taskPhase({ status: 'changes_requested', workState: 'submitted', admission: 'admitted', stalled: false }).needs, 'changes');
 });
+
+test('the overview carries goals, the queue and budgets, and a change to them refreshes the panel', async (t) => {
+  const host = await panelHost(t, { options: { budgetCheckMs: 20 } });
+  const alpha = await hire(host, 'alpha');
+  await host.settle();
+  host.session(alpha).info.cost = 1.5;
+  const call = (name, input) => host.call(name, input, { sessionID: MANAGER });
+  const goal = /\b(goal_[0-9a-f]+)/.exec(await call('opencrew_goal', { action: 'create', title: 'Launch' }))[1];
+  await call('opencrew_budget', { action: 'set', limit_usd: 3 });
+  await call('opencrew_queue', { action: 'pause' });
+  const before = host.rpcEvents.length;
+  await call('opencrew_queue', { action: 'add', text: 'Draft the announcement', goal });
+  await host.until(() => host.rpcEvents.length > before, { what: 'a changed event for the queued task' });
+  const view = await crew(host);
+  assert.deepEqual(view.organization.goals.map(g => [g.id, g.title, g.progress.queued]), [[goal, 'Launch', 1]]);
+  assert.deepEqual(view.organization.queued.map(j => [j.status, j.text]), [['queued', 'Draft the announcement']]);
+  assert.equal(view.organization.paused, true);
+  assert.deepEqual(view.organization.budgets[alpha], { spent: 1.5, limit: 3, period: 'monthly', stopped: false });
+});
+
+test('with organization off the overview has no organization field', async (t) => {
+  const host = await panelHost(t, { options: { organization: false } });
+  await hire(host, 'alpha');
+  assert.equal((await crew(host)).organization, undefined);
+});

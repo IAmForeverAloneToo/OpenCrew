@@ -83,18 +83,15 @@ test('a new core helper cannot enter a package without a package-boundary review
   assert(!existsSync(out));
 });
 
-test('the source-only playbook library is not shipped by any existing profile', t => {
+test('the release ships the organization module and the frozen profiles build without stage-only code', t => {
   const home = fixture(t);
-  const playbooks = new URL('../../src/messaging/playbooks/', import.meta.url);
-  // Ensure this remains a positive integration check once the modules land,
-  // not an assertion that succeeds only because nothing exists to include.
-  for (const module of ['definitions.js', 'library.js']) assert(existsSync(new URL(module, playbooks)), module);
   for (const [name, options] of Object.entries({
-    core: { coreOnly: true }, development: {}, activation: { activation: true },
+    core: { coreOnly: true }, release: {}, activation: { activation: true },
     oldCandidate: { supervisionCutover: true }, stage: { supervisionStage: true }, production: { supervisionRelease: true },
   })) {
     const { manifest } = buildOpenCrew(join(home, name), options);
-    assert(!manifest.files.some(file => /(?:^|\/)playbooks(?:\/|$)/.test(file.path)), `${name} must not ship playbooks`);
+    assert(manifest.files.some(file => file.path === 'dist/organization.js'), `${name} must ship the organization module`);
+    assert(!manifest.files.some(file => /(?:^|\/)(?:playbooks|organization)\//.test(file.path)), `${name} must not ship stage-only folders`);
   }
 });
 
@@ -131,7 +128,8 @@ test('release either contains both self-contained client assets or refuses incom
     assert.match(text, /^---\r?\nname: opencrew-manager\r?\n/);
     const documented = [...text.matchAll(/`(opencrew_[a-z_]+)`/g)].map(match => match[1]).filter(name => name !== 'opencrew_');
     assert(new Set(documented).size >= 14);
-    assert.equal(names.size, 22);
+    assert.equal(names.size, 25);
+    for (const name of ["opencrew_goal", "opencrew_queue", "opencrew_budget"]) assert(names.has(name), name);
     assert(names.has('opencrew_assignments'));
     assert(names.has('opencrew_run_start') && names.has('opencrew_run') && names.has('opencrew_runs'));
     for (const name of documented) assert(names.has(name), `Portable skill refers to unregistered ${name}`);

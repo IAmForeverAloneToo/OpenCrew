@@ -277,6 +277,13 @@ const CSS = `
 .ocw-run table{border-collapse:collapse;font-size:12px;width:100%}
 .ocw-run th{text-align:left;color:var(--oc-mute);font-weight:550;padding:2px 8px 2px 0;white-space:nowrap}
 .ocw-run td{padding:2px 8px 2px 0;vertical-align:top;overflow-wrap:anywhere}
+.ocw-meter{height:4px;border-radius:2px;background:var(--oc-soft);overflow:hidden}
+.ocw-meter>span{display:block;height:100%;background:var(--oc-green)}
+.ocw-meter[data-tone=amber]>span{background:var(--oc-amber)}.ocw-meter[data-tone=red]>span{background:var(--oc-red)}
+.ocw-goal{display:grid;gap:3px;padding:6px 9px;border:1px solid var(--oc-line);border-radius:8px}
+.ocw-goal[data-depth="1"]{margin-left:14px}.ocw-goal[data-depth="2"]{margin-left:28px}
+.ocw-job{display:flex;gap:7px;align-items:baseline;font-size:12px;min-width:0}
+.ocw-job>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 @media (prefers-reduced-motion:no-preference){.ocw-card{transition:border-color .2s}}
 `;
 
@@ -737,6 +744,97 @@ module.exports.default = gui.Plugin.define({
           return h('div', { cls: 'ocw-meta', text: `Model ${model.id}${model.effort ? ` · ${model.effort}` : ''}${source ? ` (${source})` : ''}` });
         }
 
+        // ---- goals, queue and budgets ---------------------------------------
+
+        function money(value) {
+          return `$${(Math.round(Number(value) * 100) / 100).toFixed(2)}`;
+        }
+
+        function organization() {
+          const result = state.overview;
+          const org = result && result.status === 'ok' ? result.organization : null;
+          return org && typeof org === 'object' ? org : null;
+        }
+
+        function budgetOf(sessionID) {
+          const org = organization();
+          return org && org.budgets && typeof org.budgets === 'object' ? org.budgets[sessionID] || null : null;
+        }
+
+        function meter(fraction) {
+          const value = Math.max(0, Math.min(1, Number(fraction) || 0));
+          const tone = value >= 1 ? 'red' : value >= 0.8 ? 'amber' : null;
+          const fill = h('span', {});
+          // CSSOM, not a style attribute, so a strict style policy still allows it.
+          if (fill.style) fill.style.width = `${Math.round(value * 100)}%`;
+          return h('div', { cls: 'ocw-meter', 'data-tone': tone, role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(value * 100)) }, [fill]);
+        }
+
+        function budgetLine(budget) {
+          if (!budget || budget.spent === null || budget.spent === undefined) return null;
+          const span = budget.period === 'total' ? 'in total' : 'this month';
+          if (!budget.limit) return h('div', { cls: 'ocw-meta', 'data-crew-budget': 'none', text: `Spent ${money(budget.spent)} ${span}` });
+          return h('div', { 'data-crew-budget': budget.stopped ? 'stopped' : 'ok' }, [
+            h('div', { cls: budget.stopped ? 'ocw-warn' : 'ocw-meta',
+              text: `${budget.stopped ? 'Budget reached, no new work: ' : 'Budget: '}${money(budget.spent)} of ${money(budget.limit)} ${span}` }),
+            meter(budget.spent / budget.limit),
+          ]);
+        }
+
+        function goalProgress(progress) {
+          const p = progress || {};
+          const total = (p.done || 0) + (p.waiting_review || 0) + (p.working || 0) + (p.blocked || 0) + (p.queued || 0);
+          const parts = [`${p.done || 0} of ${total} done`];
+          if (p.waiting_review) parts.push(`${p.waiting_review} to review`);
+          if (p.working) parts.push(`${p.working} in progress`);
+          if (p.blocked) parts.push(`${p.blocked} blocked`);
+          if (p.queued) parts.push(`${p.queued} queued`);
+          return { label: parts.join(' · '), fraction: total ? (p.done || 0) / total : 0 };
+        }
+
+        function drawOrganization(org) {
+          const goals = Array.isArray(org.goals) ? org.goals : [];
+          if (goals.length) {
+            const ids = new Set(goals.map((goal) => goal.id));
+            const depth = (goal) => {
+              let level = 0;
+              for (let parent = goal.parent; parent && ids.has(parent) && level < 2; level++) parent = (goals.find((g) => g.id === parent) || {}).parent;
+              return level;
+            };
+            const ordered = [];
+            const walk = (parent) => goals.filter((goal) => (goal.parent && ids.has(goal.parent) ? goal.parent : null) === parent)
+              .forEach((goal) => { ordered.push(goal); walk(goal.id); });
+            walk(null);
+            body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': 'goals' }, [
+              h('h3', { cls: 'ocw-section-title', text: `Goals (${goals.length})` }),
+              ...ordered.map((goal) => {
+                const progress = goalProgress(goal.progress);
+                return h('div', { cls: 'ocw-goal', 'data-crew-goal': text(goal.id), 'data-depth': String(depth(goal)) }, [
+                  h('div', { cls: 'ocw-summary', text: text(goal.title), title: text(goal.id) }),
+                  meter(progress.fraction),
+                  h('div', { cls: 'ocw-meta', text: progress.label }),
+                ]);
+              }),
+            ]));
+          }
+          const jobs = Array.isArray(org.queued) ? org.queued : [];
+          const schedules = Array.isArray(org.schedules) ? org.schedules : [];
+          if (jobs.length || schedules.length || org.paused) {
+            const label = { queued: 'Waiting', dispatching: 'Assigning', failed: 'Failed' };
+            body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': 'queue' }, [
+              h('h3', { cls: 'ocw-section-title', text: `Queue (${jobs.filter((job) => job.status !== 'failed').length} waiting)${org.paused ? ' · paused' : ''}` }),
+              ...jobs.map((job) => h('div', { cls: 'ocw-job', 'data-crew-job': text(job.id) }, [
+                h('span', { cls: 'ocw-badge', 'data-tone': job.status === 'failed' ? 'red' : job.status === 'dispatching' ? 'blue' : null, text: label[job.status] || text(job.status) }),
+                h('span', { text: `${job.worker ? `${text(job.worker)}: ` : ''}${text(job.text)}${job.error ? ` (${text(job.error)})` : ''}`, title: text(job.text) }),
+              ])),
+              ...schedules.map((schedule) => h('div', { cls: 'ocw-job', 'data-crew-schedule': text(schedule.id) }, [
+                h('span', { cls: 'ocw-badge', text: schedule.status === 'paused' ? 'Paused' : `Every ${text(schedule.every)}` }),
+                h('span', { text: `${text(schedule.text)}${schedule.status === 'paused' ? '' : ` · next in ${span(Date.now(), schedule.nextRunAt)}`}`, title: text(schedule.text) }),
+              ])),
+            ]));
+          }
+        }
+
         function workerCard(worker, others, actionsOn, now) {
           const task = worker.task;
           const stateLabel = STATE_LABELS[worker.state] || 'Unknown';
@@ -756,6 +854,7 @@ module.exports.default = gui.Plugin.define({
             taskBlock(worker, now),
             replyBlock(worker, now),
             modelLine(worker.model),
+            budgetLine(budgetOf(worker.sessionID)),
           ]);
 
           const formHere = state.form && state.form.worker === worker.sessionID ? workerForm(worker, others) : null;
@@ -827,6 +926,12 @@ module.exports.default = gui.Plugin.define({
             h('span', { cls: 'ocw-chip', 'data-crew-count': 'idle', text: `${counts.idle || 0} idle` }),
           ];
           if (counts.needsYou) chips.push(h('span', { cls: 'ocw-chip', 'data-tone': 'amber', 'data-crew-count': 'needs', text: `${counts.needsYou} need${counts.needsYou === 1 ? 's' : ''} you` }));
+          const org = organization();
+          if (org && org.crewBudget && org.crewBudget.limit) {
+            const crew = org.crewBudget;
+            chips.push(h('span', { cls: 'ocw-chip', 'data-tone': crew.spent >= crew.limit ? 'amber' : null, 'data-crew-count': 'budget',
+              text: `Crew ${money(crew.spent)} of ${money(crew.limit)}${crew.period === 'total' ? '' : ' this month'}` }));
+          }
           const hire = actionsOn ? button('+ Hire', () => openForm('hire'), 'primary', { 'data-crew-act': 'hire' }) : null;
           body.appendChild(h('div', { cls: 'ocw-bar' }, [h('div', { cls: 'ocw-chips' }, chips), hire]));
           if (state.form && state.form.kind === 'hire') body.appendChild(hireForm());
@@ -847,6 +952,7 @@ module.exports.default = gui.Plugin.define({
           };
           section('Needs you', needs, 'needs');
           section(needs.length ? 'Rest of the crew' : 'Crew', rest, 'crew');
+          if (org) drawOrganization(org);
 
           const toggle = h('input', { type: 'checkbox', 'data-crew-all': 'input', 'aria-label': 'Show fired workers' });
           toggle.checked = state.retired;

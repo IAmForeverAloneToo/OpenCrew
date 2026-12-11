@@ -66,8 +66,6 @@ export function createActivationNativeHarness(root) {
   const plugin = path.join(config, 'plugins', ID), release = path.join(root, 'activation-package');
   const stagePackage = path.join(root, 'supervision-stage-package');
   const stageDirectory = path.join(temp, 'opencode', 'crew-supervisor-fixture');
-  const playbookPackage = path.join(root, 'playbook-stage-package');
-  const playbookDirectory = path.join(temp, 'opencode', 'crew-playbook-fixture');
   const homeProbe = path.join(root, 'home-probe');
   const mailbox = path.join(data, 'opencrew', 'mailbox.db');
   const database = path.join(data, 'opencode.db');
@@ -121,10 +119,10 @@ export default { id: ${JSON.stringify(HOME_PROBE_ID)}, async setup() {
   }
 
   async function start(target) {
-    assert(!child && ['home-probe', 'legacy', 'installed', 'unpermitted-package', 'supervision', 'playbooks', 'fresh-installed'].includes(target) && !existsPlainFile(lease));
+    assert(!child && ['home-probe', 'legacy', 'installed', 'unpermitted-package', 'supervision', 'fresh-installed'].includes(target) && !existsPlainFile(lease));
     if (target !== 'home-probe') assert(homeVerified, 'Verify the native isolated home before loading any OpenCrew package.');
     verifyBundledBinary();
-    const selected = target === 'home-probe' ? homeProbe : target === 'unpermitted-package' ? release : target === 'supervision' ? stagePackage : target === 'playbooks' ? playbookPackage : plugin;
+    const selected = target === 'home-probe' ? homeProbe : target === 'unpermitted-package' ? release : target === 'supervision' ? stagePackage : plugin;
     for (const dir of [home, config, data, state, local, roaming, temp, location, selected]) directory(dir);
     for (const file of [database, database + '-wal', database + '-shm', appConfig, serviceConfig]) existsPlainFile(file);
     port = await allocatePort();
@@ -140,11 +138,7 @@ export default { id: ${JSON.stringify(HOME_PROBE_ID)}, async setup() {
     }
     let fixtureConfig = {};
     const useInstalledConfig = target === 'fresh-installed';
-    if (target === 'playbooks') {
-      fs.mkdirSync(playbookDirectory, { recursive: true });
-      directory(playbookDirectory);
-    }
-    if (target === 'playbooks' || useInstalledConfig) {
+    if (useInstalledConfig) {
       playbookPort = await allocatePort();
       assert.notEqual(playbookPort, port);
       const instances = path.join(state, 'opencode-drive', 'instances');
@@ -170,13 +164,11 @@ export default { id: ${JSON.stringify(HOME_PROBE_ID)}, async setup() {
     fs.writeFileSync(serviceConfig, declaration);
     // v1 has no activation fence. Its mailbox is always explicitly scoped;
     // the v2 test exercises a real default mailbox only after the home check.
-    const env = stageProcess ? { ...childEnv, OPENCREW_DATA_DIR: stageDirectory } : target === 'playbooks'
-      ? { ...childEnv, OPENCREW_DATA_DIR: playbookDirectory, OPENCODE_DRIVE: 'playbooks',
-        DRIVE_REGISTRY_DIR: path.join(state, 'opencode-drive', 'instances') }
+    const env = stageProcess ? { ...childEnv, OPENCREW_DATA_DIR: stageDirectory }
       : useInstalledConfig ? { ...childEnv, OPENCODE_DRIVE: 'playbooks',
         DRIVE_REGISTRY_DIR: path.join(state, 'opencode-drive', 'instances'), OPENCODE_CONFIG_CONTENT: JSON.stringify(fixtureConfig) }
       : target === 'legacy' ? { ...childEnv, OPENCREW_DATA_DIR: path.dirname(mailbox) } : childEnv;
-    const output = target === 'playbooks' || useInstalledConfig ? fs.openSync(path.join(root, 'playbook-service.log'), 'a') : undefined;
+    const output = useInstalledConfig ? fs.openSync(path.join(root, 'playbook-service.log'), 'a') : undefined;
     try {
       child = spawn(executable, ['serve', '--service', '--hostname', '127.0.0.1', '--port', String(port)],
         { cwd: root, env, windowsHide: true, stdio: output === undefined ? 'ignore' : ['ignore', output, output] });
@@ -374,7 +366,7 @@ export default { id: ${JSON.stringify(HOME_PROBE_ID)}, async setup() {
     assert(existsPlainFile(desktop));
     return { root: home, executable: desktop, env: { ...childEnv, OPENCREW_DATA_DIR: stageDirectory }, debugPort, servicePID: child.pid };
   };
-  return Object.freeze({ home, plugin, release, mailbox, database, location, stagePackage, stageDirectory, playbookPackage, playbookDirectory, hostSha256, verifyBundledBinary,
+  return Object.freeze({ home, plugin, release, mailbox, database, location, stagePackage, stageDirectory, hostSha256, verifyBundledBinary,
     qualifyHome, start, stop, assertOffline, retireHomeProbeConfig, pluginState, setStageLoaded, createSession, sessionInfo, deliver, panel, crossLocationRunPanel, guiBundle, stageWindowScope,
     playbookPrompt, playbookMessages, playbookEndpoint, playbookPromote });
 }

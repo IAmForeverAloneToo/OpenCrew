@@ -19,9 +19,10 @@ import { readActivationProfile, readReleaseProfile, readSupervisionCutoverProfil
 import {
   SUPERVISION_BASELINE_MANIFEST_SHA256, isSupervisionQualificationHome, readSupervisionCutoverPermit,
 } from "./supervision-release-guard.js";
-import { isPlaybookStageDirectory, isSupervisorStageDirectory, runStageMailboxAllowed } from "./stage-mailbox.js";
+import { isSupervisorStageDirectory, runStageMailboxAllowed } from "./stage-mailbox.js";
 import { createRequestTools } from "./requests.js";
 import { registerCrewPanel } from "./crew-panel.js";
+import { createOrganization } from "./organization.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_LOG_NAMES, LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, LOG_NAMES, defaultDataDirName, readEnv } from './legacy-names.js';
 import { authorizeHire, readHireGrants, resolveHirePermissions } from './hire-policy.js';
@@ -804,18 +805,7 @@ function readLocalRelease() {
   return profile;
 }
 
-async function setup(context, attachSupervision, attachProductionSupervision, attachPlaybooks) {
-  if (attachPlaybooks !== undefined) {
-    if (typeof attachPlaybooks !== 'function' || attachSupervision || attachProductionSupervision ||
-        !readEnv('OPENCREW_DATA_DIR') || !isPlaybookStageDirectory(DATA_DIR)) {
-      throw new Error('Playbook qualification requires a dedicated private stage. No mailbox was opened.');
-    }
-    const profile = readReleaseProfile();
-    if (profile?.profile !== 'playbook-stage' || profile.mailboxSchemaVersion !== 2) {
-      throw new Error('Playbook qualification requires its separate package. No mailbox was opened.');
-    }
-    verifyManifestFiles(profile);
-  }
+async function setup(context, attachSupervision, attachProductionSupervision) {
   if (attachSupervision && (!readEnv('OPENCREW_DATA_DIR') || !isSupervisorStageDirectory(DATA_DIR))) {
     throw new Error('Supervision builds require a dedicated stage mailbox. No mailbox was opened.');
   }
@@ -838,7 +828,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   if (attachProductionSupervision && !production) {
     throw new Error('Production supervision can only be attached by the verified supervision-release runtime. No mailbox was opened.');
   }
-  const localRelease = guarded || attachPlaybooks || attachSupervision ? null : readLocalRelease();
+  const localRelease = guarded || attachSupervision ? null : readLocalRelease();
   if (!guarded && !localRelease && !runStageMailboxAllowed(DATA_DIR)) throw new Error('OpenCrew development builds require a separate synthetic test mailbox. Install a release with scripts/install.mjs to use your real mailbox. No mailbox was opened.');
   if (!isOpenCode2HostContext(context)) {
     log("setup() called on a host without session.hook; staying inert");
@@ -908,7 +898,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     // The supervision fixture exercises actual inbox admission without
     // permitting provider execution in a stage-only package.
     await withTimeout(
-      Promise.resolve(session.synthetic(attachSupervision || attachPlaybooks ? { ...synthetic, delivery: 'queue', resume: false } : synthetic)),
+      Promise.resolve(session.synthetic(attachSupervision ? { ...synthetic, delivery: 'queue', resume: false } : synthetic)),
       DELIVERY_TIMEOUT_MS, `native delivery did not answer within ${DELIVERY_TIMEOUT_MS / 1000}s; it will be retried with the same message ID`);
     return true;
   }
@@ -941,7 +931,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   }
 
   const coordinationDeps = { db, getSessionInfo, insertMail: row => insertMail(db, row), admitMail: admitTrackedMail, initialize: !guarded };
-  let assignments, requests, crewRuns, runMode, supervisor, playbookTools = [];
+  let assignments, requests, crewRuns, runMode, supervisor;
   try {
     // The guarded activation and supervision-cutover paths already verified
     // the run-mode policy and the exact schema version above; they never
@@ -954,15 +944,28 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     // engine can revalidate the verified mailbox inside its boundaries.
     crewRuns = makeCrewRuns({ db, assignmentAdapter: assignments.runAdapter, runMode, initialize: !guarded,
       supervision: attachSupervision ? true : canSupervise ? { isVerifiedMailbox: production.isVerifiedMailbox } : false });
-    if (attachPlaybooks) {
-      playbookTools = attachPlaybooks({ db, getSessionInfo, context, assignmentAdapter: assignments.runAdapter, runMode });
-      if (!Array.isArray(playbookTools)) throw new TypeError('Invalid private stage playbook tool descriptors.');
-    }
     if (!guarded) confirmMailboxSchema(db);
   } catch (error) {
     log(`[${instanceTag}] FATAL: cannot initialize coordination: ${error?.message ?? error}`);
     db.close();
     throw error;
+  }
+
+  // Goals, the work queue with schedules, and budgets. Off in the frozen
+  // guarded profiles, which never add tables; plugin option organization:
+  // false turns it off everywhere.
+  let organization = null;
+  if (!guarded && context.options?.organization !== false) {
+    try {
+      organization = createOrganization({
+        db, getSessionInfo, insertMail: coordinationDeps.insertMail, admitMail: admitTrackedMail,
+        assign: assignments.tools.find((def) => def.name === "opencrew_assign").execute,
+        stopWorker: (manager, worker) => stopOwnedWorker({ db, manager, input: { worker }, session }),
+        options: context.options ?? {}, log: (line) => log(`[${instanceTag}] ${line}`),
+      });
+    } catch (e) {
+      log(`[${instanceTag}] organization features were not started: ${e?.message ?? e}`);
+    }
   }
 
   // The open panels refetch when the mailbox changes. data_version moves when
@@ -1037,6 +1040,18 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
         log(`[${instanceTag}] stall watch error: ${e?.message ?? e}`);
       } finally {
         pollerState.watching = false;
+      }
+    }
+    // Queue dispatch, schedules and budget checks: mailbox reads, plus a
+    // session read per budgeted worker once a minute. No model turn.
+    if (organization && !pollerState.organizing && !pollerState.disposed) {
+      pollerState.organizing = true;
+      try {
+        for (const action of await organization.tick()) log(`[${instanceTag}] organization: ${action}`);
+      } catch (e) {
+        log(`[${instanceTag}] organization tick error: ${e?.message ?? e}`);
+      } finally {
+        pollerState.organizing = false;
       }
     }
     // Live panel: tell open panels when the mailbox changed, from this or
@@ -1775,10 +1790,19 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
   ];
 
+  // Assign and hire respect budgets, and assign takes an optional goal.
+  if (organization) {
+    for (let i = 0; i < toolDefs.length; i++) {
+      if (toolDefs[i].name === "opencrew_assign") toolDefs[i] = organization.wrapAssign(toolDefs[i]);
+      else if (toolDefs[i].name === "opencrew_hire") toolDefs[i] = { ...toolDefs[i], execute: organization.wrapHire(toolDefs[i].execute) };
+    }
+    toolDefs.push(...organization.tools);
+  }
+
   let disposeTool = null;
   try {
     const reg = await context.tool.transform?.((editor) => {
-      for (const def of [...toolDefs, ...playbookTools]) {
+      for (const def of toolDefs) {
         editor.add?.({
           name: def.name,
           description: def.description,
@@ -1861,7 +1885,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     }
     catch (e) { log(`[${instanceTag}] production supervisor was not attached: ${e?.message ?? e}`); }
   }
-  if (!attachPlaybooks && context.rpc?.register) {
+  if (context.rpc?.register) {
     const readRunNotes = supervisor?.readNotes ?? (production
       ? () => [canSupervise ? 'Supervisor unavailable in this project. See the OpenCrew log.' : 'Automatic reviews are off. Manual runs are available.']
       : undefined);
@@ -1869,12 +1893,13 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     // manager, with all of their checks. panelActions: false turns them off.
     const execute = (name) => toolDefs.find((def) => def.name === name)?.execute;
     const actions = {
-      hire: toolHire, assign: execute("opencrew_assign"), assignment: execute("opencrew_assignment"),
+      hire: execute("opencrew_hire"), assign: execute("opencrew_assign"), assignment: execute("opencrew_assignment"),
       stop: toolStopWorker, fire: toolFire,
     };
     try {
       disposePanel = await registerCrewPanel({ context, db, getSessionInfo, latestAssignment: assignments.latestAssignment, getModelScope: modelScope, readRuns: crewRuns.readRuns, readRunNotes,
-        actions, actionsEnabled: context.options?.panelActions !== false, onAction: notePanelAction });
+        actions, actionsEnabled: context.options?.panelActions !== false, onAction: notePanelAction,
+        readOrganization: organization ? (manager) => organization.overview(manager) : undefined });
       if (typeof disposePanel?.notify === "function") {
         panelNotify = disposePanel.notify;
         mailboxVersion = readMailboxVersion();
@@ -1883,7 +1908,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     }
     catch (e) { log(`[${instanceTag}] OpenCrew panel registration failed: ${e?.message ?? e}`); }
   }
-  log(`[${instanceTag}] setup complete (tools registered: ${toolDefs.length + playbookTools.length}; delivery policy: ${DELIVERY_POLICY_VERSION}; worker model controls: v1)`);
+  log(`[${instanceTag}] setup complete (tools registered: ${toolDefs.length}; delivery policy: ${DELIVERY_POLICY_VERSION}; worker model controls: v1)`);
 
   return async () => {
     panelNotify = null;

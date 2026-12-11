@@ -24,8 +24,7 @@ mailbox is reused in place and no data is copied.
 | Scripts `scripts/session-crew-*.mjs`, `scripts/build-session-crew.mjs` | `scripts/opencrew-*.mjs`, `scripts/build-opencrew.mjs` |
 
 Every tool keeps its suffix, so `session_link_assign` is now
-`opencrew_assign`, `session_link_playbook_run` is now
-`opencrew_playbook_run`, and so on.
+`opencrew_assign`, and so on.
 
 ## What carries over on its own
 
@@ -88,9 +87,6 @@ break stored data. None of them is shown in the UI or used as a tool name.
 - The native message ID prefix `msg_session_link_`. OpenCode stores it and
   de-duplicates retries by the full ID, so a new prefix would deliver mail
   that was in flight during the upgrade a second time.
-- The playbook decision signing domains `session-crew/graph-decision-v1` and
-  `session-crew/graph-decision-candidate-v1`. Existing receipts are signed
-  over them.
 
 The old names that OpenCrew still has to recognise live in
 `src/messaging/legacy-names.js`.

@@ -424,3 +424,52 @@ test('the panel opens only from its own command and menu item', () => {
     assert.equal(typeof command.run, 'function');
   } finally { m.restore(); }
 });
+
+test('goals, the queue and budgets show under the crew when the server sends them', async () => {
+  const organization = {
+    goals: [
+      { id: 'goal_a', title: 'Ship v1', parent: null, progress: { done: 1, waiting_review: 1, working: 1, blocked: 0, closed: 0, queued: 1 } },
+      { id: 'goal_b', title: 'Docs', parent: 'goal_a', progress: { done: 0, waiting_review: 0, working: 0, blocked: 0, closed: 0, queued: 0 } },
+    ],
+    queued: [
+      { id: 'job_1', status: 'queued', text: 'Write the changelog', worker: null, goal: 'goal_a', error: null },
+      { id: 'job_2', status: 'failed', text: 'Old task', worker: 'beta', goal: null, error: 'its worker was retired' },
+    ],
+    schedules: [{ id: 'sch_1', status: 'active', every: '1h', nextRunAt: Date.now() + 1_800_000, text: 'Check CI' }],
+    budgets: { ses_worker0001: { spent: 4.5, limit: 5, period: 'monthly', stopped: false } },
+    crewBudget: { spent: 4.5, limit: 20, period: 'monthly' },
+    paused: false,
+  };
+  const m = mount({ rpc: { crewOverview: async () => overview([worker()], { organization }) } });
+  try {
+    await settle();
+    const text = allText(m.root);
+    for (const expected of ['Goals (2)', 'Ship v1', '1 of 4 done · 1 to review · 1 in progress · 1 queued', 'Docs', 'Queue (1 waiting)',
+      'Write the changelog', 'beta: Old task (its worker was retired)', 'Every 1h', 'Check CI · next in 30m',
+      'Budget: $4.50 of $5.00 this month', 'Crew $4.50 of $20.00 this month']) {
+      assert(text.includes(expected), expected);
+    }
+    assert.equal(byAttr(m.root, 'data-crew-goal', 'goal_b').attrs['data-depth'], '1');
+    assert.equal(byAttr(m.root, 'data-crew-budget').attrs['data-crew-budget'], 'ok');
+    // 90% of the budget shows an amber meter.
+    const alpha = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0001');
+    assert.equal(find(alpha, el => el.attrs.class === 'ocw-meter').attrs['data-tone'], 'amber');
+  } finally { m.restore(); }
+});
+
+test('a worker at its budget is marked, and a crew without organization data shows no extra sections', async () => {
+  const organization = { goals: [], queued: [], schedules: [], budgets: { ses_worker0001: { spent: 5.2, limit: 5, period: 'total', stopped: true } }, crewBudget: null, paused: true };
+  const m = mount({ rpc: { crewOverview: async () => overview([worker()], { organization }) } });
+  try {
+    await settle();
+    assert.match(allText(m.root), /Budget reached, no new work: \$5\.20 of \$5\.00 in total/);
+    assert.match(allText(m.root), /Queue \(0 waiting\) · paused/);
+  } finally { m.restore(); }
+  const plain = mount();
+  try {
+    await settle();
+    assert.equal(byAttr(plain.root, 'data-crew-section', 'goals'), undefined);
+    assert.equal(byAttr(plain.root, 'data-crew-section', 'queue'), undefined);
+    assert.equal(byAttr(plain.root, 'data-crew-budget'), undefined);
+  } finally { plain.restore(); }
+});
