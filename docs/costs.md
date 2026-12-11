@@ -19,7 +19,17 @@ context again on every worker report.
   there is news.
 - Skip acknowledgements, thanks and progress pings. Each one is a turn.
 
-The bundled `opencrew-manager` skill already tells managers all of this.
+The bundled `opencrew-manager` skill already tells managers all of this, and
+`opencrew-messaging` tells any session the same about messages.
+
+## Tool definitions
+
+OpenCode sends every tool's name, description and argument schema with every
+model call of every session. OpenCrew shows each session only the tools it
+needs, so a session that never runs a crew carries 7 OpenCrew tools instead of
+25. See [which tools a session sees](workers.md#which-tools-a-session-sees).
+The tool list only ever grows within a session, because a changed tool list
+makes the provider re-read the whole context without its prompt cache.
 
 ## Shed context earlier
 

@@ -46,8 +46,8 @@ cd OpenCrew
 node scripts/install.mjs
 ```
 
-The installer builds the plugin, copies it and the `opencrew-manager` skill
-into your OpenCode profile, adds it to `opencode.json`, and backs up anything
+The installer builds the plugin, copies it and the `opencrew-manager` and
+`opencrew-messaging` skills into your OpenCode profile, adds it to `opencode.json`, and backs up anything
 it replaces. Run the same command again to upgrade.
 
 | Command | What it does |
@@ -97,7 +97,12 @@ Full details are in the [install guide](docs/install.md).
 | Fan-out requests | `opencrew_dispatch`, `opencrew_answer`, `opencrew_collect` |
 | Review runs | `opencrew_run_start`, `opencrew_run`, `opencrew_runs` |
 
-The bundled `opencrew-manager` skill teaches a session how to use them. See
+A session sees only the tools it needs: the messaging tools and
+`opencrew_hire` at first, the crew tools once it hires, and the report tools
+once it is hired. See [which tools a session sees](docs/workers.md#which-tools-a-session-sees).
+
+Two bundled skills teach a session how to use them: `opencrew-manager` for
+running a crew and `opencrew-messaging` for talking to other sessions. See
 the [coordination protocol](docs/reference/protocol.md) for the exact contract.
 
 </details>

@@ -82,6 +82,32 @@ not accepted, and identities written in mission text are ignored.
   unfinished assignments are closed in the same step and listed in the reply;
   submitted work still waits for your review.
 
+## Which tools a session sees
+
+OpenCode sends every tool definition with every model call, so OpenCrew shows
+each session only the tools it needs (the `toolVisibility` option, `"auto"`
+by default):
+
+| The session | Sees |
+| --- | --- |
+| Any session | `opencrew_list`, `opencrew_send`, `opencrew_ask`, `opencrew_converse`, `opencrew_broadcast`, `opencrew_dispatch`, `opencrew_hire` |
+| Has hired a worker | the crew tools: `opencrew_workers`, `opencrew_assign`, `opencrew_assignment`, `opencrew_assignments`, `opencrew_set_model`, `opencrew_stop_worker`, `opencrew_fire`, and goals, queue and budgets |
+| Has hired two workers, or started a run | the [review run](reference/review-runs.md) tools |
+| Is a worker | `opencrew_report`, `opencrew_assignment`, `opencrew_assignments` |
+| Received a conversation turn | `opencrew_reply`, `opencrew_final` |
+| Received a dispatched request | `opencrew_answer` |
+| Sent a dispatch | `opencrew_collect` |
+
+A tool, once shown, stays shown to that session, also after a restart. A
+changed tool list makes the provider read the whole context again without its
+prompt cache, so the list only grows, and only a few times in a session's
+life.
+
+Hidden tools are still registered: the panel and calls written in older
+transcripts keep working. Set `"toolVisibility": "all"` in the
+[plugin options](install.md#plugin-options) to show every tool to every
+session, as earlier versions did.
+
 ## Boundaries
 
 Worker ownership applies to OpenCrew's tools. It is not an operating system

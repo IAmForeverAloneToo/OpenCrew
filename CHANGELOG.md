@@ -18,8 +18,19 @@ The first version to be published to npm.
   needs you, and the others are listed under it.
 - Panel buttons for goals, the work queue and budgets: add and update goals,
   queue, cancel, pause and resume tasks, and set or remove budgets.
+- The `opencrew-messaging` skill: when to send, ask, converse, broadcast or
+  dispatch, when to wait, and how to avoid chatter. The installer copies it
+  next to `opencrew-manager`.
+- The `toolVisibility` option. `"all"` shows every tool to every session, as
+  earlier versions did.
 
 ### Changed
+
+- Each session is offered only the OpenCrew tools it needs: a session that
+  runs no crew gets 7 tools instead of 25 (about 4,300 characters instead of
+  18,000 on every model call). Crew tools appear after the first hire, report
+  tools once a session is hired, and reply, answer and collect once they
+  apply. Shown tools stay shown. Shorter tool descriptions throughout.
 
 - `opencrew_ask`, `opencrew_converse` and `opencrew_broadcast` wait 2 minutes by
   default and at most 5 (was 5 and 10), and check for the answer less often the

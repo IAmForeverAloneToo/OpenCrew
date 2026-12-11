@@ -2,8 +2,14 @@
 
 The exact contract of OpenCrew's assignment, messaging and request tools. For
 a gentler introduction, start with the [README](../../README.md) and the
-`opencrew-manager` skill. The local mailbox is not an operating system or
-account isolation boundary.
+`opencrew-manager` and `opencrew-messaging` skills. The local mailbox is not
+an operating system or account isolation boundary.
+
+Every tool below is registered in every session, but a session's model is
+offered only the tools it needs (see
+[which tools a session sees](../workers.md#which-tools-a-session-sees)). A
+tool that is not offered yet still works when the panel or an older
+transcript calls it.
 
 ## Assignment control
 

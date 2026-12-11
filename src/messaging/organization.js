@@ -882,7 +882,7 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   // opencrew_assign gains an optional goal and refuses work past a budget.
   function wrapAssign(def) {
     const properties = { ...def.input.properties };
-    if (config.goals) properties.goal = { type: 'string', description: 'Optional goal ID this work counts toward' };
+    if (config.goals) properties.goal = { type: 'string', description: 'Goal ID this work counts toward' };
     return {
       ...def,
       input: { ...def.input, properties },
@@ -952,11 +952,11 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   const tools = [];
   if (config.goals) tools.push({
     name: 'opencrew_goal',
-    description: 'Goals for your crew\'s work. Actions: create (title, brief, parent_goal), list (all), read, update (status active|done|dropped, title, brief, parent_goal), link/unlink (assignment_id). Progress counts linked assignments.',
+    description: 'Goals for your crew. Actions: create (title, brief, parent_goal), list (all), read, update (status, title, brief, parent_goal), link/unlink (assignment_id).',
     input: { type: 'object', properties: {
       action: { type: 'string', enum: ['create', 'list', 'read', 'update', 'link', 'unlink'] },
       goal_id: { type: 'string' }, title: { type: 'string' }, brief: { type: 'string' },
-      parent_goal: { type: 'string', description: 'Parent goal ID; "" on update makes it top level' },
+      parent_goal: { type: 'string', description: '"" on update: top level' },
       status: { type: 'string', enum: GOAL_STATUSES }, assignment_id: { type: 'string' },
       all: { type: 'boolean', description: 'list: include done and dropped' },
     }, required: ['action'], additionalProperties: false },
@@ -964,20 +964,20 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   });
   if (config.queue) tools.push({
     name: 'opencrew_queue',
-    description: 'Backlog of tasks that OpenCrew assigns to your free workers as tracked assignments, without waking you. Actions: add (text, worker or any, goal, priority, every e.g. "1h" to repeat), list (all), cancel (id), pause/resume (whole queue, or a schedule id).',
+    description: 'Backlog OpenCrew assigns to free workers without waking you. Actions: add (text, worker, goal, priority, every to repeat), list (all), cancel (id), pause/resume (queue, or a schedule id).',
     input: { type: 'object', properties: {
       action: { type: 'string', enum: ['add', 'list', 'cancel', 'pause', 'resume'] },
-      text: { type: 'string' }, worker: { type: 'string', description: 'Worker name or ID; omit for any free worker' },
+      text: { type: 'string' }, worker: { type: 'string', description: 'Omit for any free worker' },
       goal: { type: 'string' }, priority: { type: 'integer', description: '-100..100, higher first' },
-      every: { type: 'string', description: 'Repeat interval, e.g. 30m, 2h, 1d' },
+      every: { type: 'string', description: 'e.g. 30m, 2h, 1d' },
       id: { type: 'string', description: 'job_... or sch_...' }, idempotency_key: { type: 'string' },
-      all: { type: 'boolean', description: 'list: include dispatched tasks' },
+      all: { type: 'boolean', description: 'list: include assigned tasks' },
     }, required: ['action'], additionalProperties: false },
     execute: queueTool,
   });
   if (config.budgets) tools.push({
     name: 'opencrew_budget',
-    description: 'Dollar limits on worker spend, from the cost OpenCode reports. Actions: status, set (limit_usd, scope each|worker|crew, worker, period monthly|total), remove. At the limit a worker gets no new tracked work.',
+    description: 'Dollar limits on worker spend. Actions: status, set (limit_usd, scope, worker, period), remove. At the limit a worker gets no new tracked work.',
     input: { type: 'object', properties: {
       action: { type: 'string', enum: ['status', 'set', 'remove'] },
       scope: { type: 'string', enum: BUDGET_SCOPES }, worker: { type: 'string' },

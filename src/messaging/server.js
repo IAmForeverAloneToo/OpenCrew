@@ -16,6 +16,7 @@ import { isSupervisorStageDirectory, runStageMailboxAllowed } from "./stage-mail
 import { createRequestTools } from "./requests.js";
 import { registerCrewPanel } from "./crew-panel.js";
 import { createOrganization } from "./organization.js";
+import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
 import { authorizeHire, readHireGrants, resolveHirePermissions } from './hire-policy.js';
@@ -1424,16 +1425,16 @@ async function setup(context, attachSupervision) {
   const toolDefs = [
     {
       name: "opencrew_list",
-      description: "List sessions you can message, newest first, in your project by default.",
+      description: "List sessions you can message, newest first, in this project.",
       input: {
         type: "object",
         properties: {
-          all: { type: "boolean", description: "Include ordinary subagent child sessions (default: root sessions only)" },
-          cross_project: { type: "boolean", description: "Search all projects instead of this session's project" },
-          archived: { type: "boolean", description: "List archived sessions only (default: exclude archived)" },
-          q: { type: "string", description: "Literal, case-insensitive title search" },
-          limit: { type: "number", description: "Page size, 1 to 100 (default 50)" },
-          cursor: { type: "string", description: "Opaque next cursor from a previous opencrew_list response" },
+          all: { type: "boolean", description: "Include subagent child sessions" },
+          cross_project: { type: "boolean", description: "Search all projects" },
+          archived: { type: "boolean", description: "Only archived sessions" },
+          q: { type: "string", description: "Title search" },
+          limit: { type: "number", description: "1-100, default 50" },
+          cursor: { type: "string", description: "Next cursor from the last page" },
         },
         additionalProperties: false,
       },
@@ -1441,13 +1442,13 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_send",
-      description: "Send async mail to another session. It wakes the recipient, so don't send acknowledgements. Admission does not confirm reading.",
+      description: "Send one-way mail to a session. It wakes the recipient: never send acknowledgements or thanks.",
       input: {
         type: "object",
         properties: {
-          to: { type: "string", description: "Target session id (from opencrew_list)" },
-          text: { type: "string", description: "Message body" },
-          reply_to: { type: "string", description: "Mail id this is a reply to (optional)" },
+          to: { type: "string", description: "Session ID" },
+          text: { type: "string", description: "Message" },
+          reply_to: { type: "string", description: "Mail ID you are answering" },
         },
         required: ["to", "text"],
         additionalProperties: false,
@@ -1456,15 +1457,15 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_ask",
-      description: "Ask a short question and wait for the correlated reply. Pass only request_id to read an earlier ask without resending.",
+      description: "Ask one session a question and wait for its answer. With only request_id, read an earlier ask.",
       input: {
         type: "object",
         properties: {
-          to: { type: "string", description: "Target session id (from opencrew_list)" },
+          to: { type: "string", description: "Session ID" },
           text: { type: "string", description: "Question" },
-          request_id: { type: "string", description: "Read an earlier ask receipt; omit all other fields" },
-          timeout_sec: { type: "number", description: "Max seconds to wait (default 120, max 300)" },
-          wait: { type: "boolean", description: "false: return at once; the answer comes back once as a message (default true)" },
+          request_id: { type: "string", description: "Earlier ask to read; nothing is resent" },
+          timeout_sec: { type: "number", description: "Wait limit in seconds (default 120, max 300)" },
+          wait: { type: "boolean", description: "false: return now; the answer arrives later as a message" },
         },
         additionalProperties: false,
       },
@@ -1472,15 +1473,15 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_converse",
-      description: "Start or continue a live conversation with clarifications. With to and conversation_id but no text, read the latest peer turn.",
+      description: "Talk back and forth with one session, which may ask you clarifying questions. With to and conversation_id but no text, read the latest turn.",
       input: {
         type: "object",
         properties: {
-          to: { type: "string", description: "Target session id (from opencrew_list)" },
-          text: { type: "string", description: "Your message or clarification answer. Omit only to read an existing conversation." },
-          conversation_id: { type: "string", description: "Existing conversation id (when continuing)" },
-          timeout_sec: { type: "number", description: "Max seconds to wait per turn (default 120, max 300)" },
-          wait: { type: "boolean", description: "false: return at once; the answer or question comes back once as a message (default true)" },
+          to: { type: "string", description: "Session ID" },
+          text: { type: "string", description: "Your turn; omit only to read" },
+          conversation_id: { type: "string", description: "To continue a conversation" },
+          timeout_sec: { type: "number", description: "Wait limit in seconds (default 120, max 300)" },
+          wait: { type: "boolean", description: "false: return now; the reply arrives later as a message" },
         },
         required: ["to"],
         additionalProperties: false,
@@ -1489,10 +1490,10 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_reply",
-      description: "While answering a opencrew_converse request you received: send a clarifying question back to the blocked sender instead of a final answer. End your turn right after calling it.",
+      description: "For a conversation turn you received: ask the sender a clarifying question instead of answering. End your turn after it.",
       input: {
         type: "object",
-        properties: { text: { type: "string", description: "Your clarifying question" }, conversation_id: { type: "string", description: "Conversation id from the request envelope (use it when several conversations may be waiting on you)" } },
+        properties: { text: { type: "string", description: "Your question" }, conversation_id: { type: "string", description: "From the turn you received" } },
         required: ["text"],
         additionalProperties: false,
       },
@@ -1500,10 +1501,10 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_final",
-      description: "While answering a opencrew_converse request you received: deliver your final answer to the blocked sender. End your turn right after calling it.",
+      description: "For a conversation turn you received: give the sender your final answer. End your turn after it.",
       input: {
         type: "object",
-        properties: { text: { type: "string", description: "Your final answer" }, conversation_id: { type: "string", description: "Conversation id from the request envelope (use it when several conversations may be waiting on you)" } },
+        properties: { text: { type: "string", description: "Your answer" }, conversation_id: { type: "string", description: "From the turn you received" } },
         required: ["text"],
         additionalProperties: false,
       },
@@ -1511,14 +1512,14 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_broadcast",
-      description: "Ask several sessions the same question and wait for their answers. A clarification comes back with a conversation_id for opencrew_converse.",
+      description: "Ask several sessions the same question and wait for their answers.",
       input: {
         type: "object",
         properties: {
-          to: { type: "array", items: { type: "string" }, description: "Target session ids (from opencrew_list)" },
-          text: { type: "string", description: "Question for all targets" },
-          timeout_sec: { type: "number", description: "Max seconds to wait (default 120, max 300)" },
-          wait: { type: "boolean", description: "false: return at once; each answer comes back once as a message (default true)" },
+          to: { type: "array", items: { type: "string" }, description: "Session IDs (max 20)" },
+          text: { type: "string", description: "Question" },
+          timeout_sec: { type: "number", description: "Wait limit in seconds (default 120, max 300)" },
+          wait: { type: "boolean", description: "false: return now; each answer arrives later as a message" },
         },
         required: ["to", "text"],
         additionalProperties: false,
@@ -1527,19 +1528,18 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_hire",
-      description: "Hire a persistent top-level worker session in the manager's project. The mission starts its first turn. Prefer a native subagent for one-off work.",
+      description: "Hire a persistent worker session that reports to you; the mission is its first turn. For one-off work use a native subagent instead.",
       input: {
         type: "object",
         properties: {
-          name: { type: "string", description: "Short worker name, unique among the manager's active workers" },
-          role: { type: "string", description: "Job description / capabilities" },
-          mission: { type: "string", description: "First instructions for the worker (becomes its first prompt)" },
-          agent: { type: "string", description: "OpenCode agent id (default 'general')" },
-          model: { type: "string", description: "providerID/modelID[#effort] or an unambiguous model ID. Default: the configured model." },
-          effort: { type: "string", description: "Variant such as high or max; 'default' for none" },
-          variant: { type: "string", description: "Alias for effort" },
-          parent: { type: "string", description: "Reports-to manager session id (default: this session)" },
-          directory: { type: "string", description: "Absolute output folder inside the manager's working directory, named in the mission. Does not change the worker's directory." },
+          name: { type: "string", description: "Short name, unique among your workers" },
+          role: { type: "string", description: "What the worker does" },
+          mission: { type: "string", description: "First instructions" },
+          agent: { type: "string", description: "Agent ID (default general)" },
+          model: { type: "string", description: "providerID/modelID (default: the configured model)" },
+          effort: { type: "string", description: "Variant such as high; 'default' for none" },
+          parent: { type: "string", description: "Manager session ID (default: you)" },
+          directory: { type: "string", description: "Output folder inside your working directory; the worker still runs in your project" },
         },
         required: ["name", "mission"],
         additionalProperties: false,
@@ -1548,16 +1548,16 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_workers",
-      description: "Roster of your workers in this project, with state running, idle, archived or unknown.",
+      description: "Your workers and their state: running, idle, archived or unknown.",
       input: {
         type: "object",
         properties: {
-          mine: { type: "boolean", description: "Only workers reporting to this session (default true)" },
-          cross_project: { type: "boolean", description: "Include workers in other projects" },
-          all: { type: "boolean", description: "Include retired/fired workers" },
-          q: { type: "string", description: "Literal search over name, role, title, id and manager" },
-          limit: { type: "number", description: "Page size, 1 to 100 (default 25)" },
-          cursor: { type: "string", description: "Opaque next cursor from a previous opencrew_workers response" },
+          mine: { type: "boolean", description: "Only your own workers (default true)" },
+          cross_project: { type: "boolean", description: "Include other projects" },
+          all: { type: "boolean", description: "Include fired workers" },
+          q: { type: "string", description: "Search name, role, title and ID" },
+          limit: { type: "number", description: "1-100, default 25" },
+          cursor: { type: "string", description: "Next cursor from the last page" },
         },
         additionalProperties: false,
       },
@@ -1565,14 +1565,13 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_set_model",
-      description: "Change an active worker's model or effort for its next model requests, without waking it.",
+      description: "Change a worker's model or effort for its next requests, without waking it.",
       input: {
         type: "object",
         properties: {
-          worker: { type: "string", description: "Exact worker name or full session ID" },
-          model: { type: "string", description: "providerID/modelID[#effort] or an unambiguous model ID. Omit to keep the current model." },
-          effort: { type: "string", description: "Variant such as high or max; 'default' removes the override" },
-          variant: { type: "string", description: "Alias for effort" },
+          worker: { type: "string", description: "Worker name or session ID" },
+          model: { type: "string", description: "providerID/modelID; omit to keep" },
+          effort: { type: "string", description: "Variant; 'default' removes it" },
         },
         required: ["worker"],
         additionalProperties: false,
@@ -1584,12 +1583,11 @@ async function setup(context, attachSupervision) {
     ...crewRuns.tools,
     {
       name: "opencrew_fire",
-      description: "Retire a worker from your roster. The session and transcript are kept.",
+      description: "Retire a worker and close its unfinished work. Its session is kept.",
       input: {
         type: "object",
         properties: {
-          worker: { type: "string", description: "Exact worker name or full session id" },
-          delete_session: { type: "boolean", description: "Not supported; true is refused before any change" },
+          worker: { type: "string", description: "Worker name or session ID" },
         },
         required: ["worker"],
         additionalProperties: false,
@@ -1598,11 +1596,11 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_stop_worker",
-      description: "Request an interrupt of a running worker you own and report its state before and after. Does not kill external processes.",
+      description: "Interrupt a worker's running turn. Processes it started keep running.",
       input: {
         type: "object",
         properties: {
-          worker: { type: "string", description: "Exact worker name or full session id" },
+          worker: { type: "string", description: "Worker name or session ID" },
         },
         required: ["worker"],
         additionalProperties: false,
@@ -1644,6 +1642,27 @@ async function setup(context, attachSupervision) {
     disposeTool = reg;
   } catch (e) {
     log(`[${instanceTag}] tool registration failed: ${e?.message ?? e}`);
+  }
+  // Each session sees only the OpenCrew tools it needs (tool-visibility.js).
+  // OpenCode sends every tool definition at every model step, so this is the
+  // largest fixed cost OpenCrew adds to a session that never runs a crew.
+  let disposeVisibility = null;
+  const toolVisibility = createToolVisibility({ db, toolNames: toolDefs.map((def) => def.name),
+    mode: readToolVisibility(context.options), log: (line) => log(`[${instanceTag}] ${line}`) });
+  if (toolVisibility.mode === "auto") {
+    if (typeof context.session?.hook === "function") {
+      try {
+        disposeVisibility = await context.session.hook("context", (input) => {
+          const tools = input?.tools;
+          if (!tools || typeof tools !== "object" || typeof input.sessionID !== "string") return;
+          for (const name of toolVisibility.hiddenFor(input.sessionID)) delete tools[name];
+        });
+      } catch (e) {
+        log(`[${instanceTag}] tool visibility hook failed; every session sees every tool: ${e?.message ?? e}`);
+      }
+    } else {
+      log(`[${instanceTag}] this host has no session context hook; every session sees every tool.`);
+    }
   }
   const unregisterModelScope = registerWorkerModelScope(MODEL_SCOPES, context);
   let disposePanel;
@@ -1719,7 +1738,7 @@ async function setup(context, attachSupervision) {
     }
     catch (e) { log(`[${instanceTag}] OpenCrew panel registration failed: ${e?.message ?? e}`); }
   }
-  log(`[${instanceTag}] setup complete (tools registered: ${toolDefs.length}; delivery policy: ${DELIVERY_POLICY_VERSION}; worker model controls: v1)`);
+  log(`[${instanceTag}] setup complete (tools registered: ${toolDefs.length}; tool visibility: ${toolVisibility.mode}; delivery policy: ${DELIVERY_POLICY_VERSION}; worker model controls: v1)`);
 
   return async () => {
     panelNotify = null;
@@ -1734,6 +1753,7 @@ async function setup(context, attachSupervision) {
     try { clearInterval(pollerState.handle); } catch {}
     if (POLLERS.get(pollerKey) === pollerState) POLLERS.delete(pollerKey);
 
+    try { await disposeVisibility?.dispose?.(); } catch {}
     try { await disposeTool?.dispose?.(); } catch {}
     try { db.close(); } catch {}
     log(`[${instanceTag}] disposed (poller stopped after ${pollerState.ticks} ticks)`);

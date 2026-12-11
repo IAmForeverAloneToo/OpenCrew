@@ -79,6 +79,16 @@ class SimHost {
     this.instructions = new Map(); // `${sessionID}\n${key}` -> value
     this.eventWaiters = [];
     this.eventQueue = [];
+    this.sessionHooks = [];      // [{ name, callback }] from context.session.hook
+  }
+
+  // The tool definitions a model step of this session would be sent, after
+  // every "context" hook ran (as OpenCode does before each request).
+  async toolsFor(sessionID, instance = this.instances.at(-1)) {
+    const input = { sessionID, agent: 'general', tools: {} };
+    for (const [name, def] of instance.tools) input.tools[name] = { description: def.description, input: def.input };
+    for (const hook of this.sessionHooks) if (hook.name === 'context') await hook.callback(input);
+    return input.tools;
   }
 
   // Push a host event (for example session.execution.started) to every
@@ -140,7 +150,11 @@ class SimHost {
     const location = { directory };
     const tools = new Map();
     const sessionApi = {
-      hook() {},
+      async hook(name, callback) {
+        const entry = { name, callback };
+        host.sessionHooks.push(entry);
+        return { async dispose() { host.sessionHooks = host.sessionHooks.filter(e => e !== entry); } };
+      },
       async get({ sessionID }) {
         const s = host.sessions.get(sessionID);
         return s ? structuredClone(s.info) : undefined;
@@ -267,6 +281,11 @@ class SimHost {
       sessionID: s.info.id,
       turn,
       async call(name, input, { instance = 0, callID, messageID } = {}) {
+        // A model can only call a tool its request offered.
+        const live = host.instances[instance];
+        if (live && !(name in await host.toolsFor(s.info.id, live))) {
+          throw new Error(`${s.info.id} called ${name}, which its model request did not offer`);
+        }
         const id = callID ?? `call_${++host.callSeq}`;
         return host.call(name, input, { sessionID: s.info.id, id, messageID: messageID ?? `msg_${s.info.id}_${turn}`, instance });
       },

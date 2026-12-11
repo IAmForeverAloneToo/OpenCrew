@@ -10,7 +10,8 @@
 // (bin/opencrew.mjs).
 //
 // install builds the plugin from this checkout (or the npm package), puts it in
-// <config>/plugins/opencrew, copies the opencrew-manager skill, and adds or
+// <config>/plugins/opencrew, copies the opencrew-manager and opencrew-messaging
+// skills, and adds or
 // updates the plugin entry in opencode.json or opencode.jsonc. An install made
 // under the earlier opencode-session-link name is upgraded in place: its
 // plugin entry keeps its options, session_link_* tool names in the config are
@@ -23,7 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildOpenCrew } from './build-opencrew.mjs';
+import { SKILLS, buildOpenCrew } from './build-opencrew.mjs';
 import { DATA_DIR_NAME, LEGACY_DATA_DIR_NAME, LEGACY_PLUGIN_ID, readEnv } from '../src/messaging/legacy-names.js';
 
 const PLUGIN_ID = 'opencrew';
@@ -34,6 +35,8 @@ const MAILBOX_FILES = ['mailbox.db', 'mailbox.db-wal', 'mailbox.db-shm'];
 const MIN_NODE = [24, 20];
 
 export class InstallError extends Error {}
+
+const skillEntries = paths => SKILLS.map((name, i) => [paths.skillDirs[i], `skills/${name}`]);
 const fail = message => { throw new InstallError(message); };
 
 // ---------- paths ----------
@@ -49,6 +52,8 @@ export function installPaths({ home = os.homedir(), env = process.env } = {}) {
     pluginDir: path.join(configRoot, 'plugins', PLUGIN_ID),
     legacyPluginDir: path.join(configRoot, 'plugins', LEGACY_PLUGIN_ID),
     skillDir: path.join(configRoot, 'skills', SKILL_NAME),
+    // Every skill folder OpenCrew installs (opencrew-manager first).
+    skillDirs: SKILLS.map(name => path.join(configRoot, 'skills', name)),
     legacySkillDir: path.join(configRoot, 'skills', LEGACY_SKILL_NAME),
     backupsRoot: path.join(configRoot, 'opencrew-backups'),
     dataParent,
@@ -413,6 +418,7 @@ export function install({ home, env = process.env, dryRun = false, force = false
     pluginDir: paths.pluginDir,
     upgrade: exists(paths.pluginDir) ? 'opencrew' : exists(paths.legacyPluginDir) ? LEGACY_PLUGIN_ID : null,
     skill: path.join(paths.skillDir, 'SKILL.md'),
+    skills: paths.skillDirs.map(dir => path.join(dir, 'SKILL.md')),
     config: configFile,
     configChanges: configText === null ? ['created the config with the OpenCrew plugin entry'] : config.changes,
     mailbox,
@@ -444,16 +450,16 @@ export function install({ home, env = process.env, dryRun = false, force = false
       record.mailboxCopy = { from: mailbox.dir, to: copyDir };
     }
     for (const [dir, label] of [[paths.pluginDir, 'plugins/opencrew'], [paths.legacyPluginDir, `plugins/${LEGACY_PLUGIN_ID}`],
-      [paths.skillDir, `skills/${SKILL_NAME}`], [paths.legacySkillDir, `skills/${LEGACY_SKILL_NAME}`]]) {
+      ...skillEntries(paths), [paths.legacySkillDir, `skills/${LEGACY_SKILL_NAME}`]]) {
       if (!exists(dir)) continue;
       const to = moveInto(dir, backupDir, label);
       record.moved.push({ from: dir, to });
       saveRecord();
     }
     fs.renameSync(staging, paths.pluginDir);
-    // Copy the whole skill folder: SKILL.md links reference files beside it.
+    // Copy each whole skill folder: SKILL.md links reference files beside it.
     fs.mkdirSync(path.dirname(paths.skillDir), { recursive: true });
-    fs.cpSync(path.join(paths.pluginDir, 'skills', SKILL_NAME), paths.skillDir, { recursive: true });
+    SKILLS.forEach((name, i) => fs.cpSync(path.join(paths.pluginDir, 'skills', name), paths.skillDirs[i], { recursive: true }));
     if (configText !== null) {
       fs.copyFileSync(configFile, path.join(backupDir, path.basename(configFile)));
       record.config = { file: configFile, backup: path.join(backupDir, path.basename(configFile)) };
@@ -477,7 +483,7 @@ export function uninstall({ home, env = process.env, force = false, running = op
   if (running.length && !force) fail(`Close OpenCode first (running: ${running.join(', ')}). Use --force to continue anyway.`);
   const backupDir = makeBackupDir(paths);
   const moved = [];
-  for (const [dir, label] of [[paths.pluginDir, 'plugins/opencrew'], [paths.skillDir, `skills/${SKILL_NAME}`]]) {
+  for (const [dir, label] of [[paths.pluginDir, 'plugins/opencrew'], ...skillEntries(paths)]) {
     if (exists(dir)) moved.push({ from: dir, to: moveInto(dir, backupDir, label) });
   }
   const configFile = findConfig(paths);
@@ -514,7 +520,7 @@ export function status({ home, env = process.env } = {}) {
   try { mailbox = mailboxPlan(paths); } catch (error) { mailbox = { error: error.message }; }
   return {
     installed: version !== null, version, profile, pluginDir: paths.pluginDir, config: configFile, configEntry: entry,
-    legacyPluginPresent: exists(paths.legacyPluginDir), skillInstalled: exists(path.join(paths.skillDir, 'SKILL.md')), mailbox,
+    legacyPluginPresent: exists(paths.legacyPluginDir), skillInstalled: paths.skillDirs.every(dir => exists(path.join(dir, 'SKILL.md'))), mailbox,
   };
 }
 
@@ -549,11 +555,11 @@ function printInstall(report) {
   lines.push(report.dryRun ? 'Dry run: nothing was changed.' : `Installed OpenCrew ${report.version}.`);
   if (report.upgrade) lines.push(`  Upgrade from: ${report.upgrade}`);
   lines.push(`  Plugin: ${report.pluginDir}`);
-  lines.push(`  Skill:  ${report.skill}`);
+  lines.push(`  Skills: ${(report.skills ?? [report.skill]).join(', ')}`);
   lines.push(`  Config: ${report.config}${report.configChanges.length ? ` (${report.configChanges.join('; ')})` : ' (already up to date)'}`);
   lines.push(`  Mailbox: ${report.mailbox.dir} (${report.mailbox.state === 'new' ? 'created on first start' : 'existing, kept in place'})`);
   if (report.backupDir) lines.push(`  Backups: ${report.backupDir}`);
-  if (!report.dryRun) lines.push('', 'Start OpenCode, open a session and ask it to call opencrew_workers. Open the OpenCrew panel from the side panel menu.');
+  if (!report.dryRun) lines.push('', 'Start OpenCode, open a session and ask it to call opencrew_list. Open the OpenCrew panel from the side panel menu.');
   return lines.join('\n');
 }
 
@@ -574,7 +580,7 @@ export async function main(argv, { name = 'node scripts/install.mjs' } = {}) {
     out(json ? report : printInstall(report));
   } else if (command === 'uninstall' && args.length === 1) {
     const report = uninstall({ force: flags.has('--force') });
-    out(json ? report : `Removed OpenCrew. The plugin and skill were moved to ${report.backupDir}. The mailbox was kept at ${report.mailboxKept}.`);
+    out(json ? report : `Removed OpenCrew. The plugin and skills were moved to ${report.backupDir}. The mailbox was kept at ${report.mailboxKept}.`);
   } else if (command === 'status' && args.length === 1) {
     out(status());
   } else if (command === 'runs' && args.length === 2) {

@@ -8,9 +8,11 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
+// Skill folders shipped with the release build and copied by the installer.
+export const SKILLS = Object.freeze(['opencrew-manager', 'opencrew-messaging']);
 const CORE_MODULES = Object.freeze(`assignments crew-board crew-overview crew-panel crew-runs delivery
   hire-policy legacy-names manager-controls organization peer-text release-profile requests run-mode server stage-mailbox standalone-hire
-  store-utils worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
+  store-utils tool-visibility worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
 
 // Relative paths of every file in a skill folder, sorted, with / separators.
 function skillFiles(directory, prefix = '') {
@@ -62,11 +64,13 @@ export default { ...core, setup };
   if (!entries.has('dist/index.js')) throw new Error('Missing OpenCrew server source.');
   if (withDesktop) {
     const gui = join(source, 'gui-experimental.cjs');
-    const skill = join(root, 'skills', 'opencrew-manager', 'SKILL.md');
-    if (!existsSync(gui) || !existsSync(skill)) throw new Error('Release sources are incomplete. Use --core-only for synthetic server qualification, not installation.');
+    const skillDirs = SKILLS.map(name => join(root, 'skills', name));
+    if (!existsSync(gui) || skillDirs.some(dir => !existsSync(join(dir, 'SKILL.md')))) throw new Error('Release sources are incomplete. Use --core-only for synthetic server qualification, not installation.');
     entries.set('gui-experimental.cjs', readFileSync(gui));
-    // The whole skill folder ships: SKILL.md plus the reference files it links.
-    for (const name of skillFiles(dirname(skill))) entries.set(`skills/opencrew-manager/${name}`, readFileSync(join(dirname(skill), name)));
+    // Each whole skill folder ships: SKILL.md plus the reference files it links.
+    SKILLS.forEach((skill, i) => {
+      for (const name of skillFiles(skillDirs[i])) entries.set(`skills/${skill}/${name}`, readFileSync(join(skillDirs[i], name)));
+    });
   }
   const manifest = { displayName: 'OpenCrew', pluginID: 'opencrew', version: pkgVersion, schemaVersion: 1, mailboxSchemaVersion: 2,
     profile: coreOnly ? 'core-qualification' : supervisionStage ? 'supervision-stage' : 'release',

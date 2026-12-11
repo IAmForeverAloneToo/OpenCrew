@@ -46,8 +46,8 @@ The installer:
 
 1. Builds the plugin and puts it in `~/.config/opencode/plugins/opencrew`
    (on Windows, `%USERPROFILE%\.config\opencode\plugins\opencrew`).
-2. Copies the `opencrew-manager` skill to
-   `~/.config/opencode/skills/opencrew-manager/`.
+2. Copies the `opencrew-manager` and `opencrew-messaging` skills to
+   `~/.config/opencode/skills/`.
 3. Adds the plugin to the `plugins` list in `opencode.json` or
    `opencode.jsonc`, or creates `opencode.json` if you have no config.
    Comments, other plugins and other settings are kept as they are. An
@@ -59,7 +59,7 @@ The installer:
 
 Before it replaces anything it moves the old copy to
 `~/.config/opencode/opencrew-backups/<date-time>/`: the previous plugin
-folder, the previous skill, the config file and a copy of the mailbox.
+folder, the previous skills, the config file and a copy of the mailbox.
 Nothing is deleted. `install-record.json` in that folder lists what was moved.
 
 The installer stops if OpenCode is still running, because OpenCode loads
@@ -75,8 +75,9 @@ loads. See [upgrading from opencode-session-link](upgrading.md).
 ## Check that it works
 
 1. Start OpenCode and open a session in any project.
-2. Ask it: "Call opencrew_workers." It should answer with an empty roster (or
-   your existing workers).
+2. Ask it: "Call opencrew_list." It should list the sessions in that
+   project. (`opencrew_workers` and the other crew tools appear only after
+   the session hires its first worker.)
 3. Open the **OpenCrew** panel from the side panel's New tab list or the
    command palette.
 4. `node scripts/install.mjs status` shows the installed version, the config
@@ -112,6 +113,7 @@ form. Invalid values fall back to the default instead of stopping OpenCrew.
 | `organization` | `true` | `false` turns off goals, the queue and budgets. An object such as `{ "budgets": false }` turns off one part. |
 | `budgetCheckMs` | `60000` | How often worker spend is read. |
 | `budgetInterrupt` | `false` | Also interrupt a worker's running turn when it reaches its budget. |
+| `toolVisibility` | `"auto"` | `"auto"` shows each session only the tools it needs (see [which tools a session sees](workers.md#which-tools-a-session-sees)). `"all"` shows every tool to every session, as earlier versions did. |
 | `hireDelegations` | none | Lets a trusted session hire for another manager. See [hiring for another manager](workers.md#hiring-for-another-manager). |
 
 ## Review runs

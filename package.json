@@ -17,6 +17,7 @@
     "scripts/build-opencrew.mjs",
     "src/messaging",
     "skills/opencrew-manager",
+    "skills/opencrew-messaging",
     "docs/install.md",
     "docs/plugin-readme.md",
     "CHANGELOG.md"

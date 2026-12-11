@@ -108,6 +108,8 @@ test('release either contains both self-contained client assets or refuses incom
   assert.equal(meta.exports['./gui-experimental'], './gui-experimental.cjs');
   assert.deepEqual(readFileSync(join(target, 'gui-experimental.cjs')), readFileSync(gui));
   assert.deepEqual(readFileSync(join(target, 'skills/opencrew-manager/SKILL.md')), readFileSync(skill));
+  assert.deepEqual(readFileSync(join(target, 'skills/opencrew-messaging/SKILL.md')),
+    readFileSync(new URL('../../skills/opencrew-messaging/SKILL.md', import.meta.url)));
   // Every reference file that SKILL.md links ships beside it.
   const skillText = readFileSync(skill, 'utf8');
   const linked = [...skillText.matchAll(/\]\((references\/[a-z-]+\.md)\)/g)].map(match => match[1]);

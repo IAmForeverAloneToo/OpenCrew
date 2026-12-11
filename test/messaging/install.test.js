@@ -183,6 +183,8 @@ test('a fresh install builds the plugin, copies the skill, writes the config and
   for (const name of ['SKILL.md', 'references/organization.md', 'references/review-runs.md']) {
     assert.equal(read(join(paths.skillDir, name)), read(join(REPO, 'skills', 'opencrew-manager', name)), name);
   }
+  assert.equal(read(join(paths.configRoot, 'skills', 'opencrew-messaging', 'SKILL.md')), read(join(REPO, 'skills', 'opencrew-messaging', 'SKILL.md')));
+  assert.equal(report.skills.length, 2);
   const config = join(paths.configRoot, 'opencode.json');
   assert.deepEqual(pluginEntries(paths, config), [pathToFileURL(paths.pluginDir).href]);
   assert.equal(plainValue(read(config)).$schema, 'https://opencode.ai/config.json');
@@ -312,6 +314,8 @@ test('uninstall removes the entry, plugin and skill but keeps the mailbox and ot
   assert.deepEqual(pluginEntries(paths, join(paths.configRoot, 'opencode.json')), ['keep-me']);
   assert(!existsSync(paths.pluginDir));
   assert(!existsSync(paths.skillDir));
+  assert(!existsSync(join(paths.configRoot, 'skills', 'opencrew-messaging')));
+  assert(existsSync(join(report.backupDir, 'skills', 'opencrew-messaging', 'SKILL.md')));
   assert(existsSync(join(report.backupDir, 'plugins', 'opencrew', 'opencrew-manifest.json')));
   assert(existsSync(join(paths.dataDir, 'mailbox.db')));
   assert.equal(status({ home, env: ENV }).installed, false);

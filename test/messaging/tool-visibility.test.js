@@ -1,0 +1,117 @@
+// Which OpenCrew tools each session's model requests carry. OpenCode sends
+// every tool definition at every step, so a session that runs no crew should
+// carry only the messaging tools, and a tool once shown must stay shown
+// (a changed tool list invalidates the provider's prompt cache).
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createHost, diligentWorker, recordingManager } from './e2e-host.js';
+import { BASE_TOOLS, TOOL_GROUPS } from '../../src/messaging/tool-visibility.js';
+
+const MANAGER = 'ses_manager';
+const PEER = 'ses_peer';
+const OTHER = 'ses_other';
+
+async function setup(t, options = {}) {
+  const host = await createHost(t, { label: 'visibility', ...options });
+  host.addSession(MANAGER, { title: 'Manager', brain: recordingManager() });
+  host.addSession(PEER, { title: 'Peer' });
+  host.addSession(OTHER, { title: 'Other' });
+  host.brainFor = () => diligentWorker();
+  await host.start();
+  return host;
+}
+
+const names = async (host, session) => Object.keys(await host.toolsFor(session)).sort();
+const size = tools => Object.entries(tools)
+  .reduce((sum, [name, def]) => sum + JSON.stringify({ name, description: def.description, input_schema: def.input }).length, 0);
+
+async function hire(host, name) {
+  const content = await host.call('opencrew_hire', { name, mission: `You are ${name}.` }, { sessionID: MANAGER });
+  const id = /\((ses_worker\d+),/.exec(content)?.[1];
+  assert(id, content);
+  return id;
+}
+
+test('every registered tool is either in the base set or in exactly the groups that list it', async t => {
+  const host = await setup(t);
+  const registered = [...host.instances[0].tools.keys()];
+  const grouped = new Set([...BASE_TOOLS, ...TOOL_GROUPS.flatMap(group => group.tools)]);
+  for (const name of registered) assert(grouped.has(name), `${name} has no visibility rule`);
+  for (const name of grouped) assert(registered.includes(name), `${name} is listed but not registered`);
+});
+
+test('a session that runs no crew sees only the messaging tools and hire, in a small fraction of the full size', async t => {
+  const host = await setup(t);
+  assert.deepEqual(await names(host, PEER), [...BASE_TOOLS].sort());
+  const all = Object.fromEntries([...host.instances[0].tools].map(([name, def]) => [name, { description: def.description, input: def.input }]));
+  const base = await host.toolsFor(PEER);
+  assert(size(base) <= 4500, `base tools are ${size(base)} chars`);
+  assert(size(all) <= 15000, `all tools are ${size(all)} chars`);
+});
+
+test('hiring shows the manager its crew tools and the worker its report tools, and nothing more', async t => {
+  const host = await setup(t);
+  const before = await names(host, MANAGER);
+  const worker = await hire(host, 'parser');
+  const manager = await names(host, MANAGER);
+  for (const name of ['opencrew_assign', 'opencrew_assignment', 'opencrew_workers', 'opencrew_fire', 'opencrew_goal', 'opencrew_queue', 'opencrew_budget']) {
+    assert(manager.includes(name), `manager misses ${name}`);
+  }
+  assert(!manager.includes('opencrew_run_start'), 'run tools wait for a second worker');
+  assert(!manager.includes('opencrew_report'), 'a manager that is nobody\'s worker does not report');
+  assert(before.length < manager.length);
+
+  const seen = await names(host, worker);
+  for (const name of ['opencrew_report', 'opencrew_assignment', 'opencrew_assignments', 'opencrew_send']) assert(seen.includes(name), `worker misses ${name}`);
+  for (const name of ['opencrew_assign', 'opencrew_fire', 'opencrew_goal', 'opencrew_run_start']) assert(!seen.includes(name), `worker sees ${name}`);
+
+  await hire(host, 'tester');
+  assert((await names(host, MANAGER)).includes('opencrew_run_start'));
+});
+
+test('the full loop works when every simulated model call must be a tool its request offered', async t => {
+  const host = await setup(t);
+  await hire(host, 'parser');
+  const content = await host.call('opencrew_assign', { worker: 'parser', text: 'Write the parser.' }, { sessionID: MANAGER });
+  const assignmentId = /Assignment (asg_\S+)/.exec(content)[1];
+  await host.until(() => host.row('SELECT status FROM assignments WHERE id=?', assignmentId)?.status === 'submitted', { what: 'submission' });
+  assert.deepEqual(host.toolErrors, []);
+});
+
+test('a simulated model call to a hidden tool is refused, so the e2e suite really checks visibility', async t => {
+  const host = await setup(t);
+  host.session(PEER).brain = async ctx => { await ctx.call('opencrew_assign', { worker: 'x', text: 'y' }); };
+  await host.call('opencrew_send', { to: PEER, text: 'hello' }, { sessionID: OTHER });
+  await host.until(() => host.toolErrors.length === 1, { what: 'the refused call' });
+  assert.match(String(host.toolErrors[0].error.message), /did not offer/);
+});
+
+test('a conversation turn shows reply and final; a dispatched request shows answer to the recipient and collect to the sender', async t => {
+  const host = await setup(t);
+  assert(!(await names(host, PEER)).includes('opencrew_final'));
+  await host.call('opencrew_converse', { to: PEER, text: 'Which port?', wait: false }, { sessionID: OTHER });
+  const peer = await names(host, PEER);
+  assert(peer.includes('opencrew_reply') && peer.includes('opencrew_final'));
+  assert(!(await names(host, OTHER)).includes('opencrew_final'), 'the asker is not answering anything');
+
+  await host.call('opencrew_dispatch', { to: [PEER], text: 'Status?' }, { sessionID: OTHER });
+  assert((await names(host, PEER)).includes('opencrew_answer'));
+  assert((await names(host, OTHER)).includes('opencrew_collect'));
+  assert(!(await names(host, OTHER)).includes('opencrew_answer'));
+});
+
+test('tools stay shown after the reason goes away, also across a restart', async t => {
+  const host = await setup(t);
+  await hire(host, 'parser');
+  const shown = await names(host, MANAGER);
+  await host.call('opencrew_fire', { worker: 'parser' }, { sessionID: MANAGER });
+  assert.deepEqual(await names(host, MANAGER), shown);
+  await host.restart();
+  assert.deepEqual(await names(host, MANAGER), shown);
+});
+
+test('toolVisibility "all" shows every tool to every session, as before', async t => {
+  const host = await setup(t, { options: { toolVisibility: 'all' } });
+  assert.equal((await names(host, PEER)).length, host.instances[0].tools.size);
+  assert.equal(host.sessionHooks.length, 0, 'no context hook is registered');
+});

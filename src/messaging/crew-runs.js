@@ -1334,25 +1334,25 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
   const tools = [
     {
       name: 'opencrew_run_start',
-      description: 'Prepare a cross-review run of 2 to 6 authors without sending any message; each author is reviewed by the next. Brief is bounded to 10,000 characters; workers must be distinct full session IDs managed by this session.',
+      description: 'Prepare a cross-review run of 2 to 6 of your workers; each one\'s work is reviewed by the next. Sends nothing yet.',
       input: {
         type: 'object',
         properties: {
-          brief: { type: 'string', description: 'Bounded local review brief, at most 10,000 characters' },
+          brief: { type: 'string', description: 'Review brief (max 10,000 chars)' },
           workers: {
             type: 'array',
-            description: '2 to 6 distinct worker entries',
+            description: '2 to 6 distinct workers',
             items: {
               type: 'object',
               properties: {
-                worker: { type: 'string', description: 'Exact full worker session ID' },
-                output: { type: 'string', description: 'Distinct single-line output label' },
+                worker: { type: 'string', description: 'Full worker session ID' },
+                output: { type: 'string', description: 'Distinct one-line output label' },
               },
               required: ['worker', 'output'],
               additionalProperties: false,
             },
           },
-          idempotency_key: { type: 'string', description: 'Required caller key scoped to this manager session' },
+          idempotency_key: { type: 'string', description: 'Your key for this run' },
         },
         required: ['brief', 'workers', 'idempotency_key'],
         additionalProperties: false,
@@ -1361,15 +1361,15 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
     },
     {
       name: 'opencrew_run',
-      description: 'Read one run, explicitly advance its next durable phase, or replace one closed author attempt before review work is planned. Read and advance never create a human decision.',
+      description: 'Read a run, advance it to its next phase, or replace a closed author attempt before reviews are planned.',
       input: {
         type: 'object',
         properties: {
           run_id: { type: 'string', description: 'Run ID' },
           action: { type: 'string', enum: ['advance', 'replace'], description: 'Omit to read' },
-          slot: { type: 'integer', description: 'Author slot (1 to the run size) for replace' },
-          worker: { type: 'string', description: 'Replacement full worker session ID for replace' },
-          attempt_id: { type: 'string', description: 'Exact old author attempt ID for replace' },
+          slot: { type: 'integer', description: 'Author slot, for replace' },
+          worker: { type: 'string', description: 'Replacement worker session ID, for replace' },
+          attempt_id: { type: 'string', description: 'Old author attempt ID, for replace' },
         },
         required: ['run_id'],
         additionalProperties: false,
@@ -1378,12 +1378,12 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
     },
     {
       name: 'opencrew_runs',
-      description: 'List run metadata visible to the authenticated manager. Bounded keyset page, no brief or body text, never dispatches.',
+      description: 'List your runs (metadata only).',
       input: {
         type: 'object',
         properties: {
-          limit: { type: 'integer', description: `Page size, 1 to ${LIST_MAX_LIMIT}` },
-          cursor: { type: 'string', description: 'Opaque cursor from a previous opencrew_runs response' },
+          limit: { type: 'integer', description: `1-${LIST_MAX_LIMIT}` },
+          cursor: { type: 'string', description: 'Next cursor from the last page' },
         },
         additionalProperties: false,
       },

@@ -10,7 +10,7 @@ The plugin ID is `opencrew`; the tools use `opencrew_*`.
 This folder is a built plugin. Install, upgrade and remove it with
 `node scripts/install.mjs` in a clone of the OpenCrew repository rather than
 by copying it by hand. The installer also copies the `opencrew-manager`
-skill, updates `opencode.json`, and keeps a backup of everything it replaces.
+and `opencrew-messaging` skills, updates `opencode.json`, and keeps a backup of everything it replaces.
 See `docs/install.md` in the repository.
 
 Keep `opencrew-manifest.json` with the package files. OpenCrew checks every
@@ -31,8 +31,10 @@ hire, assign, review, retry, reassign, stop and fire, the same as the
 matching `opencrew_*` tools. The panel uses the local OpenCode API trust
 boundary, not a separate login.
 
-Load the `opencrew-manager` skill when coordinating workers. It does not load
-any other skill.
+Load the `opencrew-manager` skill when coordinating workers, and the
+`opencrew-messaging` skill before messaging another session. Neither loads
+another skill. Each session is offered only the tools it needs; the
+`toolVisibility` option `"all"` offers every tool to every session.
 
 ## Review runs
 
