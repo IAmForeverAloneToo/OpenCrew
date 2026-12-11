@@ -23,7 +23,7 @@ Desktop shows the whole crew and lets you act on it with a click.
 
 ## Features
 
-| | |
+| Feature | What you get |
 | --- | --- |
 | 🧑‍💼 **Persistent workers** | Each worker is a real OpenCode session you can open and talk to. Choose its model and reasoning effort per worker. |
 | 📋 **Tracked assignments** | Every task has an ID, attempts, reports and a review. Accept, ask for changes, retry, or hand it to another worker. |
@@ -153,7 +153,7 @@ More in [keeping token costs down](docs/costs.md).
 
 ## Documentation
 
-| Guide | |
+| Guide | What's in it |
 | --- | --- |
 | [Install](docs/install.md) | Install, upgrade, options, uninstall and going back |
 | [Upgrading from opencode-session-link](docs/upgrading.md) | What was renamed and what carries over |
