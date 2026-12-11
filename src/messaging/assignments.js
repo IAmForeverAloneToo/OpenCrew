@@ -405,6 +405,7 @@ function outboxMailText(kind, assignment, attempt, workerName, managerSession, r
       'Before starting work, acknowledge this exact attempt with session_link_report using:',
       `{"attempt_id": "${attempt.id}", "state": "picked_up"}`,
       'Report blocked or submitted work with the same attempt_id. A stale attempt stays preserved but cannot change a newer attempt.',
+      'Put your results in the submitted report text. The report reaches the manager, so no separate message is needed.',
       'A manager review is not completion or human approval.',
       '',
     ].join('\n');
@@ -417,7 +418,7 @@ function outboxMailText(kind, assignment, attempt, workerName, managerSession, r
     '',
     cleanPeerText(report.text) || '(no report text)',
     '',
-    'This is a worker assertion, not host evidence or completion. Read the assignment with session_link_assignment.',
+    'This is a worker assertion, not host evidence or completion. The report text is above; review with session_link_assignment and this attempt ID, and read stored detail only if you need more.',
     '',
   ].join('\n');
 }
@@ -1736,7 +1737,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
   const tools = [
     {
       name: 'session_link_assign',
-      description: 'Create a tracked assignment for an exact active worker you manage, or explicitly hand off a blocked or changes-requested attempt to a different worker. Admission does not mean execution; a handoff does not interrupt old work.',
+      description: 'Create tracked work for an active worker you manage, or hand off a blocked or changes-requested attempt to another worker. You are woken when the worker reports blocked or submitted; do not poll.',
       input: {
         type: 'object',
         properties: {
@@ -1754,7 +1755,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     },
     {
       name: 'session_link_assignment',
-      description: 'Read one tracked assignment, page stored task/report/review text or history with include, or record manager review/close on the exact current attempt. Reads are limited to the recorded manager or assigned worker and never wake a session.',
+      description: 'Read one assignment, page its stored text with include, or review/close the exact current attempt. Never wakes a session.',
       input: {
         type: 'object',
         properties: {
@@ -1774,7 +1775,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     },
     {
       name: 'session_link_assignments',
-      description: 'List assignments visible to this session: its own managed assignments and, for a worker, its assigned rows. Caller-local, bounded, no body text and no wake.',
+      description: 'List assignments you manage or are assigned, without body text.',
       input: {
         type: 'object',
         properties: {

@@ -506,7 +506,57 @@ test('a late part before the cursor requires a fresh read rather than silently s
   assert.match(refreshed.content, /FIRST_ONE[\s\S]*FIRST_TWO[\s\S]*SECOND_ONE/);
   const legacy = Buffer.from(JSON.stringify({ v: 1, d: dispatch_id, position: 0, part: 2 })).toString('base64url');
   assert.match((await c.run('session_link_collect', { dispatch_id, cursor: legacy })).content, /earlier version.*without a cursor/i);
-  assert.equal(c.calls.admit.length, 2, 'collection never caused a resend');
+  const requestAdmits = c.calls.admit.filter(row => !row.id.startsWith('sl_done_'));
+  assert.equal(requestAdmits.length, 2, 'collection never caused a resend');
+  assert.equal(c.calls.admit.length - requestAdmits.length, 1, 'the settled dispatch woke its sender once');
+});
+
+test('the dispatcher is woken once, with the answers inline, when the last request is answered', async t => {
+  const c = makeCase(t, { sessions: standardSessions(), label: 'dispatch-settled-notice' });
+  await dispatch(c, ['ses_worker_a', 'ses_worker_b']);
+  const [first, second] = c.items();
+  const dispatch_id = c.dispatchRows()[0].dispatch_id;
+  const answer = (item, input) => c.run('session_link_answer', { request_id: item.request_id, ...input }, { sessionID: item.to_session });
+  const notices = () => c.calls.admit.filter(row => row.id.startsWith('sl_done_'));
+
+  await answer(first, { text: 'ANSWER_A' });
+  await answer(second, { text: 'B_PART_TWO', part: 2, total: 2 });
+  assert.equal(notices().length, 0, 'no wake while any request is still open');
+  await answer(second, { text: 'B_PART_TWO', part: 2, total: 2 });
+  assert.equal(notices().length, 0, 'an identical resend does not wake anyone');
+  await answer(second, { text: 'B_PART_ONE', part: 1, total: 2 });
+
+  assert.equal(notices().length, 1);
+  const [notice] = notices();
+  assert.equal(notice.to_session, 'ses_manager');
+  assert.equal(notice.kind, 'send');
+  assert.match(notice.text, new RegExp(`^\\[session-link\\] Dispatch ${dispatch_id} is settled: 2/2`));
+  assert.match(notice.text, /ANSWER_A[\s\S]*B_PART_ONE[\s\S]*B_PART_TWO/);
+  const mail = c.db.prepare(`SELECT * FROM mail WHERE id=?`).get(notice.id);
+  assert.equal(mail.status, 'delivered');
+});
+
+test('a settled dispatch with long answers points to collect, and a failed admission still settles it', async t => {
+  const c = makeCase(t, {
+    sessions: standardSessions(), label: 'dispatch-settled-long',
+    admit: (row, db) => {
+      const status = row.to_session === 'ses_worker_b' ? 'failed' : 'delivered';
+      db.prepare(`UPDATE mail SET status=?, last_error=?, delivered_at=? WHERE id=?`)
+        .run(status, status === 'failed' ? 'native refused' : null, Date.now(), row.id);
+      return status === 'failed' ? { ok: false, status: 'failed', error: 'native refused' } : { ok: true, status: 'admitted' };
+    },
+  });
+  await dispatch(c, ['ses_worker_a', 'ses_worker_b']);
+  const [first, second] = c.items();
+  assert.equal(second.admission_state, 'failed');
+  const long = 'x'.repeat(9_000);
+  await c.run('session_link_answer', { request_id: first.request_id, text: long }, { sessionID: 'ses_worker_a' });
+  const notices = c.calls.admit.filter(row => row.id.startsWith('sl_done_'));
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].text, /1\/2 request\(s\) answered/);
+  assert.match(notices[0].text, new RegExp(`${second.request_id} to ses_worker_b could not be admitted`));
+  assert.match(notices[0].text, /too long to inline[\s\S]*session_link_collect/);
+  assert(!notices[0].text.includes(long));
 });
 
 test('collection sees one snapshot when another connection appends an answer mid-read', async t => {

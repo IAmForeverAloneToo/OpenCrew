@@ -67,6 +67,10 @@ Implementation contract for the tracked coordination phase. The local mailbox is
   part range, immutable total and exact duplicate content. Incomplete, failed and
   contradictory states must remain distinguishable from a full answer. The
   implementation preserves accepted parts in order by index, not arrival time.
+  The answer that settles a dispatch (every request complete or not admitted)
+  also writes one notice mail to the sender, in the same transaction, so the
+  sender is woken once instead of polling. Answers up to 8,000 characters in
+  total are inlined in that notice; longer ones point to `session_link_collect`.
 - `session_link_collect({dispatch_id,cursor?,limit?})`: only the sender can collect an
   aggregate. Reading or collecting never resends or wakes a session, and can
   return partial and late results while keeping their provenance. Give bounded

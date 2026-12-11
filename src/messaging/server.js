@@ -276,16 +276,20 @@ function envelopeFor(row) {
     "",
     row.text,
     "",
-    PEER_NOTE,
-    "",
   ];
+  // Plugin-built envelopes (requests, conversation turns) already carry the
+  // provenance note; repeating it only adds tokens to the recipient context.
+  if (!String(row.text ?? "").includes(PEER_NOTE)) lines.push(PEER_NOTE, "");
   if (row.kind === "ask") {
     lines.push(
       `Reply using session_link_send with {"to":"${row.from_session}","text":"<your answer>","reply_to":"${row.id}"}. An uncorrelated transcript response will not be treated as an answer.`
     );
-  } else {
+  } else if (row.kind === "send" && !/^\[session-link\] /.test(String(row.text ?? ""))) {
+    // Only plain peer mail gets a reply hint. Tracked work, reports, missions,
+    // requests and conversations name their own reply tool. Every message
+    // wakes its recipient, so acknowledgements cost a full model turn.
     lines.push(
-      `To reply, call the session_link_send tool with: {"to": "${row.from_session}", "text": "<your reply>", "reply_to": "${row.id}"}`
+      `If a reply is needed, call session_link_send with {"to": "${row.from_session}", "text": "<your reply>", "reply_to": "${row.id}"}. Do not reply only to acknowledge or thank.`
     );
   }
   return lines.join("\n");
@@ -1084,10 +1088,18 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   function conversationEnvelope(conv, turns) {
     const title = oneLine(conv.from_title, 200);
     const from = title ? `"${title}"` : "the sender session";
+    // Earlier turns were delivered to this same session already. Replaying the
+    // whole transcript every turn grows the cost of a conversation
+    // quadratically, so only the turns after the recipient's last turn go out.
+    let lastOwn = -1;
+    turns.forEach((t, i) => { if (t.sender_session === conv.to_session) lastOwn = i; });
+    const fresh = turns.slice(lastOwn + 1);
+    const earlier = turns.length - fresh.length;
     const lines = [
       `[session-link] Conversation ${conv.id} — new turn from ${from}`,
       "",
-      ...turns.map((t) => `${t.sender_session === conv.to_session ? "YOU" : "SENDER"}: ${t.text}`),
+      ...(earlier ? [`(${earlier} earlier turn(s) of this conversation are already in your history.)`, ""] : []),
+      ...fresh.map((t) => `${t.sender_session === conv.to_session ? "YOU" : "SENDER"}: ${t.text}`),
       "",
       "You are in a live conversation with the sender (it is blocked waiting for you).",
       PEER_NOTE,
@@ -1320,7 +1332,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
             `Working directory: ${JSON.stringify(actual.directory)}`,
             ...(actual.outputDirectory ? [`Requested output folder: ${JSON.stringify(actual.outputDirectory)} (the working directory stays unchanged).`] : []),
             '', 'Your first instructions:', quoteBody(mission), '',
-            `For progress, blockers or initial mission results, contact the manager with session_link_send (to: ${parent}). For tracked work use session_link_report with the exact attempt ID.`,
+            `Message the manager with session_link_send (to: ${parent}) only for a result, a blocker or a question it must answer. Each message wakes the manager, so send no acknowledgements or progress updates. For tracked work use session_link_report with the exact attempt ID and put results in the report text.`,
           ].join('\n');
           const candidate = { id: newMailId(), created_at: nowMs(), from_session: caller, from_agent: call.agent ?? mine.agent,
             from_title: mine.title ?? '', from_dir: mine.location?.directory ?? '', to_session: id, to_title: `worker: ${name}`, text, kind: 'hire_mission' };
@@ -1459,7 +1471,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   const toolDefs = [
     {
       name: "session_link_list",
-      description: "List other sessions you can message. Defaults to your project, newest first, with one bounded page. Pass cross_project:true for all projects, all:true to include ordinary child sessions, archived:true for archived sessions only, and cursor from a previous page. q is a literal title search.",
+      description: "List sessions you can message, newest first, in your project by default.",
       input: {
         type: "object",
         properties: {
@@ -1476,7 +1488,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
     {
       name: "session_link_send",
-      description: "Send a peer update to another OpenCode session. Eligible at its next step boundary during ongoing work; requests resume if idle. Inbox admission does not confirm reading or completion.",
+      description: "Send async mail to another session. It wakes the recipient, so don't send acknowledgements. Admission does not confirm reading.",
       input: {
         type: "object",
         properties: {
@@ -1491,7 +1503,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
     {
       name: "session_link_ask",
-      description: "Ask a short question and wait for a reply correlated by mail ID. Alternatively, pass only request_id to read an earlier ask receipt without resending or waking.",
+      description: "Ask a short question and wait for the correlated reply. Pass only request_id to read an earlier ask without resending.",
       input: {
         type: "object",
         properties: {
@@ -1506,7 +1518,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
     {
       name: "session_link_converse",
-      description: "Start or continue a live conversation with clarifications. With to and conversation_id but no text, read its latest peer turn without sending anything.",
+      description: "Start or continue a live conversation with clarifications. With to and conversation_id but no text, read the latest peer turn.",
       input: {
         type: "object",
         properties: {
@@ -1544,7 +1556,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
     {
       name: "session_link_broadcast",
-      description: "Send the same question to several sessions at once and collect their answers. Returns per-target status: each final answer, or a clarification question with its conversation_id (continue those with session_link_converse).",
+      description: "Ask several sessions the same question and wait for their answers. A clarification comes back with a conversation_id for session_link_converse.",
       input: {
         type: "object",
         properties: {
@@ -1559,7 +1571,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
     {
       name: "session_link_hire",
-      description: "Hire a persistent, top-level OpenCode session in the manager's project. It can be opened and messaged directly. Reports-to is recorded by session-link, not native subagent ancestry. The mission is queued; use session_link_workers or session_link_assign to manage it.",
+      description: "Hire a persistent top-level worker session in the manager's project. The mission starts its first turn. Prefer a native subagent for one-off work.",
       input: {
         type: "object",
         properties: {
@@ -1567,11 +1579,11 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
           role: { type: "string", description: "Job description / capabilities" },
           mission: { type: "string", description: "First instructions for the worker (becomes its first prompt)" },
           agent: { type: "string", description: "OpenCode agent id (default 'general')" },
-          model: { type: "string", description: "Exact providerID/modelID with optional #effort, or an unambiguous model ID. Without model, the worker's configured default is used." },
-          effort: { type: "string", description: "Model variant such as high, xhigh or max. 'default' selects no variant override." },
-          variant: { type: "string", description: "Alias for effort. If supplied with effort or #effort, they must agree." },
-          parent: { type: "string", description: "Reports-to manager session id, not a native parent. Defaults to this session. The worker uses this manager's project and working directory." },
-          directory: { type: "string", description: "Optional absolute output folder inside the manager's working directory. Included in the mission; it does not change the worker's working directory or create an OpenCode project." },
+          model: { type: "string", description: "providerID/modelID[#effort] or an unambiguous model ID. Default: the configured model." },
+          effort: { type: "string", description: "Variant such as high or max; 'default' for none" },
+          variant: { type: "string", description: "Alias for effort" },
+          parent: { type: "string", description: "Reports-to manager session id (default: this session)" },
+          directory: { type: "string", description: "Absolute output folder inside the manager's working directory, named in the mission. Does not change the worker's directory." },
         },
         required: ["name", "mission"],
         additionalProperties: false,
@@ -1580,14 +1592,14 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
     {
       name: "session_link_workers",
-      description: "Scoped roster of workers you can act on. Default: your own workers in this project. mine:false shows every manager's workers in this project; cross_project:true widens to all projects (your own unless mine:false too). all:true includes retired workers. q is literal; limit/cursor page the roster. State is running, idle, archived or unknown (never idle when the session cannot be read).",
+      description: "Roster of your workers in this project, with state running, idle, archived or unknown.",
       input: {
         type: "object",
         properties: {
           mine: { type: "boolean", description: "Only workers reporting to this session (default true)" },
           cross_project: { type: "boolean", description: "Include workers in other projects" },
           all: { type: "boolean", description: "Include retired/fired workers" },
-          q: { type: "string", description: "Literal, case-insensitive search over name, role, title, id and manager" },
+          q: { type: "string", description: "Literal search over name, role, title, id and manager" },
           limit: { type: "number", description: "Page size, 1 to 100 (default 25)" },
           cursor: { type: "string", description: "Opaque next cursor from a previous session_link_workers response" },
         },
@@ -1597,14 +1609,14 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
     {
       name: "session_link_set_model",
-      description: "Change the model or reasoning effort of an active worker you manage (exact name or full session id). Applies to subsequent model requests without waking or interrupting the worker.",
+      description: "Change an active worker's model or effort for its next model requests, without waking it.",
       input: {
         type: "object",
         properties: {
           worker: { type: "string", description: "Exact worker name or full session ID" },
-          model: { type: "string", description: "Exact providerID/modelID with optional #effort, or an unambiguous model ID. If omitted, keeps the current model. A model without effort selects that model's default effort." },
-          effort: { type: "string", description: "Exact model variant, e.g. high, xhigh or max, or 'default' to remove the effort override." },
-          variant: { type: "string", description: "Alias for effort. If supplied with effort or #effort, they must agree." },
+          model: { type: "string", description: "providerID/modelID[#effort] or an unambiguous model ID. Omit to keep the current model." },
+          effort: { type: "string", description: "Variant such as high or max; 'default' removes the override" },
+          variant: { type: "string", description: "Alias for effort" },
         },
         required: ["worker"],
         additionalProperties: false,
@@ -1616,7 +1628,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     ...crewRuns.tools,
     {
       name: "session_link_fire",
-      description: "Retire a worker from your roster. Fire never stops or deletes the session; the transcript is kept. delete_session is refused because this tool cannot remove evidence.",
+      description: "Retire a worker from your roster. The session and transcript are kept.",
       input: {
         type: "object",
         properties: {
@@ -1630,7 +1642,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     },
     {
       name: "session_link_stop_worker",
-      description: "Owner-only stop request for an active worker. Reads native state first, requests interruption only when the worker is observed running, and reports observed state before and after. This is not cancellation: it does not kill external processes or OS jobs and cleanup is not guaranteed.",
+      description: "Request an interrupt of a running worker you own and report its state before and after. Does not kill external processes.",
       input: {
         type: "object",
         properties: {
