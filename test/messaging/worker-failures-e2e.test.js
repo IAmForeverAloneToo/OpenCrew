@@ -142,3 +142,21 @@ test('without a failure event, the stall watch still reads a failed last turn an
   assert.match(managerMail(host, /STALLED ASSIGNMENT/)[0].text, new RegExp(`${assignmentId}[\\s\\S]*model call failed[\\s\\S]*its last turn ended with an error`));
   assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind='nudge'`).n, 0);
 });
+
+test('a failure on work that already stalled says so instead of claiming there is no tracked work', async t => {
+  const host = await setup(t, { label: 'e2e-fail-stalled', stallAfterMs: 100 });
+  let fail = false;
+  host.brainFor = () => async () => {
+    if (fail) throw Object.assign(new Error('model call failed'), { modelError: OUT_OF_CREDITS });
+  };
+  await host.start();
+  const worker = await hire(host, 'slow');
+  await assign(host, 'slow', 'Count the errors.');
+  // It ignores the task and the reminder: an ordinary stall.
+  await host.until(() => managerMail(host, /STALLED ASSIGNMENT/).length === 1, { what: 'the no-report stall' });
+  fail = true;
+  await host.call('opencrew_send', { to: worker, text: 'Status?' }, { sessionID: MANAGER });
+  await host.until(() => managerMail(host, /WORKER FAILED/).length === 1, { what: 'the failure notice' });
+  assert.match(managerMail(host, /WORKER FAILED/)[0].text, /already reported as stalled/);
+  assert.equal(managerMail(host, /STALLED ASSIGNMENT/).length, 1);
+});

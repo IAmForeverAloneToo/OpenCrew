@@ -73,12 +73,17 @@ export function createWorkerFailures({ db, insertMail, admitMail, reportStalled,
 
   function noticeRow(worker, detail) {
     const id = `sl_${now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    // Open work that was already reported as stalled gets no second stall.
+    const open = db.prepare(`SELECT COUNT(*) n FROM assignments WHERE worker_session=? AND manager_session=? AND status IN ('open','picked_up')`)
+      .get(worker.session_id, worker.manager)?.n ?? 0;
     const text = [
       '[opencrew] WORKER FAILED',
       `Worker: ${worker.name} (${worker.session_id})`,
       '',
       `Its model call failed, so its turn stopped: ${detail}`,
-      'It has no open tracked assignment, so this hit its hire mission or a message. It will not continue on its own.',
+      open
+        ? 'Its open tracked work was already reported as stalled; it will not continue on its own. Retry or hand off that work once its model is switched.'
+        : 'It has no open tracked assignment, so this hit its hire mission or a message. It will not continue on its own.',
       `- Switch its model: opencrew_set_model {"worker": "${worker.session_id}", "tier": "<light|standard|strong>"} (or "model"), then give the work again with opencrew_assign.`,
       `- Or retire it: opencrew_fire {"worker": "${worker.session_id}"}.`,
       '',
