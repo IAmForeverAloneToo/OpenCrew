@@ -8,6 +8,7 @@ release/
 *.zip
 
 # Test and coverage output
+bench/results/
 coverage/
 .nyc_output/
 .test-tmp/

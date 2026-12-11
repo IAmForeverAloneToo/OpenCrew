@@ -14,6 +14,7 @@ OpenCrew has no npm dependencies and no install scripts. You need Node.js
 | `scripts/install.mjs` | The installer (`install`, `status`, `uninstall`, `runs`). |
 | `scripts/build-opencrew.mjs` | Builds the plugin folder without installing it. |
 | `scripts/verify-*.mjs` | Checks against a real OpenCode host (see below). |
+| `bench/` | The benchmark: jobs, the runner and its metrics. See [benchmark](benchmark.md). |
 | `test/messaging/` | The test suite. `e2e-host.js` is a simulated OpenCode host used by the end-to-end tests. |
 | `docs/` | These docs. `docs/plugin-readme.md` becomes the README inside the built plugin folder. |
 
@@ -37,6 +38,7 @@ system temp directory, never a real mailbox or OpenCode profile.
 | Review runs and supervision | `crew-run*`, `crew-runs`, `run-supervisor`, `supervision-*` |
 | Install, upgrade and the rename | `install`, `build-opencrew`, `crew-upgrade`, `opencrew-rename-compat` |
 | Manager skill | `manager-skill` |
+| Benchmark jobs, metrics and answer checks | `bench` |
 
 `install.test.js` builds and installs a package into a fake home folder, edits
 its config, upgrades from `opencode-session-link`, and runs the hire, assign

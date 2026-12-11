@@ -9,6 +9,11 @@ The first version to be published to npm.
 
 ### Added
 
+- A benchmark, `node bench/run.mjs`, that runs an investigation job in real
+  OpenCode as a crew, a single session or native subagents, and reports cost,
+  time, steps, wakes, prompt-cache rewrites, tool errors and how much of the
+  planted answer was found. Two jobs: a small one and a six-service one. Not
+  part of the npm package. See [benchmark](docs/benchmark.md).
 - Crew notes: `opencrew_notes` is a shared findings board per crew. Workers
   post one-line notes with evidence, source, confidence, kind and tags; the
   manager reads a digest of what is new; repeats count as confirmations and

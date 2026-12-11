@@ -16,6 +16,7 @@ New here? Start with the [project README](../README.md), then install.
 | [Token costs](costs.md) | Understand where the spend goes and how to cut it |
 | [Roadmap](roadmap.md) | See what is done and what is next |
 | [Development](development.md) | Build, test and find your way around the code |
+| [Benchmark](benchmark.md) | Measure a change: cost, time, wakes and answer quality on a real job |
 
 ## Reference
 
