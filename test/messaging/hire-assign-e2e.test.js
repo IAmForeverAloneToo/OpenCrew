@@ -65,6 +65,16 @@ test('happy path: hire, assign, the worker submits and the manager is woken once
   assert.equal(host.toolErrors.length, 0);
 });
 
+test('a manager session started without an agent (opencode run without --agent) can hire and assign', async t => {
+  const { host } = await setup(t, { label: 'e2e-no-agent' });
+  // OpenCode stores no agent on such a session; its tool calls run as the default agent.
+  delete host.session(MANAGER).info.agent;
+  await hire(host, 'parser');
+  const { assignmentId } = await assign(host, 'parser', 'Write the parser.');
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+  assert.equal(reportsTo(host, MANAGER, 'submitted').length, 1);
+});
+
 test('hiring the same name twice at once creates one worker and one mission', async t => {
   const { host } = await setup(t, { label: 'e2e-hire-race' });
   const results = await Promise.all([1, 2, 3].map(() =>

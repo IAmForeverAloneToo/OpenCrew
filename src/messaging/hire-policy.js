@@ -33,6 +33,9 @@ const key = dir => typeof dir === 'string' && isAbsolute(dir)
   ? process.platform === 'win32' ? resolve(dir).toLowerCase() : resolve(dir)
   : null;
 
+const isAgentId = id => typeof id === 'string' && id.length > 0;
+const sameSession = (a, b) => a === b || (typeof a?.id === 'string' && a.id === b?.id);
+
 async function readAgent({ getScope, directory, id }) {
   if (typeof id !== 'string' || !id || !key(directory)) throw new Error('Could not identify the agent permission policy.');
   const scope = await getScope(directory);
@@ -49,7 +52,16 @@ export async function resolveHirePermissions({ getScope, caller, callerAgent, ma
   const managerDir = sessionDirectory(manager);
   // Check both the authenticated tool caller's active agent and session's
   // configured agent when they differ. Trust neither the mission nor role text.
-  const subjects = [[callerDir, caller.agent], [callerDir, callerAgent || caller.agent], [managerDir, manager.agent]];
+  // A session started without choosing an agent (for example `opencode run`
+  // without --agent) stores none; the agent the call runs under then stands
+  // for it. With no agent at all, nothing can be checked, so hiring is refused.
+  const callerAgents = [...new Set([caller.agent, callerAgent].filter(isAgentId))];
+  if (!callerAgents.length) throw new Error('Could not identify the calling agent. No worker was created.');
+  const subjects = callerAgents.map(id => [callerDir, id]);
+  if (isAgentId(manager.agent)) subjects.push([managerDir, manager.agent]);
+  else if (!sameSession(manager, caller)) {
+    throw new Error('The manager session has no agent recorded, so its permissions cannot be checked. No worker was created.');
+  }
   const cache = new Map();
   const load = ([directory, id]) => {
     const cacheKey = JSON.stringify([key(directory), id]);
