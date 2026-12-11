@@ -6,9 +6,10 @@ import test from 'node:test';
 import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 import { applyRelease, preflightRelease, rollbackRelease } from '../../scripts/opencrew-install.mjs';
 import { buildV1ReleaseFixture } from './fixtures/crew-v1-package.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 async function fixture(t, { development = false } = {}) {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-real-package-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-real-package-'));
   t.after(() => rmSync(root, { recursive: true }));
   const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
   const put = (file, value) => writeFileSync(file, JSON.stringify(value));

@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createAssignmentTools } from '../../src/messaging/assignments.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PROJECT_A = resolve('synthetic-run-project-a');
 const PROJECT_B = resolve('synthetic-run-project-b');
@@ -22,7 +23,7 @@ const CROSS = 'ses_run_cross';
 const ARCHIVED = 'ses_run_archived';
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-run-adapter-${label}-`));
 }

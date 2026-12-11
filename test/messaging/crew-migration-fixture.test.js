@@ -29,8 +29,9 @@ import {
 import { assertMailboxPreserved, fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
-const BASE = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+const BASE = TMP_ROOT;
 const V1_TABLES = [
   'mail', 'conversations', 'turns', 'workers', 'crew_ask_replies', 'waits',
   'assignments', 'assignment_attempts', 'assignment_reports', 'assignment_reviews',

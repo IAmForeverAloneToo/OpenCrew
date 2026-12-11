@@ -10,13 +10,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { makeCrewRuns } from '../../src/messaging/crew-runs.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const MANAGER = 'ses_manager';
 const WORKERS = ['ses_alpha', 'ses_beta', 'ses_gamma'];
 const LABELS = ['alpha-output', 'beta-output', 'gamma-output'];
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-runs-${label}-`));
 }

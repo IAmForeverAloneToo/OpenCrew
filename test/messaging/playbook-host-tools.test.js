@@ -9,8 +9,9 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createPlaybookLibrary } from '../../src/messaging/playbooks/library.js';
 import { makePlaybookScope, createPlaybookTools, createPlaybookFileTool } from '../../src/messaging/playbooks/host-tools.js';
+import { TMP_ROOT } from '../helpers.js';
 
-const BASE = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+const BASE = TMP_ROOT;
 const PROJECT = 'proj-playbook-stage';
 const OWNER = 'ses_playbook_host_owner';
 const FOREIGN = 'ses_playbook_host_foreign';

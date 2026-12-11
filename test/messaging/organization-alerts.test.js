@@ -25,6 +25,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createOrganizationAlerts } from '../../src/messaging/organization/alerts.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PROJECT = 'project-a';
 const PROJECT_B = 'project-b';
@@ -151,7 +152,7 @@ const QUEUE_SCHEMA = `
 `;
 
 function tempRoot() {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, 'sl-org-alerts-'));
 }

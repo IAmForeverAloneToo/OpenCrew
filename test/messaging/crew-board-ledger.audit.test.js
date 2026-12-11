@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createAssignmentTools } from '../../src/messaging/assignments.js';
 import { makePanelHandlers } from '../../src/messaging/crew-panel.js';
+import { TMP_ROOT } from '../helpers.js';
 
 test('the work board does not launder referenced attempt or outbox metadata across ledger identities', async t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-board-proof-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-board-proof-'));
   const db = new DatabaseSync(join(root, 'board.db'));
   t.after(() => { db.close(); rmSync(root, { recursive: true }); });
   const self = 'ses_boardManager';

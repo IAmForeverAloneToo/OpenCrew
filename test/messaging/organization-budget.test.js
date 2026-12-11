@@ -37,6 +37,7 @@ import {
   getOrganizationBudgetHost,
   projectHasOrganizationBudget,
 } from '../../src/messaging/organization/budget.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PROJECT = 'project-a';
 const PROJECT_B = 'project-b';
@@ -131,7 +132,7 @@ const READ_KEYS = Object.freeze([
 ]);
 
 function tempRoot() {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, 'sl-org-budget-'));
 }

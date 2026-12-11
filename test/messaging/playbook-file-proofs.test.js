@@ -11,6 +11,7 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createPlaybookFileStore, frameFileProofs } from '../../src/messaging/playbooks/file-proofs.js';
 import { quotedPeerBody } from '../../src/messaging/peer-text.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const WORKER = 'ses_pb_f_worker';
 const OTHER_WORKER = 'ses_pb_f_other_worker';
@@ -44,7 +45,7 @@ function baseInput(overrides = {}) {
 }
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-pb-files-${label}-`));
 }

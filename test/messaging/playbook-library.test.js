@@ -8,8 +8,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createPlaybookLibrary } from '../../src/messaging/playbooks/library.js';
+import { TMP_ROOT } from '../helpers.js';
 
-const BASE = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+const BASE = TMP_ROOT;
 const TABLE = 'crew_playbook_revisions';
 const TRIGGER_UPDATE = 'crew_playbook_revisions_immutable_update';
 const MANAGER = 'ses_playbook_manager';

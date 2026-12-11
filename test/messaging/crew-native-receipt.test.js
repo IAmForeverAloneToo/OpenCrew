@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:
 import { join } from 'node:path';
 import test from 'node:test';
 import { qualifyFixtureToolCall, waitForFixtureTurn } from '../../scripts/opencrew-native-harness.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 const input = { name: 'synthetic', mission: 'fixture' };
 const intended = { name: 'ocrew_qual_hire', id: 'expected_call', state: { status: 'completed', input } };
@@ -72,7 +73,7 @@ test('a terminal tool alone is not a passing receipt when its correlated turn ne
 });
 
 test('an interrupted verifier leaves its progress and ownership, not a final receipt', async t => {
-  const base = join(process.env.LOCALAPPDATA, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   const scratch = mkdtempSync(join(base, 'crew-native-journal-'));
   t.after(() => rmSync(scratch, { recursive: true }));
   const isolatedLocal = join(scratch, 'Local');

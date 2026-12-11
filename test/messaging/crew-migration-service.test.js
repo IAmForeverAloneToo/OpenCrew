@@ -4,9 +4,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { createMigrationTestService } from '../../scripts/opencrew-migration-service.mjs';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 test('private service validates the real package and refuses unsafe fixture files before spawn', { skip: process.platform !== 'win32' }, async t => {
-  const root = fs.mkdtempSync(path.join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-migration-fixture-'));
+  const root = fs.mkdtempSync(path.join(TMP_ROOT, 'crew-migration-fixture-'));
   t.after(() => fs.rmSync(root, { recursive: true }));
   const packageDirectory = path.join(root, 'package-v1');
   const mailboxDirectory = path.join(root, 'AppData', 'Local', 'Temp', 'opencode', 'legacy-mail');

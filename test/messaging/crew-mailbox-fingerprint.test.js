@@ -4,9 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { assertMailboxPreserved, fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 test('offline comparison preserves every old schema object and exact typed rows, including 64-bit and raw TEXT', async t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-mailbox-fingerprint-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-mailbox-fingerprint-'));
   const db = new DatabaseSync(join(root, 'original.db'));
   let copy;
   t.after(() => { copy?.close(); db.close(); rmSync(root, { recursive: true }); });
@@ -70,7 +71,7 @@ test('offline comparison cannot roll back a caller transaction or silently omit 
 });
 
 test('the offline comparison ties schema and every table to one SQLite snapshot', async t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-mailbox-snapshot-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-mailbox-snapshot-'));
   const file = join(root, 'mailbox.db');
   const reader = new DatabaseSync(file), writer = new DatabaseSync(file);
   t.after(() => { reader.close(); writer.close(); rmSync(root, { recursive: true }); });

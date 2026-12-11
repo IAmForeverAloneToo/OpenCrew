@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeDirectory } from '../../src/messaging/manager-controls.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const SERVER_URL = pathToFileURL(resolve('src/messaging/server.js')).href;
 const PROJECT_A = resolve('synthetic-project-a');
@@ -16,7 +17,7 @@ const PROJECT_B = resolve('synthetic-project-b');
 let caseSeq = 0;
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-manager-controls-${label}-`));
 }

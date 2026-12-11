@@ -33,6 +33,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createAssignmentTools } from '../../src/messaging/assignments.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { createOrganizationQueue } from '../../src/messaging/organization/queue.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const DIR_A = resolve('synthetic-org-queue-a');
 const DIR_B = resolve('synthetic-org-queue-b');
@@ -72,7 +73,7 @@ const ATT_ID = prefixed('att');
 const RESERVED_KEY = /^run_orgqueue_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function tempRoot() {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, 'sl-org-queue-'));
 }

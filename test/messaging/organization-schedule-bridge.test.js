@@ -8,6 +8,7 @@ import { manager, queueHarness, scope, secondWorker, worker } from '../../script
 import { getOrganizationScheduledClaim } from '../../src/messaging/organization/queue.js';
 import { createOrganizationSchedules } from '../../src/messaging/organization/schedules.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
+import { TMP_ROOT } from '../helpers.js';
 
 async function fixture(t) {
   const db = new DatabaseSync(':memory:');
@@ -133,7 +134,7 @@ test('schedule readback refuses stale current-attempt metadata and unsafe lookup
 test('two live clock controllers share one durable occurrence while dispatch is in flight',{
   skip:process.platform!=='win32',timeout:10000,
 },async ()=>{
-  const root=mkdtempSync(join(process.env.LOCALAPPDATA,'Temp','opencode','crew-schedule-contention-'));
+  const root=mkdtempSync(join(TMP_ROOT, 'crew-schedule-contention-'));
   const file=join(root,'mailbox.db');
   const left=new DatabaseSync(file);
   const entered=Promise.withResolvers(),resume=Promise.withResolvers();

@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { createAssignmentTools } from '../../src/messaging/assignments.js';
 import { readCrewRunPage } from '../../src/messaging/crew-board.js';
 import { makeCrewRuns } from '../../src/messaging/crew-runs.js';
+import { TMP_ROOT } from '../helpers.js';
 
 test('a reopened run derives progress from the actual assignment and mail tables, not a second task ledger', async t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-real-run-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-real-run-'));
   let db;
   t.after(() => { db?.close(); rmSync(root, { recursive: true }); });
   const manager = 'ses_test_manager';
@@ -115,7 +116,7 @@ const CRASH_RUN_CHILD = `
 
 for (const boundary of ['inside-assignment', 'after-assignment']) {
   test(`process crash ${boundary} preserves the real atomic outbox boundary`, async t => {
-    const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-run-crash-'));
+    const root = mkdtempSync(join(TMP_ROOT, 'crew-run-crash-'));
     const file = join(root, 'database.db');
     const manager = 'ses_manager';
     const workers = ['ses_author1', 'ses_author2', 'ses_author3'];
@@ -162,7 +163,7 @@ for (const boundary of ['inside-assignment', 'after-assignment']) {
 }
 
 test('adopting older run proof columns holds the actual SQLite write lock during inspection', async t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-run-migration-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-run-migration-'));
   const file = join(root, 'database.db');
   const db = new DatabaseSync(file);
   const competingLocation = new DatabaseSync(file);

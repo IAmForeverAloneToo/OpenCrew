@@ -19,6 +19,7 @@ import {
   seedFakeBehavior,
   seedFakeWorker,
 } from './fixtures/crew-run-process.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 const MANAGER = 'ses_synthetic_manager';
 const AUTHORS = ['ses_author_1', 'ses_author_2', 'ses_author_3'];
@@ -29,7 +30,7 @@ const FIXTURE = resolve('test/messaging/fixtures/crew-run-process.mjs');
 const sha256 = text => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-crew-run-recovery-${label}-`));
 }

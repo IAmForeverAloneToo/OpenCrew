@@ -26,6 +26,7 @@ import { makePlaybookScope } from '../../src/messaging/playbooks/host-tools.js';
 import { createPlaybookGraphRuns } from '../../src/messaging/playbooks/graph-runs.js';
 import { createPlaybookFileStore } from '../../src/messaging/playbooks/file-proofs.js';
 import { ManagerControlError } from '../../src/messaging/manager-controls.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PROJECT_A = resolve('synthetic-pb-project-a');
 const PROJECT_B = resolve('synthetic-pb-project-b');
@@ -186,7 +187,7 @@ function fixtureFrameDependencyText(proofs, { reviewer } = {}) {
 // --- Synthetic harness ----------------------------------------------------
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-pb-graph-${label}-`));
 }

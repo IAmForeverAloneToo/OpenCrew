@@ -13,6 +13,7 @@ import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { createPlaybookLibrary } from '../../src/messaging/playbooks/library.js';
 import { makePlaybookScope } from '../../src/messaging/playbooks/host-tools.js';
 import { createPlaybookRuns } from '../../src/messaging/playbooks/runs.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PROJECT_A = resolve('synthetic-pb-project-a');
 const PROJECT_B = resolve('synthetic-pb-project-b');
@@ -45,7 +46,7 @@ const defaultWorkflow = {
 const code = expected => error => error?.code === expected;
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-pb-runs-${label}-`));
 }

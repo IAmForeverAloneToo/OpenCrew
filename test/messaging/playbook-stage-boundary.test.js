@@ -6,10 +6,11 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 test('playbook stage is an exclusive panel-free package that refuses startup outside its private profile', {skip:process.platform!=='win32'}, t=>{
-  const root=fs.mkdtempSync(path.join(process.env.LOCALAPPDATA,'Temp','opencode','crew-playbook-stage-test-'));
+  const root=fs.mkdtempSync(path.join(TMP_ROOT, 'crew-playbook-stage-test-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const {directory,manifest}=buildOpenCrew(path.join(root,'stage'),{playbookStage:true});
   assert.equal(manifest.profile,'playbook-stage');
@@ -39,7 +40,7 @@ test('playbook stage is an exclusive panel-free package that refuses startup out
 });
 
 test('the operator witness build option validates pins before output and cannot be used outside a private stage', {skip:process.platform!=='win32'},t=>{
-  const root=fs.mkdtempSync(path.join(process.env.LOCALAPPDATA,'Temp','opencode','crew-playbook-witness-pin-'));
+  const root=fs.mkdtempSync(path.join(TMP_ROOT, 'crew-playbook-witness-pin-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const out=path.join(root,'no-build');
   const pair=generateKeyPairSync('ed25519');
@@ -56,7 +57,7 @@ test('the operator witness build option validates pins before output and cannot 
 });
 
 test('only the explicit private witness artifact carries the three verification modules and the public pin', {skip:process.platform!=='win32'},t=>{
-  const root=fs.mkdtempSync(path.join(process.env.LOCALAPPDATA,'Temp','opencode','crew-playbook-witness-tree-'));
+  const root=fs.mkdtempSync(path.join(TMP_ROOT, 'crew-playbook-witness-tree-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const pin=generateKeyPairSync('ed25519').publicKey.export({format:'der',type:'spki'}).toString('base64url');
   const normal=buildOpenCrew(path.join(root,'normal'),{playbookStage:true});

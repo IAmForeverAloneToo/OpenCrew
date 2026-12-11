@@ -7,13 +7,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { applyRelease, preflightRelease, REQUIRED_PROOF_CHECKS, rollbackRelease } from '../../scripts/opencrew-install.mjs';
 import { buildV1ReleaseFixture } from './fixtures/crew-v1-package.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 const sha = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const shaText = text => createHash('sha256').update(text).digest('hex');
 const json = value => `${JSON.stringify(value, null, 2)}\n`;
 
 function tempRoot(label) {
-  const base = path.join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   fs.mkdirSync(base, { recursive: true });
   return fs.mkdtempSync(path.join(base, `sl-crew-install-${label}-`));
 }

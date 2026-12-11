@@ -12,6 +12,7 @@ import { fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.m
 import { readActivationProfile } from '../../src/messaging/release-profile.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 const onWindows = process.platform === 'win32';
 const stamp = fileURLToPath(new URL('../../scripts/opencrew-live-run-mode.mjs', import.meta.url));
@@ -20,7 +21,7 @@ let root, v1, v2, seed;
 
 before(async () => {
   if (!onWindows) return;
-  root = fs.mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'sc-mode-tests-'));
+  root = fs.mkdtempSync(join(TMP_ROOT, 'sc-mode-tests-'));
   v1 = join(root, 'baseline-package'); v2 = join(root, 'activation-package');
   await buildV031ReleaseFixture(root, v1);
   buildOpenCrew(v2, { activation: true });

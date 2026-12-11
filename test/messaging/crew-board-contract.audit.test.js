@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { makePanelHandlers } from '../../src/messaging/crew-panel.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const MANAGER = 'ses_manager_phase2';
 const PROJECT_A = resolve('synthetic-phase2-a');
@@ -24,7 +25,7 @@ const RUN_STEP_KEYS = [
 ].sort();
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-crew-board-${label}-`));
 }

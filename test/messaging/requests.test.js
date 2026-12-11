@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createRequestTools, REQUEST_LIMITS } from '../../src/messaging/requests.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const MAIL_SCHEMA = `
   CREATE TABLE mail (
@@ -29,7 +30,7 @@ const MAIL_SCHEMA = `
 `;
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-requests-${label}-`));
 }

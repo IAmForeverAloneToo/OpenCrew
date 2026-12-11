@@ -19,6 +19,7 @@ import {
   readRunInput, readWorkInput, RUN_DEFAULT_LIMIT, WORK_DEFAULT_LIMIT,
 } from '../../src/messaging/crew-board.js';
 import { ManagerControlError } from '../../src/messaging/manager-controls.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PANEL_DIR = resolve('synthetic-crew-board-project');
 const OTHER_DIR = resolve('synthetic-crew-board-other');
@@ -41,7 +42,7 @@ const STEP_KEYS = [
 let seq = 0;
 
 function tempRoot() {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   const root = join(base, `crew-board-${process.pid}-${Date.now()}-${(seq += 1)}`);
   mkdirSync(root, { recursive: true });
   return root;

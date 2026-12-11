@@ -5,9 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { backup, DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { buildV1ReleaseFixture } from './fixtures/crew-v1-package.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 test('development bootstrap refuses the default mailbox and staged path aliases before opening data', async t => {
-  const base = join(process.env.LOCALAPPDATA, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   const root = mkdtempSync(join(base, 'crew-stage-safe-'));
   t.after(() => rmSync(root, { recursive: true }));
   const override = process.env.OPENCREW_DATA_DIR;
@@ -30,7 +31,7 @@ test('development bootstrap refuses the default mailbox and staged path aliases 
 });
 
 test('initializing the packaged server adds tracking without changing retained legacy rows', async t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-upgrade-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-upgrade-'));
   const db = new DatabaseSync(join(root, 'mailbox.db'));
   const oldEnv = process.env.OPENCREW_DATA_DIR;
   let dispose;
@@ -82,7 +83,7 @@ test('initializing the packaged server adds tracking without changing retained l
 });
 
 test('a newer mailbox schema refuses to register tools without rewriting data or the schema version', async t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-newer-schema-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-newer-schema-'));
   const db = new DatabaseSync(join(root, 'mailbox.db'));
   const oldEnv = process.env.OPENCREW_DATA_DIR;
   let dispose;
@@ -101,7 +102,7 @@ test('a newer mailbox schema refuses to register tools without rewriting data or
 });
 
 test('schema 2 preserves legacy work and an old backup does not cover post-upgrade writes', async t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-v1-upgrade-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-v1-upgrade-'));
   let dispose, db, restoredDb;
   t.after(async () => { await dispose?.(); restoredDb?.close(); db?.close(); rmSync(root, { recursive: true }); });
   const legacy = await buildV1ReleaseFixture(root, join(root, 'legacy-release'));

@@ -8,12 +8,13 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createAssignmentTools, trackedAssignmentMailIds } from '../../src/messaging/assignments.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PROJECT_A = resolve('synthetic-assignment-a');
 const PROJECT_B = resolve('synthetic-assignment-b');
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-assignments-${label}-`));
 }

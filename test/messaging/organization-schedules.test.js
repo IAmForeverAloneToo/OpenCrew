@@ -30,6 +30,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ManagerControlError } from '../../src/messaging/manager-controls.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { createOrganizationSchedules } from '../../src/messaging/organization/schedules.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PROJECT = 'project-a';
 const PROJECT_B = 'project-b';
@@ -96,7 +97,7 @@ const newAssignmentID = () => `asg_${randomUUID()}`;
 const newAttemptID = () => `att_${randomUUID()}`;
 
 function tempRoot() {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, 'sl-org-schedules-'));
 }

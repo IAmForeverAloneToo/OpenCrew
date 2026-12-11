@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { TMP_ROOT } from '../helpers.js';
 
 const manager = 'ses_fixtureManager', worker = 'ses_fixtureWorker', outsider = 'ses_fixtureOutsider';
 let n = 0;
 
 async function fixture(t) {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-correlated-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-correlated-'));
   const prior = process.env.OPENCREW_DATA_DIR;
   process.env.OPENCREW_DATA_DIR = root;
   const { setup } = await import(`../../src/messaging/server.js?correlated=${++n}`);

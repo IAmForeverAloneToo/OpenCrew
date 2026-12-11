@@ -12,6 +12,7 @@ import { readGuiDefinition } from '../gui-definition-fixture.mjs';
 import {
   CREW_PANEL_ID, DEFINITION, makePanelHandlers, registerCrewPanel,
 } from '../../src/messaging/crew-panel.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const PANEL_DIR = resolve('synthetic-crew-panel-project');
 const OTHER_DIR = resolve('synthetic-crew-panel-other');
@@ -23,7 +24,7 @@ let seq = 0;
 const nextId = (prefix) => `${prefix}_${(seq += 1).toString().padStart(4, '0')}`;
 
 function tempMailbox(t) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(base, 'sl-crew-panel-'));
   const db = new DatabaseSync(join(dir, 'mailbox.db'));

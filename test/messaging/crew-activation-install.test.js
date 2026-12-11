@@ -27,10 +27,11 @@ import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 import { makeCrewRuns } from '../../src/messaging/crew-runs.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ENGINE_PATH = join(REPO_ROOT, 'scripts', 'opencrew-activation-engine.mjs');
-const TEMP_BASE = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+const TEMP_BASE = TMP_ROOT;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // The frozen v1 mailbox contract: these 16 named tables must already exist for

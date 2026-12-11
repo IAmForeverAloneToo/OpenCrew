@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createStandaloneWorker } from '../../src/messaging/standalone-hire.js';
 import { planWorkerPlacement, workerPermissionRules } from '../../src/messaging/worker-placement.js';
+import { TMP_ROOT } from '../helpers.js';
 
 function harness(t, overrides = {}) {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'standalone-hire-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'standalone-hire-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const a = join(root, 'a'), b = join(root, 'b'), output = join(a, 'output');
   mkdirSync(output, { recursive: true }); mkdirSync(b);

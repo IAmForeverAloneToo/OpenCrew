@@ -6,6 +6,7 @@ import test from 'node:test';
 import { manager, queueHarness, scope, secondWorker, worker } from '../../scripts/opencrew-organization-queue-fixture.mjs';
 import { projectHasOrganizationBudget } from '../../src/messaging/organization/budget.js';
 import { attachOrganizationStage } from '../../src/messaging/organization/stage-host.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const policy = Object.freeze({limitUnits:10,estimateUnits:7});
 const tally = db => ['crew_org_queue_claims','assignments','assignment_attempts','assignment_outbox','mail']
@@ -46,7 +47,7 @@ test('budget-denied queue claim rolls back the claim, its slot and every dispatc
 test('simultaneous claims on separate controllers cannot spend the same last units', {
   skip:process.platform!=='win32', timeout:10000,
 },async ()=>{
-  const root=mkdtempSync(join(process.env.LOCALAPPDATA,'Temp','opencode','crew-budget-contention-'));
+  const root=mkdtempSync(join(TMP_ROOT, 'crew-budget-contention-'));
   const file=join(root,'mailbox.db');
   const left=new DatabaseSync(file);
   let right;

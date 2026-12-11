@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { TMP_ROOT } from '../helpers.js';
 
 test('initial mission is durable across an ambiguous native receipt and retries with the same ID', async t => {
-  const directory = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-hire-audit-'));
+  const directory = mkdtempSync(join(TMP_ROOT, 'crew-hire-audit-'));
   let db, dispose;
   t.after(async () => { db?.close(); await dispose?.(); rmSync(directory, { recursive: true }); });
   const previous = process.env.OPENCREW_DATA_DIR;

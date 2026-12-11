@@ -19,10 +19,11 @@ import { adoptMailboxV1 } from '../../scripts/opencrew-mailbox-adoption.mjs';
 import { makeCrewRuns } from '../../src/messaging/crew-runs.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
+import { TMP_ROOT } from '../helpers.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ADOPT_PATH = join(REPO_ROOT, 'scripts', 'opencrew-mailbox-adoption.mjs');
-const TEMP_BASE = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+const TEMP_BASE = TMP_ROOT;
 
 // The exact v1 mailbox contract: these 16 named tables must already exist
 // under the same transaction for the adoption to accept the database.

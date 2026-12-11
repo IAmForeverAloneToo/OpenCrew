@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createAssignmentTools } from '../../src/messaging/assignments.js';
 import { makeCrewRuns } from '../../src/messaging/crew-runs.js';
 import { makeRunMode, RUN_MODE_TABLE } from '../../src/messaging/run-mode.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const MANAGER = 'ses_mode_manager';
 const WORKERS = ['ses_mode_author_1', 'ses_mode_author_2', 'ses_mode_author_3'];
@@ -19,7 +20,7 @@ const PROJECT = resolve('synthetic-run-mode-project');
 const CLI = resolve('scripts/opencrew-run-mode.mjs');
 
 function tempRoot(label) {
-  const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   return mkdtempSync(join(base, `sl-run-mode-${label}-`));
 }

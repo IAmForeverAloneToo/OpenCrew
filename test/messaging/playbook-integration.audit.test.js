@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createPlaybookLibrary } from '../../src/messaging/playbooks/library.js';
 import { normalizeTeam, normalizeWorkflow } from '../../src/messaging/playbooks/definitions.js';
+import { TMP_ROOT } from '../helpers.js';
 
 const manager = { sessionID: 'ses_playbook_owner' };
 const stranger = { sessionID: 'ses_other_playbook_manager' };
@@ -35,7 +36,7 @@ test('synthetic definition proxies and multiline labels are rejected without eva
 });
 
 function harness(t) {
-  const base = join(process.env.LOCALAPPDATA, 'Temp', 'opencode');
+  const base = TMP_ROOT;
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(base, 'crew-playbook-independent-'));
   const file = join(dir, 'private-playbooks.db');

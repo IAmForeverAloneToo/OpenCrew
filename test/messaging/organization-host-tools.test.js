@@ -7,6 +7,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 import { createOrganizationGoalTool, createOrganizationQueueTool, makeOrganizationScope } from '../../src/messaging/organization/host-tools.js';
+import { TMP_ROOT } from '../helpers.js';
 
 test('host caller is separate from the delegate target, and action fields cannot select a role', async () => {
   const calls = [];
@@ -109,7 +110,7 @@ test('queue idle proof must be native, at or after the report, and not precede a
 });
 
 test('organization fixture build requires the explicit keyless playbook profile before any output', {skip:process.platform!=='win32'}, t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA,'Temp','opencode','crew-org-build-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-org-build-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const out=join(root,'refused');
   const pin=generateKeyPairSync('ed25519').publicKey.export({format:'der',type:'spki'}).toString('base64url');
@@ -129,7 +130,7 @@ test('organization fixture build requires the explicit keyless playbook profile 
 });
 
 test('only the opt-in private package carries organization goals and refuses the non-fixture home', {skip:process.platform!=='win32'}, t => {
-  const root = mkdtempSync(join(process.env.LOCALAPPDATA,'Temp','opencode','crew-org-package-'));
+  const root = mkdtempSync(join(TMP_ROOT, 'crew-org-package-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const plain = buildOpenCrew(join(root,'default-stage'),{playbookStage:true});
   const special = buildOpenCrew(join(root,'organization-stage'),{playbookStage:true,organizationStage:true});

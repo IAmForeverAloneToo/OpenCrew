@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { TMP_ROOT } from '../helpers.js';
 
 const manager = 'ses_testManager';
 const peer = 'ses_testPeer';
@@ -10,7 +11,7 @@ const archived = 'ses_testArchived';
 let seq = 0;
 
 async function fixture(t) {
-  const directory = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-transport-audit-'));
+  const directory = mkdtempSync(join(TMP_ROOT, 'crew-transport-audit-'));
   const previous = process.env.OPENCREW_DATA_DIR;
   const map = new Map();
   const admitted = [];
