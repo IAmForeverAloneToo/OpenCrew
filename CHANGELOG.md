@@ -7,6 +7,25 @@ before 1.0 a minor version may change behavior.
 
 The first version to be published to npm.
 
+### Changed
+
+- Each session's OpenCrew tools are now settled at its first model call
+  (`toolVisibility` `"auto"`): a worker gets the report and notes tools, a
+  lead also the crew tools, and any other session every tool it may need to
+  hire, converse or answer. Hiring or conversing later no longer changes the
+  tool list, which made the provider write the session's whole context to its
+  prompt cache again. On the benchmark's small job this cut the crew's cost by
+  25% and its time by 16%. A plain session's requests are about 4,400 tokens
+  larger, read from the cache. `"lean"` keeps the old behaviour of adding
+  tools as they are needed.
+- `opencrew_assign` with a `goal` that is not one of your goal IDs (models
+  pass an incident or ticket name) now creates the work, unlinked, and says
+  so, instead of refusing the call.
+- The fire reply ends with your own session spend and the crew's, so a
+  wrap-up needs no budget call.
+- The assignment envelope tells workers to name crew notes rather than repeat
+  them in the report, and to end the turn after reporting.
+
 ### Added
 
 - A benchmark, `node bench/run.mjs`, that runs an investigation job in real

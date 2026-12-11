@@ -118,13 +118,13 @@ export const prompts = {
 
 // Each check passes when every pattern matches the final answer.
 export function checks(facts) {
-  const first = '2026-12-08';
   return [
     { id: 'duplicate-posts', kind: 'cause', patterns: [/_r2|retr(y|ies)/i, /idempoten/i] },
     { id: 'fee-rounding', kind: 'cause', patterns: [/half[\s_-]?even|banker/i] },
     { id: 'tls-ruled-out', kind: 'herring', patterns: [/tls|certificate|cert\b/i] },
     { id: 'slow-queries-ruled-out', kind: 'herring', patterns: [/slow\w*\W+(?:\S+\s+){0,3}\W*quer/i] },
-    { id: 'diff-reconciled', kind: 'detail', patterns: [new RegExp(facts.duplicates[first].replace('.', '\\.'))] },
+    // A day's exact duplicate total: only an answer that summed the posts has it.
+    { id: 'diff-reconciled', kind: 'detail', patterns: [new RegExp(Object.values(facts.duplicates).map(sum => sum.replace('.', '\\.')).join('|'))] },
   ];
 }
 

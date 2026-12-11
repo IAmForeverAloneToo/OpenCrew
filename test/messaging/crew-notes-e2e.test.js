@@ -103,8 +103,8 @@ test('workers post findings, nobody is woken, and the manager reads only what is
   assert.doesNotMatch(fromBeta, /db02/);
 });
 
-test('the notes tool appears for a worker only once the crew uses notes', async t => {
-  const { host } = await setup(t);
+test('lean tool visibility: the notes tool appears for a worker only once the crew uses notes', async t => {
+  const { host } = await setup(t, { options: { toolVisibility: 'lean' } });
   assert(!(await names(host, MANAGER)).includes('opencrew_notes'), 'no crew yet');
   const a = await hire(host, 'alpha');
   const b = await hire(host, 'beta');

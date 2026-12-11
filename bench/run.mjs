@@ -45,9 +45,12 @@ function table(rows) {
   return rows.map(row => row.map((cell, col) => String(cell).padEnd(widths[col])).join('  ').trimEnd()).join('\n');
 }
 
+// The commit the run measured, marked "+changes" when tracked files differ from it.
 function gitCommit() {
   const result = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' });
-  return result.status === 0 ? result.stdout.trim() : null;
+  if (result.status !== 0) return null;
+  const changed = spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root, encoding: 'utf8' });
+  return result.stdout.trim() + (changed.status === 0 && changed.stdout.trim() ? '+changes' : '');
 }
 
 function opencodeVersion(binary) {

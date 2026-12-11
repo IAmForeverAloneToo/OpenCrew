@@ -477,6 +477,8 @@ function outboxMailText(kind, assignment, attempt, workerName, managerSession, r
       `{"attempt_id": "${attempt.id}", "state": "picked_up"}`,
       'Report blocked or submitted work with the same attempt_id. A stale attempt stays preserved but cannot change a newer attempt.',
       'Put your results in the submitted report text. The report reaches the manager, so no separate message is needed.',
+      'Keep the report to what the manager needs: findings already in crew notes can be named, not repeated.',
+      'After the submitted report, end your turn with one short line; nobody reads text written after it.',
       'A manager review is not completion or human approval.',
       '',
     ].join('\n');

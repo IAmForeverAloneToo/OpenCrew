@@ -29,7 +29,7 @@ than copied, and wrong ones are retracted rather than lost.
 
 ## The tool
 
-`opencrew_notes`, for the manager and the workers of a crew that uses it.
+`opencrew_notes`, for managers and every worker (with the `"lean"` [tool visibility](workers.md#which-tools-a-session-sees), only the workers of a crew that uses it).
 
 | Action | Fields | Effect |
 | --- | --- | --- |

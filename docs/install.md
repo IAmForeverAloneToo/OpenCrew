@@ -115,7 +115,7 @@ form. Invalid values fall back to the default instead of stopping OpenCrew.
 | `budgetInterrupt` | `false` | Also interrupt a worker's running turn when it reaches its budget. |
 | `routing` | role agents' models | Models for the `light`, `standard` and `strong` tiers, plus optional `roles` and `downgradeAt`. `false` turns tiers off. See [model tiers](workers.md#model-tiers). |
 | `notes` | `true` | `false` turns off [crew notes](notes.md). |
-| `toolVisibility` | `"auto"` | `"auto"` shows each session only the tools it needs (see [which tools a session sees](workers.md#which-tools-a-session-sees)). `"all"` shows every tool to every session, as earlier versions did. |
+| `toolVisibility` | `"auto"` | `"auto"` settles each session's tools at its first call, so hiring or conversing never throws away its prompt cache (see [which tools a session sees](workers.md#which-tools-a-session-sees)). `"lean"` adds tools only as a session needs them. `"all"` shows every tool to every session, as earlier versions did. |
 | `subCrews` | `{ "maxDepth": 2, "maxTeamSize": 4 }` | How deep [sub-crews](workers.md#sub-crews) may go and how many workers a lead may keep. `false`: no worker can hire. |
 | `hireDelegations` | none | Lets a trusted session hire for another manager. See [hiring for another manager](workers.md#hiring-for-another-manager). |
 | `loopGuard` | `true` | Warns a session that repeats the same tool call with the same result, and refuses the 6th identical `read`, `grep`, `glob` or `list`. `false` turns it off. See [tool-loop guard](agents.md#tool-loop-guard). |

@@ -85,8 +85,9 @@ test('a lead runs its own crew and the top manager hears only the combined resul
   assert.match(mission, /You lead a crew: you may hire up to 2 worker\(s\)/);
   assert.match(mission, /one combined result/);
 
-  // Before its first hire the lead sees opencrew_hire but not the crew tools.
-  assert(!('opencrew_assign' in await host.toolsFor(lead)));
+  // A lead has its crew tools from its first step, so hiring does not change
+  // its tool list (which would throw away its prompt cache).
+  assert('opencrew_assign' in await host.toolsFor(lead));
   assert.match(await call(host, 'opencrew_assign', { worker: lead, text: 'Find the error in the logs.' }), /asg_/);
   await host.settle();
 
@@ -257,4 +258,16 @@ test('the panel shows each lead with its crew as a tree and does not count their
   assert.equal(fired.status, 'ok', fired.message);
   assert.equal(host.row(`SELECT status FROM workers WHERE session_id=?`, a).status, 'fired');
   assert.equal((await host.panelCall('crewOverview', { manager: TOP })).counts.subWorkers, 0);
+});
+
+test('firing reports the final spend of the crew and the manager, so a wrap-up needs no budget call', async t => {
+  const host = await setup(t, { brains: { lead: silentWorker, a: silentWorker } });
+  const lead = await hire(host, 'lead', { team_size: 2 });
+  const a = await hire(host, 'a', {}, lead);
+  host.session(TOP).info.cost = 0.25;
+  host.session(lead).info.cost = 0.3;
+  host.session(a).info.cost = 0.5;
+  const fired = await call(host, 'opencrew_fire', { worker: 'lead' });
+  assert.match(fired, /Its crew was retired with it/);
+  assert.match(fired, /You: \$0\.25 in this session \(not in crew budgets\)\. Crew and you so far: \$1\.05\./);
 });

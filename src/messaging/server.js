@@ -1513,6 +1513,11 @@ async function setup(context, attachSupervision) {
     }
     const submitted = db.prepare(`SELECT COUNT(*) n FROM assignments WHERE manager_session=? AND worker_session=? AND status='submitted'`).get(manager, w.session_id)?.n ?? 0;
     if (submitted) lines.push(`${submitted} submitted assignment(s) of this worker stay open for your review.`);
+    // Spend after the final read, so a wrap-up needs no budget call.
+    if (organization?.config?.budgets) {
+      try { const spend = await organization.spendLine(manager); if (spend) lines.push(spend); }
+      catch (e) { log(`[${instanceTag}] spend line for the fire reply failed: ${e?.message ?? e}`); }
+    }
     return { content: lines.join("\n") };
   }
 
@@ -1837,7 +1842,7 @@ async function setup(context, attachSupervision) {
   let disposeVisibility = null;
   const toolVisibility = createToolVisibility({ db, toolNames: toolDefs.map((def) => def.name),
     mode: readToolVisibility(context.options), log: (line) => log(`[${instanceTag}] ${line}`) });
-  if (toolVisibility.mode === "auto") {
+  if (toolVisibility.mode !== "all") {
     if (typeof context.session?.hook === "function") {
       try {
         disposeVisibility = await context.session.hook("context", (input) => {

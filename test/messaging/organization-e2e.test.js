@@ -241,6 +241,12 @@ test('assign takes a goal and survives a restart without double dispatch', async
   const plain = /Assignment (asg_\S+)/.exec(await call(host, 'opencrew_assign', { worker: 'r', text: 'no goal', goal: '' }))?.[1];
   assert(plain);
   assert.equal(host.row('SELECT goal_id FROM org_goal_links WHERE assignment_id=?', plain), undefined);
+  // A label that is no goal ID (an incident name) still assigns the work, unlinked, and says so.
+  const labelled = await call(host, 'opencrew_assign', { worker: 'r', text: 'labelled', goal: 'INC-2291' });
+  const asgLabelled = /Assignment (asg_\S+)/.exec(labelled)?.[1];
+  assert(asgLabelled, labelled);
+  assert.match(labelled, /"INC-2291" is not one of your goal IDs, so this work counts toward no goal/);
+  assert.equal(host.row('SELECT goal_id FROM org_goal_links WHERE assignment_id=?', asgLabelled), undefined);
   // A reservation left by a crash is finished with the same key, once.
   const id = jobId(await call(host, 'opencrew_queue', { action: 'add', text: 'after crash' }));
   await host.stopAll();

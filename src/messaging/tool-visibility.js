@@ -1,15 +1,24 @@
 // Which OpenCrew tools a session sees.
 //
 // OpenCode sends every tool definition with every model request of every
-// session. Most sessions never run a crew, so by default a session sees only
-// the messaging tools and opencrew_hire; the rest appear once the session
-// needs them (it hires a worker, is hired, receives a conversation turn or a
-// dispatched request). A hidden tool stays registered: the panel and a call
-// from an older transcript still work.
+// session. A tool list that changes mid-session throws away the provider's
+// prompt cache for the session's whole context: the next step writes it all
+// again, at several times the price of reading it. Tool text that stays put
+// is read from the cache for a small fraction of that.
 //
-// A tool, once shown to a session, stays shown. A change to the tool list
-// invalidates the provider's prompt cache for the whole context, so the list
-// may only grow, a few times in a session's life, never flip back and forth.
+// So by default ("auto") a session's list is settled at its first step from
+// what it is: a hired worker gets the messaging, report and notes tools (a
+// lead also the crew tools); any other session gets every tool a manager or a
+// conversation partner may need, so hiring, being asked or conversing later
+// changes nothing. Only a fact no profile foresaw (such as an assignment to a
+// session that was never hired) still adds a group later.
+//
+// "lean" shows each session only what it needs right now and adds tools as
+// it starts to need them: smaller requests for sessions that never run a
+// crew, at the price of one full cache rewrite per group added. A hidden tool
+// stays registered: the panel and a call from an older transcript still work.
+//
+// A tool, once shown to a session, stays shown, so the list never flips back.
 
 const BASE = Object.freeze(['opencrew_list', 'opencrew_send', 'opencrew_ask', 'opencrew_converse',
   'opencrew_broadcast', 'opencrew_dispatch', 'opencrew_hire']);
@@ -55,11 +64,19 @@ const HIRE = 'opencrew_hire';
 const NO_HIRE_SQL = `SELECT 1 FROM workers WHERE session_id=?1
   AND NOT EXISTS (SELECT 1 FROM crew_leads WHERE session_id=?1) LIMIT 1`;
 
-// "auto" (default) shows each session the tools it needs; "all" shows every
-// tool to every session, as earlier versions did. Unknown values mean "auto".
+// "auto" (default) settles each session's tools at its first step; "lean"
+// adds tools as a session needs them; "all" shows every tool to every session,
+// as earlier versions did. Unknown values mean "auto".
 export function readToolVisibility(options) {
-  return options?.toolVisibility === 'all' ? 'all' : 'auto';
+  return ['all', 'lean'].includes(options?.toolVisibility) ? options.toolVisibility : 'auto';
 }
+
+// The groups a session starts with in "auto" mode.
+const WORKER_PROFILE = Object.freeze(['worker', 'notes']);
+const LEAD_PROFILE = Object.freeze(['worker', 'notes', 'manager', 'runs']);
+const SESSION_PROFILE = Object.freeze(['manager', 'notes', 'runs', 'conversation', 'answer', 'collect']);
+const PROFILE_SQL = `SELECT EXISTS (SELECT 1 FROM workers WHERE session_id=?1) AS worker,
+  EXISTS (SELECT 1 FROM crew_leads WHERE session_id=?1) AS lead`;
 
 /**
  * Returns hiddenFor(sessionID): the registered OpenCrew tool names that
@@ -82,6 +99,25 @@ export function createToolVisibility({ db, toolNames, mode = 'auto', log = () =>
     catch (e) { log(`tool group ${group.id} always shown: ${e?.message ?? e}`); queries.push({ group, stmt: null }); }
   }
   const unlocked = new Map(); // sessionID -> Set of group ids (only grows)
+  let profileStmt = null;
+  if (mode === 'auto') {
+    try { profileStmt = db.prepare(PROFILE_SQL); }
+    catch (e) { log(`tool profiles unavailable, adding tools as needed: ${e?.message ?? e}`); }
+  }
+  // Decided once, at the session's first step: hire writes the worker row (and
+  // a lead's crew_leads row) before a worker's first step.
+  function profileOf(sessionID) {
+    if (!profileStmt || !sessionID) return [];
+    try {
+      const row = profileStmt.get(sessionID);
+      if (row?.lead) return LEAD_PROFILE;
+      if (row?.worker) return WORKER_PROFILE;
+      return SESSION_PROFILE;
+    } catch (e) {
+      log(`tool profile lookup failed, adding tools as needed: ${e?.message ?? e}`);
+      return [];
+    }
+  }
   let noHireStmt = null;
   try { noHireStmt = db.prepare(NO_HIRE_SQL); }
   catch (e) { log(`opencrew_hire stays shown to workers: ${e?.message ?? e}`); }
@@ -100,7 +136,7 @@ export function createToolVisibility({ db, toolNames, mode = 'auto', log = () =>
 
   function groupsFor(sessionID) {
     let groups = unlocked.get(sessionID);
-    if (!groups) unlocked.set(sessionID, groups = new Set());
+    if (!groups) unlocked.set(sessionID, groups = new Set(profileOf(sessionID)));
     if (groups.size === queries.length) return groups;
     for (const { group, stmt } of queries) {
       if (groups.has(group.id)) continue;

@@ -201,25 +201,31 @@ version any worker could hire without limits; now only a lead can.
 
 ## Which tools a session sees
 
-OpenCode sends every tool definition with every model call, so OpenCrew shows
-each session only the tools it needs (the `toolVisibility` option, `"auto"`
-by default):
+OpenCode sends every tool definition with every model call. A tool list that
+changes partway through a session costs the most: the provider can no longer
+use its prompt cache, so the next call writes the session's whole context
+again, at several times the price of reading it. A first hire in a long
+session could cost more than the rest of the turn.
 
-| The session | Sees |
+So by default (the `toolVisibility` option, `"auto"`) each session's tools are
+settled at its first model call, from what the session is:
+
+| The session | Sees, from its first call |
 | --- | --- |
-| Any session | `opencrew_list`, `opencrew_send`, `opencrew_ask`, `opencrew_converse`, `opencrew_broadcast`, `opencrew_dispatch`, `opencrew_hire` |
-| Has hired a worker | the crew tools: `opencrew_workers`, `opencrew_assign`, `opencrew_assignment`, `opencrew_assignments`, `opencrew_set_model`, `opencrew_stop_worker`, `opencrew_fire`, and goals, queue and budgets |
-| Has hired two workers, or started a run | the [review run](reference/review-runs.md) tools |
-| Has hired a worker, or works in a crew that uses notes | `opencrew_notes` (see [crew notes](notes.md)) |
-| Is a worker | `opencrew_report`, `opencrew_assignment`, `opencrew_assignments`, and no `opencrew_hire` unless it was hired to [lead a crew](#sub-crews) |
-| Received a conversation turn | `opencrew_reply`, `opencrew_final` |
-| Received a dispatched request | `opencrew_answer` |
-| Sent a dispatch | `opencrew_collect` |
+| A worker | the messaging tools, `opencrew_report`, `opencrew_assignment`, `opencrew_assignments` and `opencrew_notes`; no `opencrew_hire` |
+| A worker hired to [lead a crew](#sub-crews) | the worker tools, `opencrew_hire` and the crew tools below |
+| Any other session | every other tool: messaging (`opencrew_list`, `opencrew_send`, `opencrew_ask`, `opencrew_converse`, `opencrew_broadcast`, `opencrew_dispatch`), `opencrew_hire`, the crew tools (`opencrew_workers`, `opencrew_assign`, `opencrew_assignment`, `opencrew_assignments`, `opencrew_set_model`, `opencrew_stop_worker`, `opencrew_fire`, goals, queue and budgets), `opencrew_notes`, the [review run](reference/review-runs.md) tools, `opencrew_reply`, `opencrew_final`, `opencrew_answer` and `opencrew_collect` |
 
-A tool, once shown, stays shown to that session, also after a restart. A
-changed tool list makes the provider read the whole context again without its
-prompt cache, so the list only grows, and only a few times in a session's
-life.
+Hiring, conversing or dispatching then changes no session's tools. The fixed
+tool text is read from the cache at every call, which costs little. A tool
+is only added later when something no profile foresaw happens, such as work
+assigned to a session that was never hired, and a tool once shown stays
+shown, also after a restart.
+
+`"lean"` shows each session only what it needs right now, adding tools when
+it hires, is asked, converses or its crew starts using notes. Requests from
+sessions that never run a crew are smaller, but each added group costs one
+full cache rewrite.
 
 Hidden tools are still registered: the panel and calls written in older
 transcripts keep working. Set `"toolVisibility": "all"` in the

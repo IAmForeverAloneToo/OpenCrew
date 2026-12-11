@@ -33,8 +33,10 @@ boundary, not a separate login.
 
 Load the `opencrew-manager` skill when coordinating workers, and the
 `opencrew-messaging` skill before messaging another session. Neither loads
-another skill. Each session is offered only the tools it needs; the
-`toolVisibility` option `"all"` offers every tool to every session.
+another skill. Each session's tools are settled at its first call from
+what it is (worker, lead or other session); the `toolVisibility` option
+`"lean"` adds tools as they are needed and `"all"` offers every tool to every
+session.
 
 ## Review runs
 

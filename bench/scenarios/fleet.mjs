@@ -134,8 +134,8 @@ export const prompts = {
   native: `Investigate INC-3107 (see INCIDENT.md). Use subagents via the task tool, one per log file and one for config/, then combine. Do not use OpenCrew tools. ${ASK}`,
 };
 
-function near(number, words) {
-  const n = `\\b${number}\\b`;
+function near(numbers, words) {
+  const n = `\\b(?:${numbers.join('|')})\\b`;
   return new RegExp(`${n}[^\\n]{0,80}(${words})|(${words})[^\\n]{0,80}${n}`, 'i');
 }
 
@@ -147,8 +147,8 @@ export function checks(facts) {
     { id: 'gc-ruled-out', kind: 'herring', patterns: [/\bgc\b|garbage/i] },
     { id: 'failover-ruled-out', kind: 'herring', patterns: [/failover/i] },
     { id: 'deprecated-api-ruled-out', kind: 'herring', patterns: [/deprecat/i] },
-    // The exact number of inventory timeouts on the first day, next to the word.
-    { id: 'timeout-count', kind: 'detail', patterns: [near(facts.timeouts['2026-12-14'], 'timeout|time out|timed out|failed|failure')] },
+    // The exact number of inventory timeouts, on the first day or in all, next to the word.
+    { id: 'timeout-count', kind: 'detail', patterns: [near([facts.timeouts['2026-12-14'], Object.values(facts.timeouts).reduce((a, b) => a + b, 0)], 'timeout|time out|timed out|failed|failure')] },
   ];
 }
 

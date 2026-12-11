@@ -21,6 +21,8 @@ async function setup(t, options = {}) {
   return host;
 }
 
+const LEAN = { options: { toolVisibility: 'lean' } };
+
 const names = async (host, session) => Object.keys(await host.toolsFor(session)).sort();
 const size = tools => Object.entries(tools)
   .reduce((sum, [name, def]) => sum + JSON.stringify({ name, description: def.description, input_schema: def.input }).length, 0);
@@ -40,8 +42,8 @@ test('every registered tool is either in the base set or in exactly the groups t
   for (const name of grouped) assert(registered.includes(name), `${name} is listed but not registered`);
 });
 
-test('a session that runs no crew sees only the messaging tools and hire, in a small fraction of the full size', async t => {
-  const host = await setup(t);
+test('lean: a session that runs no crew sees only the messaging tools and hire, in a small fraction of the full size', async t => {
+  const host = await setup(t, LEAN);
   assert.deepEqual(await names(host, PEER), [...BASE_TOOLS].sort());
   const all = Object.fromEntries([...host.instances[0].tools].map(([name, def]) => [name, { description: def.description, input: def.input }]));
   const base = await host.toolsFor(PEER);
@@ -51,8 +53,8 @@ test('a session that runs no crew sees only the messaging tools and hire, in a s
   assert(size(all) <= 16000, `all tools are ${size(all)} chars`);
 });
 
-test('hiring shows the manager its crew tools and the worker its report tools, and nothing more', async t => {
-  const host = await setup(t);
+test('lean: hiring shows the manager its crew tools and the worker its report tools, and nothing more', async t => {
+  const host = await setup(t, LEAN);
   const before = await names(host, MANAGER);
   const worker = await hire(host, 'parser');
   const manager = await names(host, MANAGER);
@@ -84,14 +86,14 @@ test('the full loop works when every simulated model call must be a tool its req
 
 test('a simulated model call to a hidden tool is refused, so the e2e suite really checks visibility', async t => {
   const host = await setup(t);
-  host.session(PEER).brain = async ctx => { await ctx.call('opencrew_assign', { worker: 'x', text: 'y' }); };
+  host.session(PEER).brain = async ctx => { await ctx.call('opencrew_report', { attempt_id: 'att_x', state: 'submitted', text: 'y' }); };
   await host.call('opencrew_send', { to: PEER, text: 'hello' }, { sessionID: OTHER });
   await host.until(() => host.toolErrors.length === 1, { what: 'the refused call' });
   assert.match(String(host.toolErrors[0].error.message), /did not offer/);
 });
 
-test('a conversation turn shows reply and final; a dispatched request shows answer to the recipient and collect to the sender', async t => {
-  const host = await setup(t);
+test('lean: a conversation turn shows reply and final; a dispatched request shows answer to the recipient and collect to the sender', async t => {
+  const host = await setup(t, LEAN);
   assert(!(await names(host, PEER)).includes('opencrew_final'));
   await host.call('opencrew_converse', { to: PEER, text: 'Which port?', wait: false }, { sessionID: OTHER });
   const peer = await names(host, PEER);
@@ -133,4 +135,45 @@ test('a lead keeps opencrew_hire; its own workers and a manager do not lose or g
   assert(!(await names(host, helper)).includes('opencrew_hire'));
   // A session that has not been hired keeps hire, even after it starts managing.
   assert((await names(host, PEER)).includes('opencrew_hire'));
+});
+
+test('by default a session\'s tools are settled at its first step: hiring, conversing and dispatching add none', async t => {
+  const host = await setup(t);
+  const manager = await names(host, MANAGER);
+  const peer = await names(host, PEER);
+  const other = await names(host, OTHER);
+  for (const name of ['opencrew_hire', 'opencrew_assign', 'opencrew_fire', 'opencrew_budget', 'opencrew_notes', 'opencrew_run_start',
+    'opencrew_reply', 'opencrew_final', 'opencrew_answer', 'opencrew_collect']) assert(manager.includes(name), `a session misses ${name}`);
+  assert(!manager.includes('opencrew_report'), 'only workers report');
+  // Every tool a manager or a conversation partner needs is there from the start,
+  // still a small request: it is read from the prompt cache at every step.
+  const all = Object.fromEntries([...host.instances[0].tools].map(([name, def]) => [name, { description: def.description, input: def.input }]));
+  const shown = Object.fromEntries(Object.entries(all).filter(([name]) => manager.includes(name)));
+  assert(size(shown) <= 15_500, `a plain session's tools are ${size(shown)} chars`);
+
+  await hire(host, 'parser');
+  await hire(host, 'tester');
+  await host.call('opencrew_converse', { to: PEER, text: 'Which port?', wait: false }, { sessionID: OTHER });
+  await host.call('opencrew_dispatch', { to: [PEER], text: 'Status?' }, { sessionID: OTHER });
+  assert.deepEqual(await names(host, MANAGER), manager);
+  assert.deepEqual(await names(host, PEER), peer);
+  assert.deepEqual(await names(host, OTHER), other);
+});
+
+test('by default a worker starts with its report and notes tools and a lead with crew tools; a later note changes nothing', async t => {
+  const host = await setup(t);
+  const worker = await hire(host, 'parser');
+  const seen = await names(host, worker);
+  for (const name of ['opencrew_report', 'opencrew_assignment', 'opencrew_notes', 'opencrew_send']) assert(seen.includes(name), `worker misses ${name}`);
+  for (const name of ['opencrew_hire', 'opencrew_assign', 'opencrew_fire', 'opencrew_run_start']) assert(!seen.includes(name), `worker sees ${name}`);
+  await host.call('opencrew_notes', { action: 'post', text: 'Port 8080 is taken by the proxy.' }, { sessionID: MANAGER });
+  assert.deepEqual(await names(host, worker), seen);
+
+  const content = await host.call('opencrew_hire', { name: 'lead', mission: 'You lead.', team_size: 2 }, { sessionID: MANAGER });
+  const lead = /\((ses_worker\d+),/.exec(content)?.[1];
+  assert(lead, content);
+  const leads = await names(host, lead);
+  for (const name of ['opencrew_hire', 'opencrew_assign', 'opencrew_fire', 'opencrew_report', 'opencrew_notes', 'opencrew_run_start']) assert(leads.includes(name), `lead misses ${name}`);
+  await host.call('opencrew_hire', { name: 'helper', mission: 'You help.' }, { sessionID: lead });
+  assert.deepEqual(await names(host, lead), leads);
 });

@@ -897,6 +897,15 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   // ---- tool: budgets ----
 
   const BUDGET_KEYS = ['action', 'scope', 'worker', 'limit_usd', 'period'];
+  // The manager's own session spend and its whole crew's (every worker it or
+  // its leads ever hired), for the budget status and the fire reply.
+  async function spendLine(manager) {
+    const crewTotal = descendantsOf(db, manager, { activeOnly: false }).reduce((sum, row) => sum + spent(row.session_id, 'total'), 0);
+    const own = Number((await getSessionInfo(manager))?.cost);
+    if (!Number.isFinite(own) || own < 0) return null;
+    return `You: ${usd(own)} in this session (not in crew budgets). Crew and you so far: ${usd(own + crewTotal)}.`;
+  }
+
   async function budgetTool(input, call) {
     const manager = managerOf(call);
     const options = requireInput(input, BUDGET_KEYS, 'opencrew_budget');
@@ -949,9 +958,8 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
       }
       // Budgets count workers only. A spend report should also name the
       // manager's own session, usually the largest single cost.
-      const crewTotal = descendantsOf(db, manager, { activeOnly: false }).reduce((sum, row) => sum + spent(row.session_id, 'total'), 0);
-      const own = Number((await getSessionInfo(manager))?.cost);
-      if (Number.isFinite(own) && own >= 0) lines.push(`You: ${usd(own)} in this session (not in crew budgets). Crew and you so far: ${usd(own + crewTotal)}.`);
+      const spend = await spendLine(manager);
+      if (spend) lines.push(spend);
       if (!budgets.length) lines.push('No budgets set. Use action "set" with limit_usd (scope each, worker or crew).');
       return { content: lines.join('\n') || 'No workers.' };
     }
@@ -970,14 +978,25 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
       async execute(input, call) {
         const manager = managerOf(call);
         let goal = null;
+        let goalNote = null;
         let rest = input;
         if (input && typeof input === 'object' && Object.hasOwn(input, 'goal')) {
           ({ goal: goal, ...rest } = input);
           // Models often fill every optional field: an empty goal means none.
           if (goal === '' || goal === null) goal = null;
-          else {
-            if (!config.goals) throw new ManagerControlError('goals are turned off in this install.');
-            goal = requireGoal(goal, manager, { write: true });
+          else if (!config.goals) {
+            goalNote = 'Goals are turned off in this install, so this work counts toward no goal.';
+            goal = null;
+          } else {
+            // A label that is not one of this manager's goals (models pass an
+            // incident or ticket name) is not worth a refused call: the work is
+            // created and the reply says it is not linked.
+            try { goal = requireGoal(goal, manager, { write: true }); }
+            catch (error) {
+              if (!(error instanceof ManagerControlError)) throw error;
+              goalNote = `"${oneLine(String(goal), 60)}" is not one of your goal IDs, so this work counts toward no goal. Goal IDs come from opencrew_goal.`;
+              goal = null;
+            }
           }
         }
         if (config.budgets && typeof rest?.worker === 'string') {
@@ -993,6 +1012,7 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
           const id = /\b(asg_[A-Za-z0-9_-]+)/.exec(String(result?.content ?? ''))?.[1];
           if (id && db.prepare('SELECT 1 FROM assignments WHERE id=? AND manager_session=?').get(id, manager)) linkAssignment(goal.id, id);
         }
+        if (goalNote && typeof result?.content === 'string') return { ...result, content: `${result.content}\n${goalNote}` };
         return result;
       },
     };
@@ -1072,6 +1092,6 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
   });
 
   return Object.freeze({
-    config, tools, tick, pump, checkBudgets, overview, wrapAssign, wrapHire, budgetBlock, budgetPressure, observe, observeWorkers,
+    config, tools, tick, pump, checkBudgets, overview, wrapAssign, wrapHire, budgetBlock, budgetPressure, observe, observeWorkers, spendLine,
   });
 }
