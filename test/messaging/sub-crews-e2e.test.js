@@ -207,7 +207,11 @@ test('budgets roll up: a lead is charged for its crew and a used-up budget above
   host.session(lead).info.cost = 0.3;
   host.session(a).info.cost = 0.4;
   await call(host, 'opencrew_budget', { action: 'set', scope: 'worker', worker: 'lead', limit_usd: 1, period: 'total' });
-  assert.match(await call(host, 'opencrew_budget', { action: 'status' }), /lead: \$0\.70 of \$1\.00 total/);
+  host.session(TOP).info.cost = 0.25;
+  const status = await call(host, 'opencrew_budget', { action: 'status' });
+  assert.match(status, /lead: \$0\.70 of \$1\.00 total \(incl\. its 1 worker\(s\)\)/);
+  // The manager's own spend is named too, apart from the crew budgets.
+  assert.match(status, /You: \$0\.25 in this session \(not in crew budgets\)\. Crew and you so far: \$0\.95\./);
   await call(host, 'opencrew_budget', { action: 'set', scope: 'crew', limit_usd: 10, period: 'total' });
   assert.match(await call(host, 'opencrew_budget', { action: 'status' }), /Crew: \$0\.70 of \$10\.00/);
 

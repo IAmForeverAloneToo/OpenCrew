@@ -31,7 +31,7 @@ import {
 import { changeManagedWorkerModel, describeWorkerModel, getWorkerModelScope, makeWorkerModelView, parseWorkerModel, registerWorkerModelScope, selectWorkerModel } from "./worker-model.js";
 import {
   ManagerControlError, discoverSessions, findOwnedWorker, fireOwnedWorker, managerOf, readWorkerKey,
-  readWorkerRoster, requireInput, requireOwnedWorker, stopOwnedWorker,
+  readWorkerRoster, requireInput, requireOwnedWorker, sessionState, stopOwnedWorker,
 } from "./manager-controls.js";
 
 const PLUGIN_ID = "opencrew";
@@ -47,6 +47,10 @@ const DEFAULT_STALL_AFTER_MS = 600_000;
 // A hire mission longer than this is likely the whole job; the hire reply
 // then says that a mission is untracked.
 const UNTRACKED_MISSION_CHARS = 400;
+// A mission from a session that is mid-turn waits for that turn: the first
+// task usually follows at once, and both then reach the worker in one wake.
+// This caps the wait if the hirer's state cannot be read.
+const MISSION_HOLD_MS = 10 * 60_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 1_800_000;
 const DEFAULT_RETENTION_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -342,7 +346,8 @@ function releaseStale(db) {
 
 function envelopeFor(row) {
   const title = oneLine(row.from_title, 200);
-  const from = `${title ? `"${title}"` : "untitled session"} (agent ${oneLine(row.from_agent, 100) || "unknown"}, project ${oneLine(dirTail(row.from_dir ?? "", 1), 200) || "unknown"})`;
+  const project = oneLine(dirTail(row.from_dir ?? "", 1), 200);
+  const from = `${title ? `"${title}"` : "untitled session"} (agent ${oneLine(row.from_agent, 100) || "unknown"}${project ? `, project ${project}` : ""})`;
   const lines = [
     `[opencrew] ${row.kind === "ask" ? "Question" : "Message"} ${row.id} from ${from}`,
     `Created: ${new Date(row.created_at).toISOString()}`,
@@ -466,14 +471,43 @@ async function setup(context, attachSupervision) {
         return false;
       }
     }
-    const env = envelopeFor({ ...row, to_title: info?.title ?? row.to_title });
+    // A worker's first task carries its held hire mission, so the worker
+    // starts once, on tracked work, instead of starting on the mission and
+    // being woken again for the task.
+    let mission = null;
+    if (row.kind === "task") {
+      const held = db.prepare(`SELECT id FROM mail WHERE to_session=? AND kind='hire_mission' AND status='pending' ORDER BY created_at ASC LIMIT 1`).get(row.to_session);
+      if (held && claimMail(db, held.id)) mission = db.prepare(`SELECT * FROM mail WHERE id=?`).get(held.id);
+    }
+    const title = info?.title ?? row.to_title;
+    const env = mission
+      ? `${envelopeFor({ ...mission, to_title: title })}\n\n${envelopeFor({ ...row, to_title: title })}`
+      : envelopeFor({ ...row, to_title: title });
     const synthetic = makeSyntheticDelivery(row, env);
-    // The supervision fixture exercises actual inbox admission without
-    // permitting provider execution in a stage-only package.
-    await withTimeout(
-      Promise.resolve(session.synthetic(attachSupervision ? { ...synthetic, delivery: 'queue', resume: false } : synthetic)),
-      DELIVERY_TIMEOUT_MS, `native delivery did not answer within ${DELIVERY_TIMEOUT_MS / 1000}s; it will be retried with the same message ID`);
+    try {
+      // The supervision fixture exercises actual inbox admission without
+      // permitting provider execution in a stage-only package.
+      await withTimeout(
+        Promise.resolve(session.synthetic(attachSupervision ? { ...synthetic, delivery: 'queue', resume: false } : synthetic)),
+        DELIVERY_TIMEOUT_MS, `native delivery did not answer within ${DELIVERY_TIMEOUT_MS / 1000}s; it will be retried with the same message ID`);
+    } catch (e) {
+      // The mission stays held for the task's retry.
+      if (mission) db.prepare(`UPDATE mail SET status='pending', lease_until=0, attempts=MAX(0, attempts-1) WHERE id=? AND status='delivering'`).run(mission.id);
+      throw e;
+    }
+    if (mission) recordAdmission(mission.id);
     return true;
+  }
+
+  // Held missions go out on their own once the hirer's turn is over (or its
+  // state is unknown), if no task took them along first.
+  async function releaseHeldMissions() {
+    const held = db.prepare(`SELECT id, from_session FROM mail WHERE kind='hire_mission' AND status='pending' AND attempts=0 AND next_retry_at > ?`).all(nowMs());
+    for (const row of held) {
+      if (pollerState.disposed) return;
+      if (sessionState(await getSessionInfo(row.from_session)) === 'running') continue;
+      db.prepare(`UPDATE mail SET next_retry_at=? WHERE id=? AND status='pending' AND attempts=0`).run(nowMs(), row.id);
+    }
   }
 
   async function tryDeliver(dbRow) {
@@ -664,6 +698,7 @@ async function setup(context, attachSupervision) {
       // Deliveries run beside the tick, one at a time per recipient (so its
       // mail keeps its order) and at most MAX_PARALLEL_DELIVERIES in all, so
       // one slow or hung host call never holds up mail to other sessions.
+      await releaseHeldMissions();
       const pending = db.prepare(`SELECT * FROM mail WHERE status='pending' AND next_retry_at <= ? ORDER BY created_at ASC LIMIT 50`).all(nowMs());
       const blocked = new Set(pollerState.delivering.keys());
       for (const row of pending) {
@@ -1283,6 +1318,8 @@ async function setup(context, attachSupervision) {
 
     const mine = parent === caller ? parentInfo : await getSessionInfo(caller);
     if (!mine || isArchived(mine)) return { content: "Error: could not verify an active calling session. No worker was created." };
+    // Mid-turn hirer: hold the mission for the first task (see deliverMail).
+    const holding = sessionState(mine) === 'running';
     const requestedAgent = label('agent', 100);
     let agent, agentNote, workerID, placement, model, missionRow, route = null, routeNote = '';
     try {
@@ -1320,6 +1357,7 @@ async function setup(context, attachSupervision) {
             if (inserted) {
               recordLead(db, { session: id, manager: parent, teamSize: crew.teamSize, depth: crew.depth, now: nowMs() });
               insertMail(db, candidate);
+              if (holding) db.prepare(`UPDATE mail SET next_retry_at=? WHERE id=?`).run(nowMs() + MISSION_HOLD_MS, candidate.id);
             }
             db.exec('COMMIT');
             if (inserted) missionRow = candidate;
@@ -1341,8 +1379,9 @@ async function setup(context, attachSupervision) {
     }
     const tierText = route ? `, ${route.tier} tier` : '';
 
-    const admission = await admitTrackedMail(missionRow);
-    const status = admission.status === 'admitted' ? 'Inbox admitted, not execution confirmed.'
+    const admission = holding ? { status: 'held' } : await admitTrackedMail(missionRow);
+    const status = admission.status === 'held' ? 'held: it goes out with your first opencrew_assign to this worker (one wake), or on its own when your turn ends.'
+      : admission.status === 'admitted' ? 'Inbox admitted, not execution confirmed.'
       : admission.status === 'pending' ? 'Pending automatic delivery; do not resend.'
       : `Delivery failed: ${oneLine(admission.error) || 'unknown error'}. No further retry is scheduled.`;
     const leads = crew.teamSize ? ` It may lead a crew of up to ${crew.teamSize} worker(s); you hear only its own reports.` : '';

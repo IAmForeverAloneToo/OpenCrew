@@ -36,6 +36,11 @@ turn) and optionally `agent`, `model`, `effort`, `directory` and `team_size`
   untracked: no report, review or stall notice. Keep it to who the worker is
   and give the work with `opencrew_assign`. A hire whose mission is longer
   than 400 characters says so in its reply.
+- **One wake for mission and first task.** A hire made during the manager's
+  turn holds the mission. The first `opencrew_assign` to that worker carries
+  it, so the worker starts once, on tracked work. With no assignment, the
+  mission goes out on its own when the manager's turn ends. A hire from the
+  panel sends it at once.
 - **Failures.** If placement fails, the mission is not sent. OpenCrew tries
   to archive the unstarted session and says whether that worked; it never
   deletes it. Two hires at once cannot take the same active worker name.

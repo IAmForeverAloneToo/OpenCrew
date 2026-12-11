@@ -237,6 +237,10 @@ test('assign takes a goal and survives a restart without double dispatch', async
   const out = await call(host, 'opencrew_assign', { worker: 'r', text: 'linked', goal });
   const asg = /Assignment (asg_\S+)/.exec(out)?.[1];
   assert.equal(host.row('SELECT goal_id FROM org_goal_links WHERE assignment_id=?', asg)?.goal_id, goal);
+  // An empty goal, as models send for an unused optional field, means none.
+  const plain = /Assignment (asg_\S+)/.exec(await call(host, 'opencrew_assign', { worker: 'r', text: 'no goal', goal: '' }))?.[1];
+  assert(plain);
+  assert.equal(host.row('SELECT goal_id FROM org_goal_links WHERE assignment_id=?', plain), undefined);
   // A reservation left by a crash is finished with the same key, once.
   const id = jobId(await call(host, 'opencrew_queue', { action: 'add', text: 'after crash' }));
   await host.stopAll();

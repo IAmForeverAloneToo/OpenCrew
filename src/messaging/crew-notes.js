@@ -210,6 +210,9 @@ export function createCrewNotes({ db, options = {}, log = () => {} }) {
 
   function requireBoard(session) {
     const board = boardOf(session);
+    if (!board && db.prepare("SELECT 1 FROM workers WHERE session_id=? AND status!='active' LIMIT 1").get(session)) {
+      throw new ManagerControlError('you were let go from your crew, so you have no notes board. Nothing was saved; put findings in your reply.');
+    }
     if (!board) throw new ManagerControlError('crew notes belong to a crew: hire a worker, or be hired, first. Nothing was saved.');
     return board;
   }

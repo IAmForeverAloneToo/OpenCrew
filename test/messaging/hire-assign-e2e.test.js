@@ -65,6 +65,38 @@ test('happy path: hire, assign, the worker submits and the manager is woken once
   assert.equal(host.toolErrors.length, 0);
 });
 
+test('a hire mid-turn holds the mission and the worker gets it with its first task in one wake', async t => {
+  const { host } = await setup(t, { label: 'e2e-held-mission' });
+  // The manager is mid-turn, as it is whenever a real model calls a tool.
+  host.session(MANAGER).info.time.busy = Date.now() + 60_000;
+  const content = await host.call('opencrew_hire', { name: 'parser', mission: 'You parse logs.' }, { sessionID: MANAGER });
+  assert.match(content, /held: it goes out with your first opencrew_assign/);
+  const worker = /\((ses_worker\d+),/.exec(content)[1];
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(host.inbox(worker).length, 0, 'nothing reached the worker before its task');
+
+  const { assignmentId } = await assign(host, 'parser', 'Write the parser.');
+  await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
+  const inbox = host.inbox(worker);
+  assert.equal(inbox.length, 1, 'one message: mission and task together');
+  assert.equal(inbox[0].kind, 'task');
+  assert.match(inbox[0].text, /Initial worker mission[\s\S]*You parse logs\.[\s\S]*TRACKED ASSIGNMENT[\s\S]*Write the parser\./);
+  assert.equal(host.session(worker).turns >= 1, true);
+  assert.equal(host.row(`SELECT status FROM mail WHERE kind='hire_mission'`).status, 'delivered');
+});
+
+test('a held mission goes out on its own when the hiring turn ends without a task', async t => {
+  const { host } = await setup(t, { label: 'e2e-held-release' });
+  const manager = host.session(MANAGER);
+  manager.info.time.busy = Date.now() + 60_000;
+  const worker = await hire(host, 'idle-hire');
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(host.inbox(worker).length, 0);
+  manager.info.time.idle = manager.info.time.busy + 1;
+  await host.until(() => host.inbox(worker, 'hire_mission').length === 1, { what: 'mission after the turn' });
+  assert.match(host.inbox(worker, 'hire_mission')[0].text, /You are idle-hire\./);
+});
+
 test('a manager session started without an agent (opencode run without --agent) can hire and assign', async t => {
   const { host } = await setup(t, { label: 'e2e-no-agent' });
   // OpenCode stores no agent on such a session; its tool calls run as the default agent.

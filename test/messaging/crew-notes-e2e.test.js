@@ -203,6 +203,9 @@ test('notes stay inside their crew and are bounded', async t => {
     if (/^Error/.test(reply)) refused = reply;
   }
   assert.match(refused, /notes in the last 10 minutes/);
+  // A fired worker is told why it has no board.
+  await host.call('opencrew_fire', { worker: 'alpha' }, { sessionID: MANAGER });
+  assert.match(await notes(host, { action: 'post', text: 'late finding' }, a), /you were let go from your crew/);
 });
 
 test('a sub-crew posts to the top crew\'s board', async t => {

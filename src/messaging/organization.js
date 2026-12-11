@@ -944,8 +944,14 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
         const own = budgetsFor(manager, w.session_id).find(b => b.scope !== 'crew');
         const seen = db.prepare('SELECT 1 FROM org_cost_seen WHERE worker_session=?').get(w.session_id);
         const usage = own ? `${usd(usageOf(own, w.session_id))} of ${usd(own.limit_usd)} ${own.period}` : `${usd(spentTree(w.session_id, 'monthly'))} this month, no limit`;
-        lines.push(`- ${w.name}: ${seen ? usage : 'cost not reported by OpenCode yet'}${budgetBlock(manager, w.session_id) ? ' [STOPPED: no new work]' : ''}`);
+        const team = descendantsOf(db, w.session_id, { activeOnly: false }).length;
+        lines.push(`- ${w.name}: ${seen ? usage : 'cost not reported by OpenCode yet'}${team ? ` (incl. its ${team} worker(s))` : ''}${budgetBlock(manager, w.session_id) ? ' [STOPPED: no new work]' : ''}`);
       }
+      // Budgets count workers only. A spend report should also name the
+      // manager's own session, usually the largest single cost.
+      const crewTotal = descendantsOf(db, manager, { activeOnly: false }).reduce((sum, row) => sum + spent(row.session_id, 'total'), 0);
+      const own = Number((await getSessionInfo(manager))?.cost);
+      if (Number.isFinite(own) && own >= 0) lines.push(`You: ${usd(own)} in this session (not in crew budgets). Crew and you so far: ${usd(own + crewTotal)}.`);
       if (!budgets.length) lines.push('No budgets set. Use action "set" with limit_usd (scope each, worker or crew).');
       return { content: lines.join('\n') || 'No workers.' };
     }
@@ -966,9 +972,13 @@ export function createOrganization({ db, getSessionInfo, insertMail, admitMail, 
         let goal = null;
         let rest = input;
         if (input && typeof input === 'object' && Object.hasOwn(input, 'goal')) {
-          if (!config.goals) throw new ManagerControlError('goals are turned off in this install.');
           ({ goal: goal, ...rest } = input);
-          goal = requireGoal(goal, manager, { write: true });
+          // Models often fill every optional field: an empty goal means none.
+          if (goal === '' || goal === null) goal = null;
+          else {
+            if (!config.goals) throw new ManagerControlError('goals are turned off in this install.');
+            goal = requireGoal(goal, manager, { write: true });
+          }
         }
         if (config.budgets && typeof rest?.worker === 'string') {
           const row = findOwnedWorker(db, manager, rest.worker.trim());
