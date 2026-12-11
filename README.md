@@ -15,7 +15,11 @@ Build a release with `node scripts/build-session-crew.mjs <new-output-directory>
 Each model call re-reads the session's whole context, so cost grows with context size times the number of turns. Every OpenCrew message, assignment or report also starts a turn in the session that receives it. Two settings help most:
 
 - Keep manager sessions small. A manager that reads files and runs long shell commands itself pays for that context again on every worker report. The bundled skill tells managers to delegate that work.
-- Compact earlier. OpenCode compacts automatically only when a conversation nears the model's context limit, which on large-window models can mean several hundred thousand tokens per call. A larger `compaction.buffer` in `opencode.json` starts compaction sooner, at the cost of a lossy summary. For example, `"buffer": "75%"` compacts once a quarter of the window is used. See OpenCode's [compaction settings](https://opencode.ai/docs/compaction/).
+- Shed context earlier. Context managers usually act at a share of the model's context window, which on a large-window model can mean several hundred thousand tokens per call before anything is dropped. Lower the threshold:
+  - With OpenCode's built-in compaction, a larger `compaction.buffer` in `opencode.json` starts compaction sooner. For example, `"buffer": "75%"` compacts once a quarter of the window is used. See OpenCode's [compaction settings](https://opencode.ai/docs/compaction/).
+  - With [Magic Context](https://github.com/cortexkit/magic-context), which replaces built-in compaction, set `execute_threshold_tokens` in `magic-context.jsonc`, for example `{ "default": 150000 }`. Queued `ctx_reduce` drops wait for that threshold or a cache expiry, so in a long tool loop they otherwise wait until the percentage threshold (65% by default) is reached.
+
+  Each time context is shed, the prompt cache is rebuilt once, and summaries cost a model call. Pick the lowest cap at which those stay rare compared with ordinary turns.
 
 ## Requirements and tests
 
