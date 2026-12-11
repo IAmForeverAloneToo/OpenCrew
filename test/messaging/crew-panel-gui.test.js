@@ -75,6 +75,22 @@ function overview(workers, extra = {}) {
   };
 }
 
+function note(overrides = {}) {
+  return {
+    id: 'note_0a1b2c3d4e', kind: 'finding', text: 'web01 beacons to 203.0.113.7 every 60 seconds', evidence: 'dns.log: query c2.example',
+    source: 'web01:/var/log/dns.log', tags: ['web01', 'c2'], confidence: 'high', author: 'alpha', authorSession: 'ses_worker0001', via: 'tool',
+    assignmentID: 'asg_0001', status: 'active', statusReason: null, replaces: null, replacedBy: null, corroborations: 1,
+    createdAt: Date.now() - 120_000, updatedAt: Date.now() - 60_000, ...overrides,
+  };
+}
+
+function notesPage(list, extra = {}) {
+  const active = list.filter(n => n.status === 'active');
+  const counts = { active: active.length, finding: 0, lead: 0, ruled_out: 0, question: 0, closed: list.length - active.length };
+  for (const n of active) counts[n.kind] += 1;
+  return { status: 'ok', actions: true, board: MANAGER, own: true, notes: list, counts, nextCursor: null, ...extra };
+}
+
 // Mount the panel. rpc maps method -> async (input, options, manager) => reply.
 function mount({ rpc = {}, solid = true, events = true, session = 'routed' } = {}) {
   const previous = globalThis.document;
@@ -98,6 +114,7 @@ function mount({ rpc = {}, solid = true, events = true, session = 'routed' } = {
     crewOverview: async () => overview([worker()]),
     crewRunPage: async () => ({ status: 'ok', runs: [], nextCursor: null, notes: [] }),
     crewAct: async () => ({ status: 'ok', action: 'assign', message: 'done', summary: 'assigned "x" to "alpha"' }),
+    crewNotes: async () => notesPage([]),
     ...rpc,
   };
   const client = {
@@ -749,4 +766,159 @@ test('without routing data the hire form has no tier picker', async () => {
     click(byAttr(m.root, 'data-crew-act', 'hire'));
     assert.equal(byAttr(m.root, 'data-crew-field', 'tier'), undefined);
   } finally { m.restore(); }
+});
+
+test('the notes view reads the board and searches, filters and pages it', async () => {
+  const long = 'x'.repeat(500);
+  const m = mount({ rpc: {
+    crewOverview: async () => overview([worker()], { noteBoard: { active: 2, latestAt: Date.now() } }),
+    crewNotes: async (input) => notesPage([
+      note(),
+      note({ id: 'note_1111111111', kind: 'ruled_out', text: 'db02 is clean', evidence: long, confidence: 'medium', corroborations: 0, via: 'panel', tags: [], source: '' }),
+    ], { nextCursor: input.cursor ? null : '17' }),
+  } });
+  try {
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-view', 'notes').textContent, 'Notes (2)', 'the tab counts the board from the overview');
+    assert.equal(byAttr(m.root, 'data-crew-notebar', 'bar').attrs.hidden, 'hidden', 'the search bar shows only in the notes view');
+    click(byAttr(m.root, 'data-crew-view', 'notes'));
+    await settle();
+    assert.equal(m.root.attrs['data-crew-current-view'], 'notes');
+    assert.equal(byAttr(m.root, 'data-crew-notebar', 'bar').attrs.hidden, undefined);
+    assert.deepEqual(m.calls.filter(c => c.method === 'crewNotes').at(-1).input, { manager: MANAGER });
+    assert.deepEqual(m.calls.filter(c => c.method === 'crewNotes').at(-1).options, { location: { directory: DIRECTORY } });
+    const shown = allText(m.root);
+    assert.match(shown, /web01 beacons to 203\.0\.113\.7 every 60 seconds/);
+    assert.match(shown, /High confidence/);
+    assert.match(shown, /Confirmed by 2/);
+    assert.match(shown, /alpha · (just now|2m ago) · Source: web01:\/var\/log\/dns\.log · #web01 #c2 · asg_0001/);
+    assert.match(shown, /You \(panel\)/);
+    assert.match(shown, /2 active/);
+    assert.match(shown, /1 finding\b/);
+    assert.match(shown, /1 ruled out/);
+    // Long evidence starts as a preview.
+    const card = byAttr(m.root, 'data-crew-note', 'note_1111111111');
+    assert.equal(byAttr(card, 'data-crew-evidence', 'preview').textContent.length, 401);
+    click(byAttr(card, 'data-crew-act', 'note-evidence'));
+    assert(byAttr(byAttr(m.root, 'data-crew-note', 'note_1111111111'), 'data-crew-evidence', 'full'));
+
+    const search = byAttr(m.root, 'data-crew-note-search', 'input');
+    search.value = '  beacons ';
+    search.listeners.input();
+    search.value = '  beacons 203 ';
+    search.listeners.input();
+    await settle();
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await flush();
+    const searches = m.calls.filter(c => c.method === 'crewNotes' && c.input.q);
+    assert.equal(searches.length, 1, 'typing is debounced into one search');
+    assert.deepEqual(searches[0].input, { manager: MANAGER, q: 'beacons 203' });
+    const kind = byAttr(m.root, 'data-crew-note-kind', 'select');
+    kind.value = 'ruled_out';
+    kind.listeners.change();
+    await settle();
+    assert.deepEqual(m.calls.at(-1).input, { manager: MANAGER, q: 'beacons 203', kind: 'ruled_out' });
+    const withdrawn = byAttr(m.root, 'data-crew-note-all', 'input');
+    withdrawn.checked = true;
+    withdrawn.listeners.change();
+    await settle();
+    assert.deepEqual(m.calls.at(-1).input, { manager: MANAGER, q: 'beacons 203', kind: 'ruled_out', all: true });
+    click(byAttr(m.root, 'data-crew-act', 'notes-older'));
+    await settle();
+    assert.equal(m.calls.at(-1).input.cursor, '17');
+    // A live change reloads the notes view, not the crew.
+    const before = m.calls.length;
+    m.emit();
+    await settle();
+    assert.equal(m.calls.slice(before).filter(c => c.method === 'crewNotes').length, 1);
+    assert.equal(m.calls.slice(before).filter(c => c.method === 'crewOverview').length, 0);
+  } finally { m.restore(); }
+});
+
+test('adding and retracting a note send the exact crewAct input', async () => {
+  const acts = [];
+  const m = mount({ rpc: {
+    crewNotes: async () => notesPage([note()]),
+    crewAct: async (input) => { acts.push(input); return { status: 'ok', action: input.action, message: 'Posted', summary: 'added a crew note' }; },
+  } });
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-view', 'notes'));
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'note-new'));
+    click(byAttr(m.root, 'data-crew-submit', 'note'));
+    await flush();
+    assert.equal(acts.length, 0);
+    assert.match(allText(m.root), /Fill in the note first/);
+    type(m.root, 'text', 'Server  was rebooted\nat 03:00');
+    type(m.root, 'noteKind', 'lead');
+    type(m.root, 'source', 'change log');
+    type(m.root, 'evidence', 'CHG-1234\napproved');
+    click(byAttr(m.root, 'data-crew-submit', 'note'));
+    await settle();
+    assert.equal(acts.length, 1);
+    assert.deepEqual({ ...acts[0], requestID: 'x' }, {
+      manager: MANAGER, action: 'note_post', requestID: 'x', text: 'Server was rebooted at 03:00', noteKind: 'lead', confidence: 'medium',
+      source: 'change log', evidence: 'CHG-1234\napproved',
+    });
+    click(byAttr(m.root, 'data-crew-act', 'note-retract'));
+    type(m.root, 'reason', 'false positive');
+    click(byAttr(m.root, 'data-crew-submit', 'note-retract'));
+    await settle();
+    assert.deepEqual({ ...acts[1], requestID: 'x' }, { manager: MANAGER, action: 'note_retract', requestID: 'x', noteID: 'note_0a1b2c3d4e', reason: 'false positive' });
+  } finally { m.restore(); }
+});
+
+test('export shows the board as Markdown to copy or save', async () => {
+  const copied = [];
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (value) => { copied.push(value); } } }, configurable: true });
+  const m = mount({ rpc: {
+    crewNotes: async (input) => (input.markdown ? notesPage([note()], { markdown: '# Crew notes\n\n## Findings\n' }) : notesPage([note()])),
+  } });
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-view', 'notes'));
+    await settle();
+    click(byAttr(m.root, 'data-crew-act', 'notes-export'));
+    await settle();
+    assert.deepEqual(m.calls.find(c => c.input.markdown).input, { manager: MANAGER, markdown: true });
+    assert.equal(byAttr(m.root, 'data-crew-export', 'markdown').value, '# Crew notes\n\n## Findings\n');
+    click(byAttr(m.root, 'data-crew-act', 'notes-copy'));
+    await settle();
+    assert.deepEqual(copied, ['# Crew notes\n\n## Findings\n']);
+    assert.match(allText(m.root), /Copied the notes as Markdown/);
+    assert(byAttr(m.root, 'data-crew-act', 'notes-save'));
+  } finally {
+    m.restore();
+    if (prior) Object.defineProperty(globalThis, 'navigator', prior); else delete globalThis.navigator;
+  }
+});
+
+test('the notes view explains an empty board, no crew, notes turned off and a read-only panel', async () => {
+  const cases = [
+    [notesPage([]), /No notes yet\. Workers post findings here with opencrew_notes/],
+    [{ ...notesPage([]), board: null }, /No crew yet/],
+    [{ status: 'disabled', reason: 'off' }, /Crew notes are turned off/],
+    [{ status: 'unavailable', reason: 'x' }, /not visible from this window/],
+  ];
+  for (const [reply, expected] of cases) {
+    const m = mount({ rpc: { crewNotes: async () => reply } });
+    try {
+      await settle();
+      click(byAttr(m.root, 'data-crew-view', 'notes'));
+      await settle();
+      assert.match(allText(m.root), expected);
+      assert.equal(byAttr(m.root, 'data-crew-act', 'notes-export'), undefined, 'nothing to export');
+    } finally { m.restore(); }
+  }
+  const readOnly = mount({ rpc: { crewNotes: async () => ({ ...notesPage([note()]), actions: false }) } });
+  try {
+    await settle();
+    click(byAttr(readOnly.root, 'data-crew-view', 'notes'));
+    await settle();
+    assert.equal(byAttr(readOnly.root, 'data-crew-act', 'note-new'), undefined);
+    assert.equal(byAttr(readOnly.root, 'data-crew-act', 'note-retract'), undefined);
+    assert(byAttr(readOnly.root, 'data-crew-act', 'notes-export'), 'a read-only panel can still export');
+  } finally { readOnly.restore(); }
 });

@@ -137,8 +137,8 @@ test('release either contains both self-contained client assets or refuses incom
     const allText = [text, ...readdirSync(new URL('references/', skill)).map(name => readFileSync(new URL(`references/${name}`, skill), 'utf8'))].join('\n');
     const documented = [...allText.matchAll(/`(opencrew_[a-z_]+)`/g)].map(match => match[1]).filter(name => name !== 'opencrew_');
     assert(new Set(documented).size >= 14);
-    assert.equal(names.size, 25);
-    for (const name of ["opencrew_goal", "opencrew_queue", "opencrew_budget"]) assert(names.has(name), name);
+    assert.equal(names.size, 26);
+    for (const name of ["opencrew_goal", "opencrew_queue", "opencrew_budget", "opencrew_notes"]) assert(names.has(name), name);
     assert(names.has('opencrew_assignments'));
     assert(names.has('opencrew_run_start') && names.has('opencrew_run') && names.has('opencrew_runs'));
     for (const name of documented) assert(names.has(name), `Portable skill refers to unregistered ${name}`);

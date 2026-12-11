@@ -30,6 +30,7 @@ Desktop shows the whole crew and lets you act on it with a click.
 | ⏰ **Stall watch** | A worker that goes quiet gets one reminder. If it stays quiet, the manager is told once. |
 | 🖥️ **Live panel** | Cards for every worker, a **Needs you** list, and buttons to hire, assign, review, stop and fire. It refreshes on its own and costs no tokens. |
 | 🎯 **Goals, queue and budgets** | Goals with sub-goals and progress, a work queue with repeating schedules, and dollar budgets per worker or crew. |
+| 📝 **Crew notes** | A shared findings board: workers post what they found with evidence and confidence, the manager reads a short digest of what is new, and nobody is woken. Search and export it from the panel. |
 | 💬 **Session messaging** | One-way mail, questions, conversations, broadcasts, and fan-out requests whose answers wake you once. |
 | 🔎 **Role agents** | Explorer, fixer and reviewer agents for quick checks as native subagents, each with its own model if you like. A guard stops sessions that loop on the same tool call. |
 

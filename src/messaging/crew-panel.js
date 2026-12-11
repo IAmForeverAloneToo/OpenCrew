@@ -4,9 +4,11 @@
 //  - RPC carries no caller identity. The supplied manager session is accepted
 //    only when the host reports it at this plugin instance's own location and
 //    project. Nothing cross-project is read or returned.
-//  - Reads (crewState, crewWorkPage, crewRunPage, crewOverview) never create,
-//    change, wake or delete anything. crewOverview returns bounded one-line
-//    task summaries and reply excerpts, never whole briefs or reports.
+//  - Reads (crewState, crewWorkPage, crewRunPage, crewOverview, crewNotes)
+//    never create, change, wake or delete anything. crewOverview returns
+//    bounded one-line task summaries and reply excerpts, never whole briefs or
+//    reports. crewNotes returns the crew's own notes board (note text and
+//    evidence, both capped when posted) and, on request, its Markdown export.
 //  - crewAct runs the same manager tools a manager session calls (hire,
 //    assign, retry, hand off, review, close, stop, fire), as that manager,
 //    with every one of the tool's own ownership and project checks. It is the
@@ -95,13 +97,30 @@ export const DEFINITION = {
       },
       output: ANY_OBJECT,
     },
+    crewNotes: {
+      input: {
+        type: 'object',
+        properties: {
+          manager: { type: 'string', minLength: 4, maxLength: 128 },
+          q: { type: 'string', maxLength: 200 },
+          kind: { type: 'string', enum: ['finding', 'lead', 'ruled_out', 'question'] },
+          all: { type: 'boolean' },
+          cursor: { type: 'string', minLength: 1, maxLength: 20 },
+          markdown: { type: 'boolean' },
+        },
+        required: ['manager'],
+        additionalProperties: false,
+      },
+      output: ANY_OBJECT,
+    },
     crewAct: {
       input: {
         type: 'object',
         properties: {
           manager: { type: 'string', minLength: 4, maxLength: 128 },
           action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire',
-            'goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove'] },
+            'goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove',
+            'note_post', 'note_retract'] },
           requestID: { type: 'string', minLength: 8, maxLength: 80 },
           worker: { type: 'string', minLength: 1, maxLength: 128 },
           name: { type: 'string', maxLength: 100 },
@@ -123,6 +142,11 @@ export const DEFINITION = {
           scope: { type: 'string', enum: ['each', 'worker', 'crew'] },
           limitUsd: { type: 'number', minimum: 0.01, maximum: 1000000 },
           period: { type: 'string', enum: ['monthly', 'total'] },
+          evidence: { type: 'string', maxLength: 2000 },
+          source: { type: 'string', maxLength: 300 },
+          confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+          noteKind: { type: 'string', enum: ['finding', 'lead', 'ruled_out', 'question'] },
+          noteID: { type: 'string', minLength: 6, maxLength: 40 },
         },
         required: ['manager', 'action', 'requestID'],
         additionalProperties: false,
@@ -148,10 +172,15 @@ export const DEFINITION = {
 // Goals, the queue and budgets: the person's own organization actions. Each
 // runs the manager's opencrew_goal, opencrew_queue or opencrew_budget tool.
 export const ORGANIZATION_ACTIONS = ['goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove'];
+// Crew notes: the person adds a note to the board or withdraws one.
+export const NOTE_ACTIONS = ['note_post', 'note_retract'];
 const REPLAY_LIMIT = 200;
-export const PANEL_ACTIONS = ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire', ...ORGANIZATION_ACTIONS];
+export const PANEL_ACTIONS = ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire', ...ORGANIZATION_ACTIONS, ...NOTE_ACTIONS];
 const ACT_KEYS = ['manager', 'action', 'requestID', 'worker', 'name', 'role', 'text', 'model', 'tier', 'assignmentID', 'attemptID', 'reason', 'decision',
-  'title', 'goalID', 'parentGoal', 'status', 'itemID', 'every', 'priority', 'scope', 'limitUsd', 'period'];
+  'title', 'goalID', 'parentGoal', 'status', 'itemID', 'every', 'priority', 'scope', 'limitUsd', 'period',
+  'evidence', 'source', 'confidence', 'noteKind', 'noteID'];
+const NOTE_KEYS = ['manager', 'q', 'kind', 'all', 'cursor', 'markdown'];
+const NOTE_ID = /^note_[a-f0-9]{6,20}$/;
 const ORGANIZATION_TOOL = { goal: 'goal', queue: 'queue', budget: 'budget' };
 const GOAL_ID = /^goal_[A-Za-z0-9_-]{1,190}$/;
 const ITEM_ID = /^(job|sch)_[A-Za-z0-9_-]{1,190}$/;
@@ -449,6 +478,22 @@ export function readActInput(input) {
     case 'budget_remove':
       scope();
       break;
+    case 'note_post':
+      out.text = requiredText(value.text, 'text', 500);
+      out.evidence = optionalText(value.evidence, 'evidence', 2000, { multiline: true }) || undefined;
+      out.source = optionalText(value.source, 'source', 300) || undefined;
+      if (value.confidence !== undefined && !['low', 'medium', 'high'].includes(value.confidence)) throw new ManagerControlError('"confidence" must be low, medium or high.');
+      out.confidence = value.confidence;
+      if (value.noteKind !== undefined && !['finding', 'lead', 'ruled_out', 'question'].includes(value.noteKind)) {
+        throw new ManagerControlError('"noteKind" must be finding, lead, ruled_out or question.');
+      }
+      out.noteKind = value.noteKind;
+      break;
+    case 'note_retract':
+      out.noteID = requiredText(value.noteID, 'noteID', 40);
+      if (!NOTE_ID.test(out.noteID)) throw new ManagerControlError('"noteID" must be a note id shown by the panel (note_...).');
+      out.reason = optionalText(value.reason, 'reason', 300) || undefined;
+      break;
     default:
       break;
   }
@@ -513,6 +558,13 @@ function actionInput(act) {
       return [ORGANIZATION_TOOL.budget, { action: 'set', scope: act.scope, ...(act.worker ? { worker: act.worker } : {}), limit_usd: act.limitUsd, period: act.period }];
     case 'budget_remove':
       return [ORGANIZATION_TOOL.budget, { action: 'remove', scope: act.scope, ...(act.worker ? { worker: act.worker } : {}) }];
+    case 'note_post':
+      return ['notes', {
+        action: 'post', text: act.text, ...(act.evidence ? { evidence: act.evidence } : {}), ...(act.source ? { source: act.source } : {}),
+        ...(act.confidence ? { confidence: act.confidence } : {}), ...(act.noteKind ? { kind: act.noteKind } : {}),
+      }];
+    case 'note_retract':
+      return ['notes', { action: 'retract', note_id: act.noteID, ...(act.reason ? { reason: act.reason } : {}) }];
     default:
       return [null, null];
   }
@@ -566,13 +618,19 @@ function actionSummary(db, act, message) {
     case 'queue_resume': return act.itemID ? `resumed schedule ${act.itemID}` : 'resumed the queue';
     case 'budget_set': return `set a budget of ${money(act.limitUsd)} ${act.period === 'total' ? 'in total' : 'per month'} for ${budgetSubject}`;
     case 'budget_remove': return `removed the budget for ${budgetSubject}`;
+    case 'note_post': {
+      const id = find(/\b(note_[a-f0-9]+)/);
+      const verb = /^Already on the board/.test(message) ? 'confirmed the crew note' : 'added a crew note';
+      return `${verb} "${taskSummary(act.text)}"${id ? ` (${id})` : ''}`;
+    }
+    case 'note_retract': return `retracted crew note ${act.noteID}${act.reason ? `: "${taskSummary(act.reason)}"` : ''}`;
     default: return act.action;
   }
 }
 
 export function makePanelHandlers({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled = true, onAction, readOrganization, readRouting,
+  actions, actionsEnabled = true, onAction, readOrganization, readRouting, readNotes,
 }) {
   if (!db || typeof db.prepare !== 'function') throw new TypeError('the crew panel requires the mailbox database');
   if (typeof getSessionInfo !== 'function') throw new TypeError('the crew panel requires getSessionInfo');
@@ -611,7 +669,10 @@ export function makePanelHandlers({
         let routing;
         try { routing = typeof readRouting === 'function' ? readRouting(manager) : undefined; }
         catch { routing = undefined; }
-        return { status: 'ok', actions: canAct, ...overview, ...(organization ? { organization } : {}), ...(routing ? { routing } : {}) };
+        let noteBoard;
+        try { noteBoard = typeof readNotes?.summary === 'function' ? readNotes.summary(manager) ?? undefined : undefined; }
+        catch { noteBoard = undefined; }
+        return { status: 'ok', actions: canAct, ...overview, ...(organization ? { organization } : {}), ...(routing ? { routing } : {}), ...(noteBoard ? { noteBoard } : {}) };
       } catch (error) {
         if (error instanceof ManagerControlError) return failure('INVALID_INPUT', error.message);
         return failure('UNAVAILABLE', 'the crew could not be read from this location');
@@ -638,6 +699,7 @@ export function makePanelHandlers({
       }
       const [tool, toolInput] = actionInput(act);
       if (typeof actions[tool] !== 'function') {
+        if (tool === 'notes') return failure('DISABLED', 'Crew notes are turned off in this install (plugin option notes).');
         const what = tool === 'goal' ? 'Goals are' : tool === 'queue' ? 'The queue is' : tool === 'budget' ? 'Budgets are' : 'This action is';
         return failure('DISABLED', `${what} turned off in this install (plugin option organization).`);
       }
@@ -668,11 +730,42 @@ export function makePanelHandlers({
       try { await onAction?.({ manager: act.manager, action: act.action, worker: act.worker ?? null, summary }); }
       catch { /* the action itself already happened */ }
       const reply = { status: 'ok', action: act.action, message: outcome.message, summary: oneLineText(summary, 300) };
-      if (ORGANIZATION_ACTIONS.includes(act.action)) {
+      if (ORGANIZATION_ACTIONS.includes(act.action) || NOTE_ACTIONS.includes(act.action)) {
         replays.set(replayKey, reply);
         if (replays.size > REPLAY_LIMIT) replays.delete(replays.keys().next().value);
       }
       return reply;
+    },
+
+    async crewNotes(input) {
+      let options;
+      try {
+        const value = requireInput(input, NOTE_KEYS, 'crewNotes');
+        const manager = readManagerID(value);
+        const q = value.q === undefined ? '' : optionalText(value.q, 'q', 200);
+        if (value.kind !== undefined && !['finding', 'lead', 'ruled_out', 'question'].includes(value.kind)) {
+          throw new ManagerControlError('"kind" must be finding, lead, ruled_out or question.');
+        }
+        if (value.cursor !== undefined && (typeof value.cursor !== 'string' || !/^[1-9][0-9]{0,15}$/.test(value.cursor))) {
+          throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous notes page.');
+        }
+        options = {
+          manager, q, kind: value.kind ?? null, all: readBoolean(value, 'all', false),
+          cursor: value.cursor ?? null, markdown: readBoolean(value, 'markdown', false),
+        };
+      } catch (error) {
+        return failure('INVALID_INPUT', messageOf(error));
+      }
+      const managerInfo = await panelManager(options.manager);
+      if (!managerInfo) return { status: 'unavailable', reason: UNAVAILABLE_REASON };
+      if (typeof readNotes?.page !== 'function') return { status: 'disabled', reason: 'Crew notes are turned off in this install (plugin option notes).' };
+      try {
+        const { manager, ...query } = options;
+        return { status: 'ok', actions: canAct, ...readNotes.page(manager, query) };
+      } catch (error) {
+        if (error instanceof ManagerControlError) return failure('INVALID_INPUT', error.message);
+        return failure('UNAVAILABLE', 'the crew notes could not be read from this location');
+      }
     },
 
     async crewState(input) {
@@ -782,14 +875,14 @@ export function makePanelHandlers({
 export const EMIT_GAP_MS = 250;
 export async function registerCrewPanel({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled, onAction, readOrganization, readRouting,
+  actions, actionsEnabled, onAction, readOrganization, readRouting, readNotes,
 } = {}) {
   if (!context || typeof context.rpc?.register !== 'function') {
     throw new Error('this OpenCode host does not provide plugin RPC; the crew panel was not registered');
   }
   let notify = () => {};
   const handlers = makePanelHandlers({
-    context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled, readOrganization, readRouting,
+    context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled, readOrganization, readRouting, readNotes,
     onAction: async (done) => {
       try { await onAction?.(done); } finally { notify('action'); }
     },

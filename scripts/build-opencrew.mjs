@@ -10,7 +10,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 // Skill folders shipped with the release build and copied by the installer.
 export const SKILLS = Object.freeze(['opencrew-manager', 'opencrew-messaging']);
-const CORE_MODULES = Object.freeze(`assignments crew-board crew-overview crew-panel crew-runs delivery
+const CORE_MODULES = Object.freeze(`assignments crew-board crew-notes crew-overview crew-panel crew-runs delivery
   hire-policy legacy-names loop-guard manager-controls model-routing organization peer-text release-profile requests run-mode server stage-mailbox standalone-hire
   store-utils sub-crews tool-visibility worker-model worker-placement`.split(/\s+/).map(name => `${name}.js`));
 

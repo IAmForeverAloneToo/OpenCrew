@@ -29,6 +29,16 @@ export const TOOL_GROUPS = Object.freeze([
     'opencrew_set_model', 'opencrew_stop_worker', 'opencrew_fire', 'opencrew_goal', 'opencrew_queue', 'opencrew_budget'],
     sql: `SELECT 1 FROM workers WHERE manager=?1
           UNION ALL SELECT 1 FROM assignments WHERE manager_session=?1 LIMIT 1` },
+  // Crew notes: a manager always; anyone else in the crew once its board has
+  // a note or a task or message to it names the tool (the manager asked for
+  // notes), so a crew that never uses notes carries no notes tool.
+  { id: 'notes', tools: ['opencrew_notes'],
+    sql: `WITH RECURSIVE up(s, d) AS (SELECT ?1, 0
+            UNION SELECT w.manager, up.d + 1 FROM workers w JOIN up ON w.session_id = up.s WHERE w.status = 'active' AND up.d < 8)
+          SELECT 1 WHERE EXISTS (SELECT 1 FROM workers WHERE manager = ?1)
+            OR EXISTS (SELECT 1 FROM crew_notes WHERE board IN (SELECT s FROM up))
+            OR EXISTS (SELECT 1 FROM assignment_attempts WHERE worker_session = ?1 AND text LIKE '%opencrew_notes%')
+            OR EXISTS (SELECT 1 FROM mail WHERE to_session = ?1 AND text LIKE '%opencrew_notes%')` },
   // A review run needs two workers; until then the run tools are noise.
   { id: 'runs', tools: ['opencrew_run_start', 'opencrew_run', 'opencrew_runs'],
     sql: `SELECT 1 WHERE (SELECT COUNT(*) FROM workers WHERE manager=?1) >= 2

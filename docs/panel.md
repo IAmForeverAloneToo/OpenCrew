@@ -43,6 +43,9 @@ and each worker's own budget. A crew budget also shows as a chip next to the
 worker counts. See [goals, queue, schedules and
 budgets](organization.md).
 
+The **Notes** tab shows the crew's shared notes board: search it, add or
+retract a note, and export it as Markdown. See [crew notes](notes.md#in-the-panel).
+
 The **Runs** tab lists review runs recorded by the run controller.
 
 ## What you can do
@@ -67,6 +70,8 @@ The **Runs** tab lists review runs recorded by the run controller.
 | Pause / Resume / Remove (schedule) | Pauses, resumes or removes one schedule. Tasks it already queued stay queued. | `opencrew_queue` pause / resume / cancel with the schedule ID |
 | + Budget / Set budget | Sets a dollar limit per month or in total for each worker, the whole crew, or one worker (also from a worker's **More** menu). | `opencrew_budget` set |
 | Remove (budget) | Removes that budget. | `opencrew_budget` remove |
+| + Note (Notes tab) | Adds your note to the crew's board. The manager sees it as from you. | `opencrew_notes` post |
+| Retract (Notes tab) | Withdraws a note, with an optional reason. | `opencrew_notes` retract |
 
 Each button runs the same tool the manager session would call, as that
 manager, with all of the tool's checks: a manager can act only on its own

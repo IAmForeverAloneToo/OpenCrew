@@ -21,6 +21,7 @@ alongside the read methods below and adds:
 | --- | --- | --- |
 | `crewOverview` | `{manager, retired?}` | `{status:"ok", actions, now, counts, workers, more, notes}` |
 | `crewAct` | `{manager, action, requestID, ...}` | `{status:"ok"\|"error", action, message, summary?}` |
+| `crewNotes` | `{manager, q?, kind?, all?, cursor?, markdown?}` | `{status:"ok", actions, board, own, notes, counts, nextCursor, markdown?}`, or `{status:"disabled"}` with notes off |
 
 A worker is `{sessionID, name, role, state, retired, hiredAt, busySince,
 idleSince, model, task, reply}`. `task` is `null` or `{assignmentID, attemptID,
@@ -48,7 +49,19 @@ organization actions `goal_create`, `goal_update`, `queue_add`,
 `queue_cancel`, `queue_pause`, `queue_resume`, `budget_set` and
 `budget_remove` run the matching `opencrew_goal`, `opencrew_queue` and
 `opencrew_budget` actions. `requestID` is 8 to 80 letters, digits, `-` or
-`_`, and becomes the tool call ID.
+`_`, and becomes the tool call ID. `note_post` (`text`, optional `evidence`,
+`source`, `confidence`, `noteKind`) and `note_retract` (`noteID`, optional
+`reason`) run `opencrew_notes` post and retract.
+
+`crewNotes` returns up to 50 notes of the crew's board, newest first: `board`
+is the top manager's session ID (`null` when the session has no crew) and
+`own` says whether that is this session. A note is `{id, kind, text, evidence,
+source, tags, confidence, author, authorSession, via, assignmentID, status,
+statusReason, replaces, replacedBy, corroborations, createdAt, updatedAt}`.
+`counts` is `{active, finding, lead, ruled_out, question, closed}`. Pass
+`nextCursor` back as `cursor` for older notes. `markdown: true` adds the whole
+board as Markdown. `crewOverview` also carries `noteBoard: {active, latestAt}`
+when the session has a crew and notes are on.
 
 The `changed` event's data is `{reason, at}`.
 

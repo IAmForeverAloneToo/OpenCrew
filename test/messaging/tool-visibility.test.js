@@ -46,7 +46,9 @@ test('a session that runs no crew sees only the messaging tools and hire, in a s
   const all = Object.fromEntries([...host.instances[0].tools].map(([name, def]) => [name, { description: def.description, input: def.input }]));
   const base = await host.toolsFor(PEER);
   assert(size(base) <= 4500, `base tools are ${size(base)} chars`);
-  assert(size(all) <= 15000, `all tools are ${size(all)} chars`);
+  // Every tool at once: only a manager with a crew that uses every feature
+  // carries all of them.
+  assert(size(all) <= 16000, `all tools are ${size(all)} chars`);
 });
 
 test('hiring shows the manager its crew tools and the worker its report tools, and nothing more', async t => {

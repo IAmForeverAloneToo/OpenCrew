@@ -17,6 +17,7 @@ import { createRequestTools } from "./requests.js";
 import { registerCrewPanel } from "./crew-panel.js";
 import { createOrganization } from "./organization.js";
 import { createModelRouting, tierProperty } from "./model-routing.js";
+import { createCrewNotes } from "./crew-notes.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
@@ -574,6 +575,17 @@ async function setup(context, attachSupervision) {
       });
     } catch (e) {
       log(`[${instanceTag}] organization features were not started: ${e?.message ?? e}`);
+    }
+  }
+
+  // Crew notes: a shared findings board per top-level crew. Posting wakes
+  // nobody. Plugin option notes: false turns it off.
+  let crewNotes = null;
+  if (context.options?.notes !== false) {
+    try {
+      crewNotes = createCrewNotes({ db, options: context.options ?? {}, log: (line) => log(`[${instanceTag}] ${line}`) });
+    } catch (e) {
+      log(`[${instanceTag}] crew notes were not started: ${e?.message ?? e}`);
     }
   }
 
@@ -1729,6 +1741,7 @@ async function setup(context, attachSupervision) {
     }
     toolDefs.push(...organization.tools);
   }
+  if (crewNotes) toolDefs.push(...crewNotes.tools);
 
   let disposeTool = null;
   try {
@@ -1838,12 +1851,14 @@ async function setup(context, attachSupervision) {
       stop: toolStopWorker, fire: toolFire,
       // Present only when that organization feature is on.
       goal: execute("opencrew_goal"), queue: execute("opencrew_queue"), budget: execute("opencrew_budget"),
+      notes: execute("opencrew_notes"),
     };
     try {
       disposePanel = await registerCrewPanel({ context, db, getSessionInfo, latestAssignment: assignments.latestAssignment, getModelScope: modelScope, readRuns: crewRuns.readRuns, readRunNotes,
         actions, actionsEnabled: context.options?.panelActions !== false, onAction: notePanelAction,
         readOrganization: organization ? (manager) => organization.overview(manager) : undefined,
-        readRouting: routing ? (manager) => routing.overview(manager) : undefined });
+        readRouting: routing ? (manager) => routing.overview(manager) : undefined,
+        readNotes: crewNotes ? { page: crewNotes.panelPage, summary: crewNotes.summary } : undefined });
       if (typeof disposePanel?.notify === "function") {
         panelNotify = disposePanel.notify;
         mailboxVersion = readMailboxVersion();

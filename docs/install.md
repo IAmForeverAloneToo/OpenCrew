@@ -114,6 +114,7 @@ form. Invalid values fall back to the default instead of stopping OpenCrew.
 | `budgetCheckMs` | `60000` | How often worker spend is read. |
 | `budgetInterrupt` | `false` | Also interrupt a worker's running turn when it reaches its budget. |
 | `routing` | role agents' models | Models for the `light`, `standard` and `strong` tiers, plus optional `roles` and `downgradeAt`. `false` turns tiers off. See [model tiers](workers.md#model-tiers). |
+| `notes` | `true` | `false` turns off [crew notes](notes.md). |
 | `toolVisibility` | `"auto"` | `"auto"` shows each session only the tools it needs (see [which tools a session sees](workers.md#which-tools-a-session-sees)). `"all"` shows every tool to every session, as earlier versions did. |
 | `subCrews` | `{ "maxDepth": 2, "maxTeamSize": 4 }` | How deep [sub-crews](workers.md#sub-crews) may go and how many workers a lead may keep. `false`: no worker can hire. |
 | `hireDelegations` | none | Lets a trusted session hire for another manager. See [hiring for another manager](workers.md#hiring-for-another-manager). |

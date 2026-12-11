@@ -109,7 +109,7 @@ test('registration exposes the read methods and crewAct, and returns an idempote
     getSessionInfo: async () => null,
   });
   assert.equal(registered.definition, DEFINITION);
-  const methods = ['crewAct', 'crewOverview', 'crewRunPage', 'crewState', 'crewWorkPage'];
+  const methods = ['crewAct', 'crewNotes', 'crewOverview', 'crewRunPage', 'crewState', 'crewWorkPage'];
   assert.deepEqual(Object.keys(registered.handlers).sort(), methods);
   assert.deepEqual(Object.keys(DEFINITION.methods).sort(), methods);
   assert.equal(typeof cleanup, 'function');

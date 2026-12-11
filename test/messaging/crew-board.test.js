@@ -203,8 +203,8 @@ function rowsByWorker(result) {
 
 // ---- wire schedule and defaults --------------------------------------------
 
-test('the panel keeps crewState and the two board reads, then the live overview and crewAct', () => {
-  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewAct']);
+test('the panel keeps crewState and the two board reads, then the live overview, the notes and crewAct', () => {
+  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewNotes', 'crewAct']);
   assert.deepEqual(DEFINITION.methods.crewWorkPage.input.required, ['manager']);
   assert.deepEqual(DEFINITION.methods.crewWorkPage.input.properties.view.enum, ['attention', 'active']);
   assert.equal(DEFINITION.methods.crewWorkPage.input.properties.limit.minimum, 1);
@@ -766,8 +766,8 @@ test('registration exposes the read methods and crewAct, and returns an idempote
     readRuns: () => ({ runs: [], nextCursor: null }),
   });
   assert.equal(registered.definition, DEFINITION);
-  assert.deepEqual(Object.keys(registered.handlers).sort(), ['crewAct', 'crewOverview', 'crewRunPage', 'crewState', 'crewWorkPage']);
-  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewAct']);
+  assert.deepEqual(Object.keys(registered.handlers).sort(), ['crewAct', 'crewNotes', 'crewOverview', 'crewRunPage', 'crewState', 'crewWorkPage']);
+  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewNotes', 'crewAct']);
   assert.equal(typeof cleanup, 'function');
   cleanup();
   cleanup();

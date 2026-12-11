@@ -9,6 +9,12 @@ The first version to be published to npm.
 
 ### Added
 
+- Crew notes: `opencrew_notes` is a shared findings board per crew. Workers
+  post one-line notes with evidence, source, confidence, kind and tags; the
+  manager reads a digest of what is new; repeats count as confirmations and
+  corrections supersede old notes. Nobody is woken by a note. The panel's
+  **Notes** tab searches the board, adds and retracts notes, and exports it as
+  Markdown. Plugin option `notes` (default `true`). See [crew notes](docs/notes.md).
 - `npx opencrew install` installs OpenCrew without cloning the repository. The
   `opencrew` command also runs `status`, `uninstall`, `runs status|pause|resume`
   and `--version`, exactly like `node scripts/install.mjs`.

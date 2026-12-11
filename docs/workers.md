@@ -201,6 +201,7 @@ by default):
 | Any session | `opencrew_list`, `opencrew_send`, `opencrew_ask`, `opencrew_converse`, `opencrew_broadcast`, `opencrew_dispatch`, `opencrew_hire` |
 | Has hired a worker | the crew tools: `opencrew_workers`, `opencrew_assign`, `opencrew_assignment`, `opencrew_assignments`, `opencrew_set_model`, `opencrew_stop_worker`, `opencrew_fire`, and goals, queue and budgets |
 | Has hired two workers, or started a run | the [review run](reference/review-runs.md) tools |
+| Has hired a worker, or works in a crew that uses notes | `opencrew_notes` (see [crew notes](notes.md)) |
 | Is a worker | `opencrew_report`, `opencrew_assignment`, `opencrew_assignments` |
 | Received a conversation turn | `opencrew_reply`, `opencrew_final` |
 | Received a dispatched request | `opencrew_answer` |

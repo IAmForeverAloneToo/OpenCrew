@@ -7,7 +7,7 @@ OpenCrew has no npm dependencies and no install scripts. You need Node.js
 
 | Path | What it holds |
 | --- | --- |
-| `src/messaging/` | The plugin. `server.js` is the entry point and tool registry; `assignments.js`, `requests.js`, `organization.js`, `crew-runs.js` and friends each own one area. `crew-panel.js` and `gui-experimental.cjs` are the Desktop panel. |
+| `src/messaging/` | The plugin. `server.js` is the entry point and tool registry; `assignments.js`, `requests.js`, `organization.js`, `crew-notes.js`, `crew-runs.js` and friends each own one area. `crew-panel.js` and `gui-experimental.cjs` are the Desktop panel. |
 | `skills/opencrew-manager/` | The manager skill and its reference files, installed next to the plugin. |
 | `skills/opencrew-messaging/` | The messaging skill, installed next to the plugin. |
 | `agents/` | The role agents (explorer, fixer, reviewer), installed into the OpenCode agents folder. |

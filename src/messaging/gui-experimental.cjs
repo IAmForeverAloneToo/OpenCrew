@@ -13,12 +13,18 @@
 // one. All record text is assigned through textContent; nothing is parsed as
 // markup. Actions go through crewAct, which runs the manager's own OpenCrew
 // tools as that manager with all of their checks.
+//
+// The Notes view reads the crew's shared notes board (crewNotes): search,
+// filter by kind, add or retract a note, and export the board as Markdown.
 
 const PLUGIN_ID = 'opencrew.crew-panel';
 const ANY_OBJECT = { type: 'object' };
-const VIEWS = ['crew', 'runs'];
+const VIEWS = ['crew', 'notes', 'runs'];
+const VIEW_LABELS = { crew: 'Crew', notes: 'Notes', runs: 'Runs' };
 const RUN_LIMIT = 10;
 const DEBOUNCE_MS = 150;
+const SEARCH_DEBOUNCE_MS = 300;
+const EVIDENCE_PREVIEW = 400;
 const SAFETY_REFRESH_MS = 30_000;
 const WATCH_MS = 1_000;
 const CLOCK_MS = 15_000;
@@ -82,13 +88,30 @@ const DEFINITION = {
       },
       output: ANY_OBJECT,
     },
+    crewNotes: {
+      input: {
+        type: 'object',
+        properties: {
+          manager: { type: 'string', minLength: 4, maxLength: 128 },
+          q: { type: 'string', maxLength: 200 },
+          kind: { type: 'string', enum: ['finding', 'lead', 'ruled_out', 'question'] },
+          all: { type: 'boolean' },
+          cursor: { type: 'string', minLength: 1, maxLength: 20 },
+          markdown: { type: 'boolean' },
+        },
+        required: ['manager'],
+        additionalProperties: false,
+      },
+      output: ANY_OBJECT,
+    },
     crewAct: {
       input: {
         type: 'object',
         properties: {
           manager: { type: 'string', minLength: 4, maxLength: 128 },
           action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire',
-            'goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove'] },
+            'goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove',
+            'note_post', 'note_retract'] },
           requestID: { type: 'string', minLength: 8, maxLength: 80 },
           worker: { type: 'string', minLength: 1, maxLength: 128 },
           name: { type: 'string', maxLength: 100 },
@@ -110,6 +133,11 @@ const DEFINITION = {
           scope: { type: 'string', enum: ['each', 'worker', 'crew'] },
           limitUsd: { type: 'number', minimum: 0.01, maximum: 1000000 },
           period: { type: 'string', enum: ['monthly', 'total'] },
+          evidence: { type: 'string', maxLength: 2000 },
+          source: { type: 'string', maxLength: 300 },
+          confidence: { type: 'string', enum: ['low', 'medium', 'high'] },
+          noteKind: { type: 'string', enum: ['finding', 'lead', 'ruled_out', 'question'] },
+          noteID: { type: 'string', minLength: 6, maxLength: 40 },
         },
         required: ['manager', 'action', 'requestID'],
         additionalProperties: false,
@@ -319,6 +347,14 @@ const CSS = `
 .ocw-sub-task{display:flex;gap:6px;align-items:baseline;font-size:12px;min-width:0}
 .ocw-sub-task>.ocw-badge{flex:none;white-space:nowrap}
 .ocw-sub-task>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ocw-notebar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ocw-notebar[hidden]{display:none}
+.ocw-notebar input[type=search],.ocw-notebar select{border:1px solid var(--oc-line);border-radius:6px;padding:4px 7px;background:transparent;min-width:0}
+.ocw-notebar input[type=search]{flex:1 1 140px}
+.ocw-notebar label{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--oc-mute);cursor:pointer}
+.ocw-note[data-status]{opacity:.62}
+.ocw-evidence{margin:0;padding:6px 8px;border-radius:6px;background:var(--oc-soft);font-family:ui-monospace,monospace;font-size:11.5px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;user-select:text}
+.ocw-form textarea.ocw-export{min-height:220px;font-family:ui-monospace,monospace;font-size:11.5px}
 @media (prefers-reduced-motion:no-preference){.ocw-card{transition:border-color .2s}}
 `;
 
@@ -357,6 +393,11 @@ const LEAD_NEEDS = {
   stalled: 'Stalled, lead told',
   delivery: 'Not delivered, lead told',
 };
+const NOTE_KINDS = [['finding', 'Finding'], ['lead', 'Lead'], ['ruled_out', 'Ruled out'], ['question', 'Question']];
+const NOTE_KIND_LABELS = Object.fromEntries(NOTE_KINDS);
+const NOTE_KIND_TONES = { finding: 'blue', lead: 'amber', ruled_out: null, question: 'amber' };
+const NOTE_COUNTS = { finding: ['finding', 'findings'], lead: ['lead', 'leads'], ruled_out: ['ruled out', 'ruled out'], question: ['question', 'questions'] };
+const CONFIDENCE = [['medium', 'Medium'], ['high', 'High'], ['low', 'Low']];
 
 function phaseOf(task) {
   if (!task) return null;
@@ -395,6 +436,13 @@ module.exports.default = gui.Plugin.define({
           overview: null,          // last ok crewOverview reply for scopeKey
           runs: null,              // last ok crewRunPage reply for scopeKey
           runCursor: null,
+          notes: null,             // last crewNotes reply for scopeKey
+          noteQuery: '',
+          noteKind: '',
+          noteAll: false,
+          noteCursor: null,
+          noteOpen: new Set(),     // notes whose whole evidence is shown
+          exported: null,          // Markdown of the last export
           retired: false,
           seq: 0,
           busy: false,
@@ -418,8 +466,28 @@ module.exports.default = gui.Plugin.define({
         const notes = h('div', { cls: 'ocw-notes', 'data-crew-notes': 'none' });
         const tabs = new Map(VIEWS.map((name) => [name, h('button', {
           type: 'button', cls: 'ocw-tab', 'data-crew-view': name, 'aria-pressed': name === state.view ? 'true' : 'false',
-          text: name === 'crew' ? 'Crew' : 'Runs', onclick: () => switchView(name),
+          text: VIEW_LABELS[name], onclick: () => switchView(name),
         })]));
+
+        // The notes search bar lives outside the redrawn body, so a live
+        // update never takes the caret away from someone typing a search.
+        let searchTimer = null;
+        const noteSearch = h('input', { type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', 'data-crew-note-search': 'input' });
+        noteSearch.addEventListener('input', () => {
+          state.noteQuery = String(noteSearch.value || '');
+          state.noteCursor = null;
+          if (searchTimer) clearTimeout(searchTimer);
+          searchTimer = setTimeout(() => { searchTimer = null; requestLoad('manual'); }, SEARCH_DEBOUNCE_MS);
+          if (searchTimer && typeof searchTimer.unref === 'function') searchTimer.unref();
+        });
+        const noteKindPick = h('select', { 'aria-label': 'Kind of note', 'data-crew-note-kind': 'select' },
+          [['', 'All kinds'], ...NOTE_KINDS].map(([value, label]) => h('option', { value, text: label })));
+        noteKindPick.addEventListener('change', () => { state.noteKind = String(noteKindPick.value || ''); state.noteCursor = null; requestLoad('manual'); });
+        const noteAllToggle = h('input', { type: 'checkbox', 'data-crew-note-all': 'input', 'aria-label': 'Show retracted and replaced notes' });
+        noteAllToggle.addEventListener('change', () => { state.noteAll = noteAllToggle.checked === true; state.noteCursor = null; requestLoad('manual'); });
+        const noteBar = h('div', { cls: 'ocw-notebar', 'data-crew-notebar': 'bar', hidden: 'hidden' }, [
+          noteSearch, noteKindPick, h('label', {}, [noteAllToggle, h('span', { text: 'Withdrawn' })]),
+        ]);
 
         const root = h('div', { cls: 'ocw', 'data-crew-panel': 'rendered', 'data-crew-current-view': state.view }, [
           style,
@@ -428,7 +496,7 @@ module.exports.default = gui.Plugin.define({
             h('div', { cls: 'ocw-live', 'data-crew-live': 'indicator' }, [liveDot, liveText, refreshButton]),
           ]),
           h('div', { cls: 'ocw-tabs', role: 'tablist' }, VIEWS.map((name) => tabs.get(name))),
-          noticeHost, status, body, notes,
+          noteBar, noticeHost, status, body, notes,
         ]);
 
         // ---- live connection -------------------------------------------------
@@ -516,6 +584,10 @@ module.exports.default = gui.Plugin.define({
             state.overview = null;
             state.runs = null;
             state.runCursor = null;
+            state.notes = null;
+            state.noteCursor = null;
+            state.noteOpen = new Set();
+            state.exported = null;
             state.form = null;
             state.notice = null;
             subscribe(scope);
@@ -552,19 +624,26 @@ module.exports.default = gui.Plugin.define({
             const rpc = client.rpc(DEFINITION);
             const options = { location: { directory: scope.directory } };
             const view = state.view;
+            const query = state.noteQuery.trim().slice(0, 200);
             const result = view === 'runs'
               ? await rpc.crewRunPage({ manager: scope.manager, limit: RUN_LIMIT, ...(state.runCursor ? { cursor: state.runCursor } : {}) }, options)
-              : await rpc.crewOverview({ manager: scope.manager, ...(state.retired ? { retired: true } : {}) }, options);
+              : view === 'notes'
+                ? await rpc.crewNotes({
+                  manager: scope.manager, ...(query ? { q: query } : {}), ...(state.noteKind ? { kind: state.noteKind } : {}),
+                  ...(state.noteAll ? { all: true } : {}), ...(state.noteCursor ? { cursor: state.noteCursor } : {}),
+                }, options)
+                : await rpc.crewOverview({ manager: scope.manager, ...(state.retired ? { retired: true } : {}) }, options);
             // A newer load or another session owns the panel now.
             if (seq !== state.seq || currentScope().key !== scope.key || state.disposed) return;
-            if (view === 'runs') state.runs = result; else state.overview = result;
+            if (view === 'runs') state.runs = result; else if (view === 'notes') state.notes = result; else state.overview = result;
             state.lastLoad = Date.now();
             status.setAttribute('data-crew-status', result && result.status === 'ok' ? 'ok' : 'failed');
             if (state.live === 'offline' || state.live === 'connecting') setLive(subscription && subscription.off ? 'live' : 'polling');
           } catch (error) {
             if (seq !== state.seq || currentScope().key !== scope.key || state.disposed) return;
             const detail = error && error.type ? `${error.type}: ${text(error.message)}` : text(error && error.message ? error.message : error);
-            if (state.view === 'runs') state.runs = { status: 'error', reason: detail }; else state.overview = { status: 'error', reason: detail };
+            const failed = { status: 'error', reason: detail };
+            if (state.view === 'runs') state.runs = failed; else if (state.view === 'notes') state.notes = failed; else state.overview = failed;
             status.setAttribute('data-crew-status', 'failed');
             setLive('offline');
           } finally {
@@ -611,6 +690,7 @@ module.exports.default = gui.Plugin.define({
 
         function closeForm() {
           state.form = null;
+          state.exported = null;
           draw();
         }
 
@@ -1273,6 +1353,184 @@ module.exports.default = gui.Plugin.define({
           notes.setAttribute('data-crew-notes', list.length ? 'present' : 'none');
         }
 
+        // ---- notes view ---------------------------------------------------
+
+        function noteForm() {
+          const form = state.form;
+          return formFrame('Add a note for the crew', [
+            field(form, 'text', 'Note', { required: true, placeholder: 'One line: what is known' }),
+            h('div', { cls: 'ocw-form-row' }, [
+              field(form, 'noteKind', 'Kind', { options: NOTE_KINDS }),
+              field(form, 'confidence', 'Confidence', { options: CONFIDENCE }),
+            ]),
+            field(form, 'source', 'Source', { placeholder: 'File, host, command or link' }),
+            field(form, 'evidence', 'Evidence', { multiline: true, placeholder: 'Log lines, output or quotes' }),
+          ], 'Add note', () => {
+            if (!filled(['text', 'the note'])) return;
+            void act({
+              action: 'note_post', requestID: form.requestID, text: val('text').replace(/\s+/g, ' ').slice(0, 500),
+              noteKind: val('noteKind') || 'finding', confidence: val('confidence') || 'medium',
+              ...(val('source') ? { source: val('source').replace(/\s+/g, ' ').slice(0, 300) } : {}),
+              ...(val('evidence') ? { evidence: val('evidence').slice(0, 2000) } : {}),
+            });
+          });
+        }
+
+        function retractForm(note) {
+          const form = state.form;
+          return formFrame('Retract this note? It stays in the export as withdrawn.', [
+            field(form, 'reason', 'Why', { placeholder: 'For example: false positive, test traffic' }),
+          ], 'Retract', () => {
+            void act({ action: 'note_retract', requestID: form.requestID, noteID: note.id, ...(val('reason') ? { reason: val('reason').replace(/\s+/g, ' ').slice(0, 300) } : {}) });
+          }, 'danger');
+        }
+
+        async function exportNotes() {
+          const scope = currentScope();
+          const client = scope.server && scope.server.client;
+          if (!scope.manager || !client || typeof client.rpc !== 'function' || state.pending) return;
+          state.pending = true;
+          draw();
+          let result;
+          try {
+            result = await client.rpc(DEFINITION).crewNotes({ manager: scope.manager, markdown: true }, { location: { directory: scope.directory } });
+          } catch (error) {
+            result = { status: 'error', reason: error && error.message ? String(error.message) : 'The request failed.' };
+          }
+          state.pending = false;
+          if (currentScope().key !== scope.key || state.disposed) return;
+          if (result && result.status === 'ok' && typeof result.markdown === 'string') {
+            state.form = { kind: 'note-export', worker: null, requestID: newRequestID(), values: {} };
+            state.exported = result.markdown;
+            state.notice = null;
+          } else {
+            state.notice = { tone: 'error', text: `Could not export the notes: ${text(result && (result.reason || result.message))}` };
+          }
+          draw();
+        }
+
+        function copyExport() {
+          const markdown = state.exported || '';
+          const done = (ok) => {
+            state.notice = ok ? { tone: 'ok', text: 'Copied the notes as Markdown.' } : { tone: 'error', text: 'This window could not copy. Select the text and copy it.' };
+            draw();
+          };
+          try {
+            const clipboard = typeof navigator !== 'undefined' && navigator.clipboard;
+            if (clipboard && typeof clipboard.writeText === 'function') { clipboard.writeText(markdown).then(() => done(true), () => done(false)); return; }
+          } catch (error) { /* fall through */ }
+          done(false);
+        }
+
+        function downloadExport() {
+          try {
+            const blob = new Blob([state.exported || ''], { type: 'text/markdown' });
+            const url = URL.createObjectURL(blob);
+            const link = h('a', { href: url, download: `crew-notes-${new Date().toISOString().slice(0, 10)}.md` });
+            const host = document.body || root;
+            host.appendChild(link);
+            link.click();
+            host.removeChild(link);
+            setTimeout(() => { try { URL.revokeObjectURL(url); } catch (error) { /* gone */ } }, 10_000);
+          } catch (error) {
+            state.notice = { tone: 'error', text: 'This window cannot save files. Copy the text instead.' };
+            draw();
+          }
+        }
+
+        function exportForm() {
+          const area = h('textarea', { cls: 'ocw-export', readonly: 'readonly', 'aria-label': 'Crew notes as Markdown', 'data-crew-export': 'markdown' });
+          area.value = state.exported || '';
+          return h('div', { cls: 'ocw-form', 'data-crew-form': 'note-export' }, [
+            h('div', { cls: 'ocw-form-title', text: 'Crew notes as Markdown' }),
+            area,
+            h('div', { cls: 'ocw-actions' }, [
+              button('Copy', copyExport, 'primary', { 'data-crew-act': 'notes-copy' }),
+              button('Save .md', downloadExport, null, { 'data-crew-act': 'notes-save' }),
+              button('Close', closeForm, 'ghost'),
+            ]),
+          ]);
+        }
+
+        function noteCard(note, actionsOn, now) {
+          const evidence = typeof note.evidence === 'string' ? note.evidence : '';
+          const long = evidence.length > EVIDENCE_PREVIEW;
+          const open = state.noteOpen.has(note.id);
+          const retracting = state.form && state.form.kind === 'note-retract' && state.form.values.note === note.id;
+          const active = note.status === 'active';
+          const tags = Array.isArray(note.tags) ? note.tags.filter((tag) => typeof tag === 'string') : [];
+          const meta = [
+            note.via === 'panel' ? 'You (panel)' : text(note.author), ago(note.createdAt, now),
+            note.source ? `Source: ${text(note.source)}` : null, tags.length ? tags.map((tag) => `#${tag}`).join(' ') : null,
+            note.assignmentID ? text(note.assignmentID) : null,
+          ].filter(Boolean).join(' · ');
+          const withdrawn = note.status === 'retracted' ? `Retracted${note.statusReason ? `: ${text(note.statusReason)}` : ''}`
+            : note.status === 'superseded' ? `Replaced by ${text(note.replacedBy)}` : null;
+          return h('article', { cls: 'ocw-card ocw-note', 'data-crew-note': text(note.id), 'data-status': active ? null : text(note.status) }, [
+            h('div', { cls: 'ocw-row' }, [
+              h('div', { cls: 'ocw-mini-row' }, [
+                h('span', { cls: 'ocw-badge', 'data-tone': NOTE_KIND_TONES[note.kind] || null, text: NOTE_KIND_LABELS[note.kind] || text(note.kind) }),
+                h('span', { cls: 'ocw-badge', 'data-tone': note.confidence === 'high' ? 'green' : null, text: `${capitalize(text(note.confidence))} confidence` }),
+                note.corroborations > 0 ? h('span', { cls: 'ocw-badge', 'data-tone': 'green', text: `Confirmed by ${note.corroborations + 1}` }) : null,
+              ]),
+              actionsOn && active && !retracting
+                ? mini('Retract', () => openForm('note-retract', null, { note: note.id }), 'danger', { 'data-crew-act': 'note-retract', 'aria-label': `Retract the note ${text(note.text)}` })
+                : null,
+            ]),
+            h('div', { cls: 'ocw-summary', text: text(note.text) }),
+            evidence ? h('pre', { cls: 'ocw-evidence', 'data-crew-evidence': open || !long ? 'full' : 'preview', text: open || !long ? evidence : `${evidence.slice(0, EVIDENCE_PREVIEW)}…` }) : null,
+            long ? h('div', {}, [mini(open ? 'Show less' : 'Show all evidence', () => {
+              if (open) state.noteOpen.delete(note.id); else state.noteOpen.add(note.id);
+              draw();
+            }, null, { 'data-crew-act': 'note-evidence' })]) : null,
+            h('div', { cls: 'ocw-meta', text: meta }),
+            withdrawn ? h('div', { cls: 'ocw-meta', text: withdrawn }) : null,
+            note.replaces ? h('div', { cls: 'ocw-meta', text: `Corrects ${text(note.replaces)}` }) : null,
+            retracting ? retractForm(note) : null,
+          ]);
+        }
+
+        function drawNotes() {
+          const scope = currentScope();
+          const result = state.notes;
+          const now = Date.now();
+          if (!scope.manager) { drawEmpty('Open a session to see its crew notes.'); return; }
+          if (!scope.serverID || !scope.directory.trim()) { drawEmpty('Waiting for this session to finish loading.'); return; }
+          if (!result) { drawEmpty('Loading notes…'); return; }
+          if (result.status === 'disabled') { drawEmpty('Crew notes are turned off in this install (plugin option notes).'); return; }
+          if (result.status === 'unavailable') { drawEmpty("This session's crew notes are not visible from this window."); return; }
+          if (result.status !== 'ok') {
+            drawEmpty(`Could not load the notes: ${text(result.reason || result.message)}`, [button('Try again', () => requestLoad('manual'))]);
+            return;
+          }
+          if (!result.board) { drawEmpty('No crew yet. Notes start once this session hires a worker.'); return; }
+          const actionsOn = result.actions === true;
+          const counts = result.counts || {};
+          const list = Array.isArray(result.notes) ? result.notes : [];
+          const chips = [h('span', { cls: 'ocw-chip', 'data-crew-count': 'notes', text: `${counts.active || 0} active` })];
+          for (const [kind] of NOTE_KINDS) {
+            if (counts[kind]) chips.push(h('span', { cls: 'ocw-chip', 'data-crew-count': kind, text: `${counts[kind]} ${NOTE_COUNTS[kind][counts[kind] === 1 ? 0 : 1]}` }));
+          }
+          const buttons = [
+            actionsOn ? button('+ Note', () => openForm('note', null, { noteKind: 'finding', confidence: 'medium' }), 'primary', { 'data-crew-act': 'note-new' }) : null,
+            counts.active || counts.closed ? button('Export', () => void exportNotes(), null, { 'data-crew-act': 'notes-export' }) : null,
+          ].filter(Boolean);
+          body.appendChild(h('div', { cls: 'ocw-bar' }, [h('div', { cls: 'ocw-chips' }, chips), buttons.length ? h('div', { cls: 'ocw-actions' }, buttons) : null]));
+          if (formOpen('note')) body.appendChild(noteForm());
+          if (formOpen('note-export')) body.appendChild(exportForm());
+          if (!result.own) body.appendChild(h('div', { cls: 'ocw-meta', text: 'These are the notes of the crew this session works in.' }));
+          const filtered = !!(state.noteQuery.trim() || state.noteKind);
+          if (!list.length) {
+            drawEmpty(filtered ? 'No notes match.' : 'No notes yet. Workers post findings here with opencrew_notes when a task asks them to; nobody is woken by a note.');
+          }
+          body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': 'notes' }, list.map((note) => noteCard(note, actionsOn, now))));
+          if (typeof result.nextCursor === 'string' && result.nextCursor) {
+            body.appendChild(button('Older notes', () => { state.noteCursor = result.nextCursor; requestLoad('manual'); }, null, { 'data-crew-act': 'notes-older' }));
+          }
+          if (state.noteCursor) body.appendChild(button('Newest notes', () => { state.noteCursor = null; requestLoad('manual'); }, 'ghost'));
+          body.setAttribute('data-crew-rows', list.length ? 'present' : 'empty');
+        }
+
         // ---- runs view (run controller, unchanged semantics) ----------------
 
         function runStatusLabel(value) {
@@ -1326,13 +1584,17 @@ module.exports.default = gui.Plugin.define({
           if (state.disposed) return;
           state.held = false;
           for (const name of VIEWS) tabs.get(name).setAttribute('aria-pressed', name === state.view ? 'true' : 'false');
+          const board = state.notes && state.notes.status === 'ok' && state.notes.counts ? state.notes.counts.active
+            : state.overview && state.overview.noteBoard ? state.overview.noteBoard.active : 0;
+          tabs.get('notes').textContent = board ? `Notes (${board})` : 'Notes';
+          if (state.view === 'notes') noteBar.removeAttribute('hidden'); else noteBar.setAttribute('hidden', 'hidden');
           root.setAttribute('data-crew-current-view', state.view);
           drawNotice();
           clear(body);
           notes.textContent = '';
           notes.setAttribute('data-crew-notes', 'none');
           body.setAttribute('data-crew-rows', 'empty');
-          if (state.view === 'runs') drawRuns(); else drawCrew();
+          if (state.view === 'runs') drawRuns(); else if (state.view === 'notes') drawNotes(); else drawCrew();
           renderClock();
         }
 
@@ -1340,6 +1602,7 @@ module.exports.default = gui.Plugin.define({
           if (!VIEWS.includes(name) || name === state.view) return;
           state.view = name;
           state.form = null;
+          state.exported = null;
           state.seq += 1; // drop a reply that belongs to the other view
           state.busy = false;
           draw();
@@ -1354,6 +1617,7 @@ module.exports.default = gui.Plugin.define({
           state.disposed = true;
           unsubscribe();
           if (debounceTimer) clearTimeout(debounceTimer);
+          if (searchTimer) clearTimeout(searchTimer);
           for (const id of timers) clearInterval(id);
         }
 

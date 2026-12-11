@@ -12,6 +12,7 @@ New here? Start with the [project README](../README.md), then install.
 | [Workers](workers.md) | Hire workers, place them, pick their models, stop and fire them |
 | [Role agents and quick checks](agents.md) | Use the explorer, fixer and reviewer agents, give each role a model, and the tool-loop guard |
 | [Goals, queue and budgets](organization.md) | Organize work across the crew and cap spend |
+| [Crew notes](notes.md) | Share findings across the crew without waking anyone, and export them |
 | [Token costs](costs.md) | Understand where the spend goes and how to cut it |
 | [Roadmap](roadmap.md) | See what is done and what is next |
 | [Development](development.md) | Build, test and find your way around the code |
