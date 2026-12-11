@@ -1,4 +1,4 @@
-// Synthetic contract tests for the Session Crew graph decision candidate
+// Synthetic contract tests for the OpenCrew graph decision candidate
 // digest (checkpoint 8b.2, pure source-only lane). No live OpenCode
 // database, plugin, host, session, mailbox, file, API, evidence, config or
 // credential access, and no real operator keys: the only Ed25519 key pair is

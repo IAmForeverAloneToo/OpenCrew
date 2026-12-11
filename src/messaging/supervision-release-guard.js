@@ -14,9 +14,9 @@
 //   { "version": 1,
 //     "planId": "<installer plan identifier, UUID v4>",
 //     "baselineManifestSha256": "<sha256 of the installed 0.4
-//                                 session-crew-manifest.json bytes>",
+//                                 opencrew-manifest.json bytes>",
 //     "packageSha256": "<sha256 of the candidate
-//                       session-crew-manifest.json bytes>",
+//                       opencrew-manifest.json bytes>",
 //     "mailboxIdentity": { "dev": "<decimal>", "ino": "<decimal>" } }
 // No additional or missing fields; `version` is the number 1.
 //
@@ -97,7 +97,7 @@ function sameKeys(object, expected) {
  *   never the default real profile and never an alternative data env).
  * @param {string} options.packageSha256 SHA-256 (lowercase hex) the marker
  *   must pin: the SHA-256 of the running candidate package's
- *   session-crew-manifest.json bytes. A marker naming any other candidate
+ *   opencrew-manifest.json bytes. A marker naming any other candidate
  *   package is refused.
  * @returns {Readonly<{version:number,planId:string,baselineManifestSha256:string,
  *   packageSha256:string,mailboxIdentity:Readonly<{dev:string,ino:string}>}>}

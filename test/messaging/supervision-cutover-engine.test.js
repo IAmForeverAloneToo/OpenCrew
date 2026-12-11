@@ -1,6 +1,6 @@
 // Focused supervision-cutover engine tests (deepwork crew-supervision-release,
 // phase 2 engine lane): the offline cutover factory in
-// scripts/session-crew-supervision-cutover.mjs against synthetic fixtures.
+// scripts/opencrew-supervision-cutover.mjs against synthetic fixtures.
 //
 // All fixtures are synthetic and live under the approved Temp/opencode base.
 // Real-file cases use the owned exact mkdtemp helper with the required
@@ -22,9 +22,9 @@ import { DatabaseSync } from 'node:sqlite';
 import test, { after } from 'node:test';
 import {
   BASELINE_0_4, SupervisionEngineError, createSupervisionCutover,
-} from '../../scripts/session-crew-supervision-cutover.mjs';
+} from '../../scripts/opencrew-supervision-cutover.mjs';
 import { SUPERVISION_BASELINE_MANIFEST_SHA256, SUPERVISION_RELEASE_NAME } from '../../src/messaging/supervision-release-guard.js';
-import { fingerprintMailbox } from '../../scripts/session-crew-mailbox-fingerprint.mjs';
+import { fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
@@ -92,14 +92,14 @@ function v040() {
     const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: REPO, windowsHide: true });
     const files = git('ls-tree', '-r', '--name-only', V040_COMMIT, '--', 'src/messaging').toString('utf8').split(/\r?\n/)
       .filter(name => /^src\/messaging\/[a-z0-9-]+\.(?:js|cjs)$/.test(name));
-    for (const rel of ['LICENSE', 'skills/session-link-manager/SKILL.md', 'docs/session-crew-activation-installer.md', 'scripts/build-session-crew.mjs', ...files]) {
+    for (const rel of ['LICENSE', 'skills/opencrew-manager/SKILL.md', 'docs/opencrew-activation-installer.md', 'scripts/build-opencrew.mjs', ...files]) {
       const file = join(isolated, rel);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, git('show', `${V040_COMMIT}:${rel}`), { flag: 'wx' });
     }
-    const { buildSessionCrew } = await import(pathToFileURL(join(isolated, 'scripts/build-session-crew.mjs')).href);
-    const built = buildSessionCrew(join(v040Root, 'package-040'), { activation: true });
-    const digest = fileDigest(join(built.directory, 'session-crew-manifest.json'));
+    const { buildOpenCrew } = await import(pathToFileURL(join(isolated, 'scripts/build-opencrew.mjs')).href);
+    const built = buildOpenCrew(join(v040Root, 'package-040'), { activation: true });
+    const digest = fileDigest(join(built.directory, 'opencrew-manifest.json'));
     assert.equal(digest, SUPERVISION_BASELINE_MANIFEST_SHA256, 'the rebuilt 0.4 package must hash to the frozen baseline manifest');
     assert.equal(built.manifest.version, '0.4.0');
     assert.equal(built.manifest.profile, 'activation-release');
@@ -119,7 +119,7 @@ function templateMailbox() {
     templateRoot = mkdtempSync(join(tempBase(), 'sc-engine-template-'));
     const home = join(templateRoot, 'home');
     mkdirSync(home);
-    const dataDir = join(home, '.local', 'share', 'opencode', 'session-link');
+    const dataDir = join(home, '.local', 'share', 'opencode', 'opencrew');
     const dbPath = join(dataDir, 'mailbox.db');
     const priorProfile = process.env.USERPROFILE;
     const priorHome = process.env.HOME;
@@ -208,19 +208,19 @@ function candidatePackage() {
     };
     walk('');
     const manifest = {
-      displayName: 'Session Crew',
-      pluginID: 'opencode-session-link',
+      displayName: 'OpenCrew',
+      pluginID: 'opencrew',
       version: '0.5.0-rc.1',
       schemaVersion: 2,
       mailboxSchemaVersion: 2,
       profile: 'supervision-cutover-qualification',
-      files: files.filter(name => name !== 'session-crew-manifest.json').map(name => {
+      files: files.filter(name => name !== 'opencrew-manifest.json').map(name => {
         const bytes = readFileSync(join(dir, name));
         return { path: name, sha256: sha256(bytes), bytes: bytes.length };
       }),
     };
-    writeFileSync(join(dir, 'session-crew-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-    return { directory: dir, manifestSha256: fileDigest(join(dir, 'session-crew-manifest.json')) };
+    writeFileSync(join(dir, 'opencrew-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+    return { directory: dir, manifestSha256: fileDigest(join(dir, 'opencrew-manifest.json')) };
   })();
   return candidatePromise;
 }
@@ -232,8 +232,8 @@ function candidatePackage() {
 async function makeHome(t) {
   const root = qualificationRoot(t);
   const home = join(root, 'home');
-  const dataDir = join(home, '.local', 'share', 'opencode', 'session-link');
-  const pluginDir = join(home, '.config', 'opencode', 'plugins', 'opencode-session-link');
+  const dataDir = join(home, '.local', 'share', 'opencode', 'opencrew');
+  const pluginDir = join(home, '.config', 'opencode', 'plugins', 'opencrew');
   mkdirSync(dataDir, { recursive: true });
   const dbPath = join(dataDir, 'mailbox.db');
   copyFileSync(await templateMailbox(), dbPath);
@@ -251,7 +251,7 @@ async function makeHome(t) {
     root, home, dataDir, pluginDir, dbPath,
     permitPath: join(dataDir, 'activation.json'),
     markerPath: join(dataDir, SUPERVISION_RELEASE_NAME),
-    workDir: join(home, '.config', 'opencode', '.session-crew-supervision'),
+    workDir: join(home, '.config', 'opencode', '.opencrew-supervision'),
     packageDir,
     manifestSha256: candidate.manifestSha256,
   };
@@ -294,7 +294,7 @@ function crashAt(boundary, status) {
   };
 }
 
-const manifestDigestAt = dir => fileDigest(join(dir, 'session-crew-manifest.json'));
+const manifestDigestAt = dir => fileDigest(join(dir, 'opencrew-manifest.json'));
 const pluginState = ctx => {
   if (!existsSync(ctx.pluginDir)) return 'absent';
   const digest = manifestDigestAt(ctx.pluginDir);
@@ -576,7 +576,7 @@ test('both code directions revalidate the current mailbox immediately after the 
 
 test('the candidate must have exact manifest fields and the server entrypoint, even when repinned', async t => {
   for (const variant of ['extra field', 'missing entrypoint']) {
-    const ctx = await makeHome(t), marker = join(ctx.packageDir, 'session-crew-manifest.json');
+    const ctx = await makeHome(t), marker = join(ctx.packageDir, 'opencrew-manifest.json');
     const manifest = JSON.parse(readFileSync(marker, 'utf8'));
     if (variant === 'extra field') manifest.unexpected = true;
     else {
@@ -656,7 +656,7 @@ test('recover returns the exact 0.4 code from the tested forward journal boundar
 test('a process exit between the two rollback renames recovers without deleting either tree', async t => {
   const ctx = await makeHome(t), before = mailboxSnapshot(ctx), approval = engine(ctx).preflight().approval;
   const applied = await engine(ctx).apply({ approval });
-  const moduleURL = new URL('../../scripts/session-crew-supervision-cutover.mjs', import.meta.url).href;
+  const moduleURL = new URL('../../scripts/opencrew-supervision-cutover.mjs', import.meta.url).href;
   const script = `
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';
@@ -683,7 +683,7 @@ test('a process exit between the two rollback renames recovers without deleting 
 });
 
 test('real child-process exits leave recoverable code and stale locks without restoring data', async t => {
-  const moduleURL = new URL('../../scripts/session-crew-supervision-cutover.mjs', import.meta.url).href;
+  const moduleURL = new URL('../../scripts/opencrew-supervision-cutover.mjs', import.meta.url).href;
   const childProgram = `
     import { createSupervisionCutover } from ${JSON.stringify(moduleURL)};
     const [home, packageDirectory, expectedManifestSha256, approval, op, wanted] = process.argv.slice(1);
@@ -731,7 +731,7 @@ test('interrupted exclusive marker publication recovers both verified links, not
 
 test('exclusive publication cannot overwrite a marker appearing after the last path check', async t => {
   const ctx = await makeHome(t), before = mailboxSnapshot(ctx), approval = engine(ctx).preflight().approval;
-  const moduleURL = new URL('../../scripts/session-crew-supervision-cutover.mjs', import.meta.url).href;
+  const moduleURL = new URL('../../scripts/opencrew-supervision-cutover.mjs', import.meta.url).href;
   const childScript = `
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';

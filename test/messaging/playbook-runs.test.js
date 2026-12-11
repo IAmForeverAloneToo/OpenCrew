@@ -1,4 +1,4 @@
-// Synthetic contract tests for the Session Crew playbook run controller
+// Synthetic contract tests for the OpenCrew playbook run controller
 // (checkpoint 5, first runnable text plan). No live OpenCode database,
 // plugin, host, session or mailbox is read. Every fixture is a unique
 // temporary SQLite database with fake host session info under the approved
@@ -202,7 +202,7 @@ async function harness(t, { admission = 'admitted', withRunMode = true } = {}) {
     }, hostCall),
     read: (runID, hostCall = managerCall) => runs.read({ run_id: runID }, hostCall),
     advance: (runID, hostCall = managerCall) => runs.advance({ run_id: runID }, hostCall),
-    report: (input, sessionID = WORKER) => tools.get('session_link_report').execute(input, call(sessionID)),
+    report: (input, sessionID = WORKER) => tools.get('opencrew_report').execute(input, call(sessionID)),
     count: table => Number(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n),
     counts: () => ({
       runs: Number(db.prepare(`SELECT COUNT(*) n FROM ${RUNS_TABLE}`).get().n),

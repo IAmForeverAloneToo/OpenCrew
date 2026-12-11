@@ -1,4 +1,4 @@
-// Synthetic contract tests for the read-only Session Crew panel.
+// Synthetic contract tests for the read-only OpenCrew panel.
 //
 // Everything runs against a controlled host stub, an isolated temporary
 // mailbox database and a stub window SDK. No live OpenCode database, session,
@@ -918,6 +918,6 @@ test('the panel opens only from its own command and menu item, not on setup', ()
     assert.equal(m.layoutCalls[0][0], `${DEFINITION.id}:main`);
     const menu = m.added.find(entry => entry.registry === 'menu-item').item;
     assert.equal(menu.menu, 'session.panel');
-    assert.equal(menu.title, 'Session Crew');
+    assert.equal(menu.title, 'OpenCrew');
   } finally { m.restore(); }
 });

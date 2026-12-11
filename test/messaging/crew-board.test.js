@@ -656,7 +656,7 @@ test('run page fails closed on malformed, over-limit or failing injected reads',
 
   const invalidCursor = makeBoard(t, {
     sessions,
-    readRuns: () => { throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous session_link_runs response.'); },
+    readRuns: () => { throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous opencrew_runs response.'); },
   });
   const cursorError = await invalidCursor.run({ manager: MANAGER, cursor: 'expired' });
   assert.equal(cursorError.status, 'error');

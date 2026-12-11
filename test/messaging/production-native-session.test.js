@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { readProductionNativeSession } from '../../scripts/session-crew-production-native-session.mjs';
+import { readProductionNativeSession } from '../../scripts/opencrew-production-native-session.mjs';
 
 function fixture(t) {
   const base = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : join(tmpdir(), 'opencode');

@@ -1,4 +1,4 @@
-// Session Crew checkpoint 8b.2: the private, optional operator decision
+// OpenCrew checkpoint 8b.2: the private, optional operator decision
 // witness. This module wraps the trusted playbook stage attach function so
 // that an already computed, manager-scoped "ready_for_decision" projection
 // can carry one extra field: the operator decision proven by a detached,
@@ -29,7 +29,7 @@ import { isPlaybookStageDirectory } from '../stage-mailbox.js';
 import { graphDecisionCandidateSha256 } from './decision-candidate.js';
 import { MAX_DECISION_RECEIPT_BYTES, verifyDecisionReceipt } from './decision-receipt.js';
 
-const RUN_TOOL = 'session_link_playbook_run';
+const RUN_TOOL = 'opencrew_playbook_run';
 const STAGE_PROFILE = 'playbook-stage';
 const STAGE_MAILBOX_SCHEMA_VERSION = 2;
 const RECEIPT_DIRECTORY = 'decision-receipts';

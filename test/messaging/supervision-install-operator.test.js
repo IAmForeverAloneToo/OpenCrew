@@ -4,12 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import test from 'node:test';
-import { parseSupervisionInstallArgs, runProductionInstaller } from '../../scripts/session-crew-install-supervision.mjs';
-import { assertDefaultProductionWindowsProfile, assertProductionRegistration } from '../../scripts/session-crew-production-machine.mjs';
+import { parseSupervisionInstallArgs, runProductionInstaller } from '../../scripts/opencrew-install-supervision.mjs';
+import { assertDefaultProductionWindowsProfile, assertProductionRegistration } from '../../scripts/opencrew-production-machine.mjs';
 import {
   CUTOVER_PROOF_CHECKS, makeProductionInstallProof, PRODUCTION_HOST, PRODUCTION_INSTALL_SOURCE_FILES, PRODUCTION_MANIFEST,
   readProductionInstallProof, validateProductionInstallProof,
-} from '../../scripts/session-crew-production-proof.mjs';
+} from '../../scripts/opencrew-production-proof.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const pin = generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
@@ -99,10 +99,10 @@ test('the proof binds a completed production installer rehearsal, not a runtime 
 test('the installer proof includes local imports and dynamic package or fixture readers', () => {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const inputs = new Set(PRODUCTION_INSTALL_SOURCE_FILES);
-  for (const required of ['scripts/build-session-crew.mjs', 'src/messaging/server.js', 'src/messaging/worker-placement.js',
+  for (const required of ['scripts/build-opencrew.mjs', 'src/messaging/server.js', 'src/messaging/worker-placement.js',
     'src/messaging/hire-policy.js', 'src/messaging/stage-mailbox.js', 'src/messaging/gui-experimental.cjs',
-    'src/messaging/supervision/production-host.js', 'docs/session-crew-supervision-release-package.md',
-    'skills/session-link-manager/SKILL.md', 'LICENSE', 'package.json']) assert(inputs.has(required), required);
+    'src/messaging/supervision/production-host.js', 'docs/opencrew-supervision-release-package.md',
+    'skills/opencrew-manager/SKILL.md', 'LICENSE', 'package.json']) assert(inputs.has(required), required);
   for (const name of inputs) {
     if (!/\.[cm]?js$/.test(name)) continue;
     const source = readFileSync(join(root, name), 'utf8');
@@ -120,9 +120,9 @@ test('default machine authority refuses alternate stores and ambiguous registrat
   const f = fixture(t), env = { USERPROFILE: f.home, LOCALAPPDATA: join(f.home, 'AppData', 'Local') };
   assert.doesNotThrow(() => assertDefaultProductionWindowsProfile(f.home, { env, platform: 'win32' }));
   assert.throws(() => assertDefaultProductionWindowsProfile(f.home, { env: { ...env, OPENCODE_DB: join(f.home, 'wrong.db') }, platform: 'win32' }), /noncanonical/);
-  const conf = join(f.config, 'opencode.jsonc'), declared = pathToFileURL(join(f.config,'plugins','opencode-session-link')).href;
+  const conf = join(f.config, 'opencode.jsonc'), declared = pathToFileURL(join(f.config,'plugins','opencrew')).href;
   writeFileSync(conf, JSON.stringify({ plugin: [declared], synthetic: { credential: 'untrusted text not emitted' } }));
   assert.doesNotThrow(() => assertProductionRegistration(f.home));
-  writeFileSync(conf, JSON.stringify({ plugin: [declared, 'opencode-session-link'], synthetic: 'untrusted text not emitted' }));
+  writeFileSync(conf, JSON.stringify({ plugin: [declared, 'opencrew'], synthetic: 'untrusted text not emitted' }));
   assert.throws(() => assertProductionRegistration(f.home), error => /Cannot confirm/.test(error.message) && !error.message.includes('untrusted text'));
 });

@@ -1,4 +1,4 @@
-// Scoped playbook run controller for Session Crew (checkpoint 5).
+// Scoped playbook run controller for OpenCrew (checkpoint 5).
 //
 // This module is a source library only. It owns the persisted run metadata and
 // the single dispatch claim for one prepared text plan. It does not register
@@ -234,7 +234,7 @@ function unknownRevision() {
 
 function schemaError(detail) {
   return controlError(
-    `Session Crew playbook run storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
+    `OpenCrew playbook run storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
     'PLAYBOOK_RUN_SCHEMA_INVALID',
   );
 }
@@ -360,7 +360,7 @@ function beginOwned(db, mode) {
   } catch (error) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw controlError(
-        'Session Crew playbook run storage cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew playbook run storage cannot start its own transaction inside another open transaction; no state was changed.',
         'PLAYBOOK_RUN_TRANSACTION_OPEN',
       );
     }
@@ -411,7 +411,7 @@ function assertSchema(db) {
   const runsTable = db.prepare(`SELECT type, sql FROM main.sqlite_master WHERE name=?`).get(RUNS_TABLE);
   if (!runsTable) {
     throw controlError(
-      'Session Crew playbook run storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
+      'OpenCrew playbook run storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
       'PLAYBOOK_RUN_NOT_INITIALIZED',
     );
   }

@@ -1,4 +1,4 @@
-// Scoped, immutable team/workflow revision library for Session Crew.
+// Scoped, immutable team/workflow revision library for OpenCrew.
 //
 // This module is a source library only. It does not register tools, dispatch
 // work, resolve live host identities itself, or grant any authority. The host
@@ -118,7 +118,7 @@ function drift() {
 
 function schemaError(detail) {
   return controlError(
-    `Session Crew playbook revisions schema is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
+    `OpenCrew playbook revisions schema is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
     'PLAYBOOK_SCHEMA_INVALID',
   );
 }
@@ -272,7 +272,7 @@ function beginOwned(db, mode) {
   } catch (error) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw controlError(
-        'Session Crew playbook storage cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew playbook storage cannot start its own transaction inside another open transaction; no state was changed.',
         'PLAYBOOK_TRANSACTION_OPEN',
       );
     }
@@ -292,7 +292,7 @@ function assertSchema(db) {
   const table = db.prepare(`SELECT type, sql FROM main.sqlite_master WHERE name=?`).get(TABLE);
   if (!table) {
     throw controlError(
-      'Session Crew playbook storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
+      'OpenCrew playbook storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
       'PLAYBOOK_NOT_INITIALIZED',
     );
   }

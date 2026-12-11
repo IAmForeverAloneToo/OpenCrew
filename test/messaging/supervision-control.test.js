@@ -1,5 +1,5 @@
 // Targeted unit tests for the supervision control operator
-// (scripts/session-crew-supervision-control.mjs): the trusted internal
+// (scripts/opencrew-supervision-control.mjs): the trusted internal
 // control seam and the explicit CLI surface.
 //
 // All fixtures are synthetic and uniquely owned: private homes under the
@@ -19,11 +19,11 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
-import { createActivationInstaller } from '../../scripts/session-crew-activation-engine.mjs';
-import { fingerprintMailbox } from '../../scripts/session-crew-mailbox-fingerprint.mjs';
-import { runSupervisionControl } from '../../scripts/session-crew-supervision-control.mjs';
-import { PRODUCTION_MANIFEST as QUALIFIED_RELEASE } from '../../scripts/session-crew-production-proof.mjs';
-import { runLiveModeOperator } from '../../scripts/session-crew-live-run-mode.mjs';
+import { createActivationInstaller } from '../../scripts/opencrew-activation-engine.mjs';
+import { fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
+import { runSupervisionControl } from '../../scripts/opencrew-supervision-control.mjs';
+import { PRODUCTION_MANIFEST as QUALIFIED_RELEASE } from '../../scripts/opencrew-production-proof.mjs';
+import { runLiveModeOperator } from '../../scripts/opencrew-live-run-mode.mjs';
 import { readActivationProfile } from '../../src/messaging/release-profile.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { makeCrewRuns } from '../../src/messaging/crew-runs.js';
@@ -38,9 +38,9 @@ const onWindows = process.platform === 'win32';
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const V040_COMMIT = '74fd606d8d176dda4249b23e8c5090611345b949';
 const V050_COMMIT = '446b4c9365acf2cf8c6a62ebf3297c42e8c26f4d';
-const STAMP = fileURLToPath(new URL('../../scripts/session-crew-supervision-control.mjs', import.meta.url));
+const STAMP = fileURLToPath(new URL('../../scripts/opencrew-supervision-control.mjs', import.meta.url));
 const TEMP_BASE = join(process.env.LOCALAPPDATA || tmpdir(), ...(process.env.LOCALAPPDATA ? ['Temp', 'opencode'] : ['opencode']));
-const MARKERS = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OPENCODE_CONFIG_DIR', 'SESSION_LINK_DATA_DIR'];
+const MARKERS = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OPENCODE_CONFIG_DIR', 'OPENCREW_DATA_DIR'];
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const MANAGER = 'ses_ctrl_manager';
 const WORKERS = ['ses_ctrl_author_one', 'ses_ctrl_author_two', 'ses_ctrl_author_three'];
@@ -66,32 +66,32 @@ before(async () => {
     const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: REPO, windowsHide: true });
     const files = git('ls-tree', '-r', '--name-only', commit, '--', 'src/messaging').toString('utf8').split(/\r?\n/)
       .filter(name => /^src\/messaging\/(?:supervision\/)?[a-z0-9-]+\.(?:js|cjs)$/.test(name));
-    for (const rel of ['LICENSE', 'skills/session-link-manager/SKILL.md', readme, 'scripts/build-session-crew.mjs', ...files]) {
+    for (const rel of ['LICENSE', 'skills/opencrew-manager/SKILL.md', readme, 'scripts/build-opencrew.mjs', ...files]) {
       const file = join(isolated, rel);
       fs.mkdirSync(dirname(file), { recursive: true });
       fs.writeFileSync(file, git('show', `${commit}:${rel}`), { flag: 'wx' });
     }
-    const { buildSessionCrew } = await import(pathToFileURL(join(isolated, 'scripts', 'build-session-crew.mjs')).href);
-    return buildSessionCrew(join(base, `package-${label}`), options);
+    const { buildOpenCrew } = await import(pathToFileURL(join(isolated, 'scripts', 'build-opencrew.mjs')).href);
+    return buildOpenCrew(join(base, `package-${label}`), options);
   };
-  releasePackage = await rebuild('v050', V050_COMMIT, 'docs/session-crew-supervision-release-package.md', { supervisionRelease: true });
-  assert.equal(sha256(fs.readFileSync(join(releasePackage.directory, 'session-crew-manifest.json'))), QUALIFIED_RELEASE,
+  releasePackage = await rebuild('v050', V050_COMMIT, 'docs/opencrew-supervision-release-package.md', { supervisionRelease: true });
+  assert.equal(sha256(fs.readFileSync(join(releasePackage.directory, 'opencrew-manifest.json'))), QUALIFIED_RELEASE,
     'the frozen 0.5 source must rebuild the exact qualified supervision release');
-  activationPackage = await rebuild('v040', V040_COMMIT, 'docs/session-crew-activation-installer.md', { activation: true });
+  activationPackage = await rebuild('v040', V040_COMMIT, 'docs/opencrew-activation-installer.md', { activation: true });
   assert.equal(readActivationProfile(join(activationPackage.directory, 'dist')).manifestSha256, SUPERVISION_BASELINE_MANIFEST_SHA256,
     'the rebuilt 0.4 package must hash to the frozen baseline manifest');
   const v031 = join(base, 'v031-package');
   await buildV031ReleaseFixture(base, v031);
   const data = join(base, 'seed');
   seed = join(data, 'mailbox.db');
-  const prior = process.env.SESSION_LINK_DATA_DIR;
-  process.env.SESSION_LINK_DATA_DIR = data;
+  const prior = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = data;
   try {
     const plugin = (await import(pathToFileURL(join(v031, 'index.js')).href)).default;
     const stop = await plugin.setup({ location: { directory: base }, session: { hook() {} }, tool: { transform() {} } });
     await stop();
   } finally {
-    if (prior === undefined) delete process.env.SESSION_LINK_DATA_DIR; else process.env.SESSION_LINK_DATA_DIR = prior;
+    if (prior === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = prior;
   }
   assert(fs.existsSync(seed), 'the v0.3.1 seed mailbox was not created under the fixture base');
 });
@@ -118,8 +118,8 @@ async function caseFixture({ mode = 'active', prepareRun = true, boundaries = nu
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(project, { recursive: true });
   const config = join(home, '.config', 'opencode');
-  const pkg = join(config, 'plugins', 'opencode-session-link');
-  const dir = join(home, '.local', 'share', 'opencode', 'session-link');
+  const pkg = join(config, 'plugins', 'opencrew');
+  const dir = join(home, '.local', 'share', 'opencode', 'opencrew');
   fs.mkdirSync(pkg, { recursive: true });
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(seed, join(dir, 'mailbox.db'));
@@ -155,7 +155,7 @@ async function caseFixture({ mode = 'active', prepareRun = true, boundaries = nu
       runAdapter = tools.runAdapter;
       const engine = makeCrewRuns({ db, assignmentAdapter: tools.runAdapter, runMode: makeRunMode(db) });
       const invoke = (name, input, id = MANAGER) => {
-        const tool = [...engine.tools, ...tools.tools].find(candidate => candidate.name === `session_link_${name}`);
+        const tool = [...engine.tools, ...tools.tools].find(candidate => candidate.name === `opencrew_${name}`);
         return tool.execute(input, { sessionID: id, agent: 'test', messageID: 'msg_ctrl', id: `call_${++caseCounter}` });
       };
       await invoke('run_start', { idempotency_key: `control-${tag}`, brief: BRIEF,
@@ -181,7 +181,7 @@ async function caseFixture({ mode = 'active', prepareRun = true, boundaries = nu
   }));
 
   // Completed production work root (engine owner's committed shapes).
-  const workRoot = join(config, '.session-crew-supervision-production');
+  const workRoot = join(config, '.opencrew-supervision-production');
   fs.mkdirSync(workRoot, { recursive: true });
   const fingerprint = useDb(mailbox, fingerprintMailbox);
   const intent = {
@@ -211,7 +211,7 @@ async function caseFixture({ mode = 'active', prepareRun = true, boundaries = nu
     admitMail() { throw new Error('the read-only test adapter never writes mail'); },
     initialize: false }).runAdapter;
   return { root, home, project, config, pkg, dir, mailbox, workRoot,
-    lock: join(config, '.session-crew-activation', 'installer.lock'),
+    lock: join(config, '.opencrew-activation', 'installer.lock'),
     planId, runID, adapterFor, sessionInfo, env, control,
     snap: () => useDb(mailbox, fingerprintMailbox) };
 }
@@ -257,7 +257,7 @@ check('usage and the exact CLI argument surface are enforced before any state is
     });
   }
   await assert.rejects(control(['status'], { platform: 'linux' }), /standard local Windows OpenCode profile/);
-  await assert.rejects(control(['status'], { env: { USERPROFILE: home, SESSION_LINK_DATA_DIR: base } }), /non-default/);
+  await assert.rejects(control(['status'], { env: { USERPROFILE: home, OPENCREW_DATA_DIR: base } }), /non-default/);
   await assert.rejects(control(['status'], { env: { USERPROFILE: home, XDG_CONFIG_HOME: base } }), /non-default/);
   await assert.rejects(control(['status'], { env: { USERPROFILE: join(base, 'elsewhere') } }), /standard local Windows OpenCode profile/);
   await assert.rejects(control(['status'], { bogusDependency: 1 }), /runSupervisionControl accepts only/);
@@ -268,8 +268,8 @@ check('the old 0.4 operator is delegated unchanged and grant work is refused the
   const home = join(root, 'home');
   fs.mkdirSync(home, { recursive: true });
   const config = join(home, '.config', 'opencode');
-  const pkg = join(config, 'plugins', 'opencode-session-link');
-  const dir = join(home, '.local', 'share', 'opencode', 'session-link');
+  const pkg = join(config, 'plugins', 'opencrew');
+  const dir = join(home, '.local', 'share', 'opencode', 'opencrew');
   fs.mkdirSync(pkg, { recursive: true });
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(seed, join(dir, 'mailbox.db'));
@@ -286,7 +286,7 @@ check('the old 0.4 operator is delegated unchanged and grant work is refused the
   assert.equal(status.action, 'status');
   assert.equal(status.mode, 'paused');
   assert.equal(status.changed, false);
-  assert.equal(status.scope, 'all Session Crew runs in this mailbox');
+  assert.equal(status.scope, 'all OpenCrew runs in this mailbox');
   assert.deepEqual({ ...status }, { ...direct });
   const confirmCalls = [];
   const resumed = await runSupervisionControl(['resume'], { ...deps, confirm: async (action, observed) => {
@@ -385,7 +385,7 @@ check('draft prepares a canonical unsigned grant from trusted native scope only'
     { confirm: async () => assert.fail('Draft never asks for approval.') });
   const payload = draftPayloadOf(out);
   assert.equal(payload.version, 1);
-  assert.equal(payload.purpose, 'session-crew/fixed-review-v1');
+  assert.equal(payload.purpose, 'opencrew/fixed-review-v1');
   assert.equal(payload.manager, MANAGER);
   assert.equal(payload.runID, f.runID);
   assert.equal(payload.epoch, status.epoch);
@@ -546,7 +546,7 @@ check('the real CLI is bounded and refuses piped confirmations and alternate pat
   const denied = cli(['resume'], { input: 'RESUME\n' });
   assert.equal(denied.status, 1);
   assert.match(denied.stderr, /interactive local terminal/);
-  const path = cli(['status'], { env: { ...f.env, SESSION_LINK_DATA_DIR: f.dir } });
+  const path = cli(['status'], { env: { ...f.env, OPENCREW_DATA_DIR: f.dir } });
   assert.equal(path.status, 1);
   assert.match(path.stderr, /non-default/);
   const usage = cli(['publish', '--grant', 'relative.json']);

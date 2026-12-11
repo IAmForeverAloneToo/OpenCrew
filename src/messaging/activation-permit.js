@@ -1,4 +1,4 @@
-// Shared activation permit reader for the Session Crew 0.4 activation lane.
+// Shared activation permit reader for the OpenCrew 0.4 activation lane.
 //
 // The permit is the last artifact a guarded installer publishes: a tiny plain
 // JSON file that binds one exact package (by manifest SHA-256) to one exact
@@ -13,7 +13,7 @@
 // The supported shape is:
 //   { "version": 1,
 //     "planId": "<installer plan identifier>",
-//     "packageSha256": "<sha256 of session-crew-manifest.json bytes>",
+//     "packageSha256": "<sha256 of opencrew-manifest.json bytes>",
 //     "mailboxIdentity": { "dev": "<decimal>", "ino": "<decimal>" } }
 // No additional or missing fields; `version` is the number 1.
 import { lstatSync, readFileSync } from 'node:fs';
@@ -80,7 +80,7 @@ function sameKeys(object, expected) {
  *   (for the activation runtime this is always the canonical default mailbox
  *   directory, never an alternative data env).
  * @param {string} options.packageSha256 SHA-256 (lowercase hex) the permit must
- *   pin: the SHA-256 of the running package's session-crew-manifest.json
+ *   pin: the SHA-256 of the running package's opencrew-manifest.json
  *   bytes. A permit naming any other package is refused.
  * @returns {Readonly<{version:number,planId:string,packageSha256:string,
  *   mailboxIdentity:Readonly<{dev:string,ino:string}>}>} validated permit

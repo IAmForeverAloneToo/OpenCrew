@@ -127,7 +127,7 @@ function standardSessions() {
 }
 
 async function dispatch(c, to = ['ses_worker_a'], text = 'synthetic request', extra = {}) {
-  return c.run('session_link_dispatch', { to, text, ...extra });
+  return c.run('opencrew_dispatch', { to, text, ...extra });
 }
 
 function cursorOf(content) {
@@ -139,7 +139,7 @@ test('dispatch creates one distinct request and outbox row per exact recipient, 
   const result = await dispatch(c, ['ses_worker_a', 'ses_worker_b']);
   assert.match(String(result.content), /Dispatch dsp_/);
   assert.match(String(result.content), /2 recipient\(s\)/);
-  assert.match(String(result.content), /session_link_collect/);
+  assert.match(String(result.content), /opencrew_collect/);
 
   const items = c.items();
   assert.equal(items.length, 2);
@@ -157,7 +157,7 @@ test('dispatch creates one distinct request and outbox row per exact recipient, 
     const row = mail.find(entry => entry.id === item.mail_id);
     assert.ok(row, 'each request links its legacy mail row');
     assert.match(row.text, new RegExp(item.request_id));
-    assert.match(row.text, /session_link_answer/);
+    assert.match(row.text, /opencrew_answer/);
     assert.match(row.text, /"part": 1/);
   }
   assert.deepEqual(c.calls.events.map(event => event[0]), ['insert', 'insert', 'admit', 'admit']);
@@ -197,10 +197,10 @@ test('dispatch rejects malformed input before any effect', async t => {
     [{ to: ['ses_worker_a'], text: 'x', manager: 'ses_worker_a' }, /unsupported input field/i],
   ];
   for (const [input, pattern] of cases) {
-    const result = await c.run('session_link_dispatch', input);
+    const result = await c.run('opencrew_dispatch', input);
     assert.match(String(result.content), pattern, JSON.stringify(input).slice(0, 80));
   }
-  const identity = await c.run('session_link_dispatch', { to: ['ses_worker_a'], text: 'x' }, { call: { agent: 'general' } });
+  const identity = await c.run('opencrew_dispatch', { to: ['ses_worker_a'], text: 'x' }, { call: { agent: 'general' } });
   assert.match(String(identity.content), /no authenticated session identity/i);
   assert.deepEqual(c.snapshot(), before);
 });
@@ -233,25 +233,25 @@ test('an idempotency-key retry returns the prior dispatch and conflicting payloa
   assert.match(String(conflict.content), /different|conflict/i);
   assert.deepEqual(c.snapshot(), before);
 
-  await c.run('session_link_dispatch', { to: ['ses_worker_b'], text: 'first body', idempotency_key: 'key-1' }, { sessionID: 'ses_other' });
+  await c.run('opencrew_dispatch', { to: ['ses_worker_b'], text: 'first body', idempotency_key: 'key-1' }, { sessionID: 'ses_other' });
   assert.equal(c.count('request_dispatches'), 2, 'idempotency keys are scoped to the sending session');
 });
 
 test('same-call dedup is scoped by session, messageID and id, never a bare id', async t => {
   const c = makeCase(t, { sessions: standardSessions(), label: 'dispatch-callkey' });
   const fixed = { sessionID: 'ses_manager', agent: 'general', messageID: 'msg-fixed', id: 'call-fixed' };
-  await c.run('session_link_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { ...fixed } });
-  const duplicate = await c.run('session_link_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { ...fixed } });
+  await c.run('opencrew_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { ...fixed } });
+  const duplicate = await c.run('opencrew_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { ...fixed } });
   assert.match(String(duplicate.content), /duplicate/i);
   assert.equal(c.count('request_dispatches'), 1);
 
-  await c.run('session_link_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { ...fixed, messageID: 'msg-other' } });
+  await c.run('opencrew_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { ...fixed, messageID: 'msg-other' } });
   assert.equal(c.count('request_dispatches'), 2, 'same id with another messageID is not the same call');
-  await c.run('session_link_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { ...fixed, id: 'call-other' } });
+  await c.run('opencrew_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { ...fixed, id: 'call-other' } });
   assert.equal(c.count('request_dispatches'), 3, 'same messageID with another id is not the same call');
 
-  await c.run('session_link_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { sessionID: 'ses_manager', agent: 'general' } });
-  await c.run('session_link_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { sessionID: 'ses_manager', agent: 'general' } });
+  await c.run('opencrew_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { sessionID: 'ses_manager', agent: 'general' } });
+  await c.run('opencrew_dispatch', { to: ['ses_worker_a'], text: 'body' }, { call: { sessionID: 'ses_manager', agent: 'general' } });
   assert.equal(c.count('request_dispatches'), 5, 'no correlation fields means no same-call dedup');
 });
 
@@ -337,12 +337,12 @@ test('only the recorded recipient can answer a request', async t => {
   const before = c.snapshot();
 
   for (const sessionID of ['ses_manager', 'ses_other']) {
-    const result = await c.run('session_link_answer', { request_id: requestID, text: 'not mine' }, { sessionID });
+    const result = await c.run('opencrew_answer', { request_id: requestID, text: 'not mine' }, { sessionID });
     assert.match(String(result.content), new RegExp(`request ${requestID} not found for this session`));
   }
   assert.deepEqual(c.snapshot(), before);
 
-  const accepted = await c.run('session_link_answer', { request_id: requestID, text: 'mine' }, { sessionID: 'ses_worker_a' });
+  const accepted = await c.run('opencrew_answer', { request_id: requestID, text: 'mine' }, { sessionID: 'ses_worker_a' });
   assert.match(String(accepted.content), /part 1\/1 accepted/);
   assert.equal(c.count('request_parts'), 1);
 });
@@ -352,16 +352,16 @@ test('one answer defaults to part 1 of 1, identical retries are idempotent and d
   await dispatch(c, ['ses_worker_a']);
   const requestID = c.items()[0].request_id;
 
-  const first = await c.run('session_link_answer', { request_id: requestID, text: 'final answer' }, { sessionID: 'ses_worker_a' });
+  const first = await c.run('opencrew_answer', { request_id: requestID, text: 'final answer' }, { sessionID: 'ses_worker_a' });
   assert.match(String(first.content), /response complete/);
   assert.equal(c.items()[0].answer_state, 'complete');
   assert.equal(Number(c.items()[0].answer_total), 1);
 
-  const duplicate = await c.run('session_link_answer', { request_id: requestID, text: 'final answer' }, { sessionID: 'ses_worker_a' });
+  const duplicate = await c.run('opencrew_answer', { request_id: requestID, text: 'final answer' }, { sessionID: 'ses_worker_a' });
   assert.match(String(duplicate.content), /already accepted/i);
   assert.equal(c.count('request_parts'), 1);
 
-  const conflict = await c.run('session_link_answer', { request_id: requestID, text: 'different answer' }, { sessionID: 'ses_worker_a' });
+  const conflict = await c.run('opencrew_answer', { request_id: requestID, text: 'different answer' }, { sessionID: 'ses_worker_a' });
   assert.match(String(conflict.content), /different content|immutable/i);
   assert.equal(c.count('request_parts'), 1);
 });
@@ -371,21 +371,21 @@ test('multipart answers keep an immutable total, store by index and reject contr
   await dispatch(c, ['ses_worker_a']);
   const requestID = c.items()[0].request_id;
 
-  const part2 = await c.run('session_link_answer', { request_id: requestID, text: 'second', part: 2, total: 3 }, { sessionID: 'ses_worker_a' });
+  const part2 = await c.run('opencrew_answer', { request_id: requestID, text: 'second', part: 2, total: 3 }, { sessionID: 'ses_worker_a' });
   assert.match(String(part2.content), /response partial/);
   assert.equal(c.items()[0].answer_state, 'partial');
 
-  const part1 = await c.run('session_link_answer', { request_id: requestID, text: 'first', part: 1, total: 3 }, { sessionID: 'ses_worker_a' });
+  const part1 = await c.run('opencrew_answer', { request_id: requestID, text: 'first', part: 1, total: 3 }, { sessionID: 'ses_worker_a' });
   assert.match(String(part1.content), /parts 2\/3/);
-  const duplicate = await c.run('session_link_answer', { request_id: requestID, text: 'second', part: 2, total: 3 }, { sessionID: 'ses_worker_a' });
+  const duplicate = await c.run('opencrew_answer', { request_id: requestID, text: 'second', part: 2, total: 3 }, { sessionID: 'ses_worker_a' });
   assert.match(String(duplicate.content), /already accepted/i);
 
-  const wrongTotal = await c.run('session_link_answer', { request_id: requestID, text: 'second', part: 2, total: 4 }, { sessionID: 'ses_worker_a' });
+  const wrongTotal = await c.run('opencrew_answer', { request_id: requestID, text: 'second', part: 2, total: 4 }, { sessionID: 'ses_worker_a' });
   assert.match(String(wrongTotal.content), /total is immutable/i);
-  const wrongPart = await c.run('session_link_answer', { request_id: requestID, text: 'fourth', part: 4, total: 3 }, { sessionID: 'ses_worker_a' });
+  const wrongPart = await c.run('opencrew_answer', { request_id: requestID, text: 'fourth', part: 4, total: 3 }, { sessionID: 'ses_worker_a' });
   assert.match(String(wrongPart.content), /outside 1\.\.3|total is immutable/i);
 
-  const part3 = await c.run('session_link_answer', { request_id: requestID, text: 'third', part: 3, total: 3 }, { sessionID: 'ses_worker_a' });
+  const part3 = await c.run('opencrew_answer', { request_id: requestID, text: 'third', part: 3, total: 3 }, { sessionID: 'ses_worker_a' });
   assert.match(String(part3.content), /response complete/);
   const parts = c.parts();
   assert.deepEqual(parts.map(row => Number(row.part)), [1, 2, 3]);
@@ -405,7 +405,7 @@ test('answer rejects malformed fields, unknown IDs and out-of-range parts before
     [{ request_id: requestID, text: 'x', total: REQUEST_LIMITS.partsPerAnswer + 1 }, /1 to/i],
     [{ request_id: requestID, text: 'x', manager: 'ses_worker_a' }, /unsupported input field/i],
   ]) {
-    const result = await c.run('session_link_answer', input, { sessionID: 'ses_worker_a' });
+    const result = await c.run('opencrew_answer', input, { sessionID: 'ses_worker_a' });
     assert.match(String(result.content), pattern, JSON.stringify(input));
   }
   assert.deepEqual(c.snapshot(), before);
@@ -416,14 +416,14 @@ test('collect is sender-only, pure read, and never resends or admits', async t =
   await dispatch(c, ['ses_worker_a']);
   const dispatchID = c.dispatchRows()[0].dispatch_id;
   const requestID = c.items()[0].request_id;
-  await c.run('session_link_answer', { request_id: requestID, text: 'result' }, { sessionID: 'ses_worker_a' });
+  await c.run('opencrew_answer', { request_id: requestID, text: 'result' }, { sessionID: 'ses_worker_a' });
   const before = c.snapshot();
 
   for (const sessionID of ['ses_worker_a', 'ses_other']) {
-    const result = await c.run('session_link_collect', { dispatch_id: dispatchID }, { sessionID });
+    const result = await c.run('opencrew_collect', { dispatch_id: dispatchID }, { sessionID });
     assert.match(String(result.content), new RegExp(`dispatch ${dispatchID} not found for this session`));
   }
-  const sender = await c.run('session_link_collect', { dispatch_id: dispatchID });
+  const sender = await c.run('opencrew_collect', { dispatch_id: dispatchID });
   assert.match(String(sender.content), /response complete/);
   assert.match(String(sender.content), /result/);
   assert.deepEqual(c.snapshot(), before, 'collect must not insert mail, admit, or write any result row');
@@ -446,10 +446,10 @@ test('collect separates awaiting, partial, complete and admission states', async
   });
   await dispatch(c, ['ses_worker_a', 'ses_worker_b', 'ses_other']);
   const [first, second, third] = c.items();
-  await c.run('session_link_answer', { request_id: first.request_id, text: 'done' }, { sessionID: first.to_session });
-  await c.run('session_link_answer', { request_id: second.request_id, text: 'one of two', part: 1, total: 2 }, { sessionID: second.to_session });
+  await c.run('opencrew_answer', { request_id: first.request_id, text: 'done' }, { sessionID: first.to_session });
+  await c.run('opencrew_answer', { request_id: second.request_id, text: 'one of two', part: 1, total: 2 }, { sessionID: second.to_session });
 
-  const result = await c.run('session_link_collect', { dispatch_id: c.dispatchRows()[0].dispatch_id });
+  const result = await c.run('opencrew_collect', { dispatch_id: c.dispatchRows()[0].dispatch_id });
   const text = String(result.content);
   assert.match(text, /answers incomplete/);
   assert.match(text, /request .* \| to ses_worker_a \| admission failed \| response complete \| parts 1\/1 \| admission error: native refused/);
@@ -463,14 +463,14 @@ test('collect paginates answer parts with an opaque cursor, stable order and no 
   const c = makeCase(t, { sessions: standardSessions(), label: 'collect-pages' });
   await dispatch(c, ['ses_worker_a', 'ses_worker_b', 'ses_other']);
   for (const item of c.items()) {
-    await c.run('session_link_answer', { request_id: item.request_id, text: `${item.to_session}-1`, part: 1, total: 2 }, { sessionID: item.to_session });
-    await c.run('session_link_answer', { request_id: item.request_id, text: `${item.to_session}-2`, part: 2, total: 2 }, { sessionID: item.to_session });
+    await c.run('opencrew_answer', { request_id: item.request_id, text: `${item.to_session}-1`, part: 1, total: 2 }, { sessionID: item.to_session });
+    await c.run('opencrew_answer', { request_id: item.request_id, text: `${item.to_session}-2`, part: 2, total: 2 }, { sessionID: item.to_session });
   }
   const dispatchID = c.dispatchRows()[0].dispatch_id;
   const seen = [];
   let cursor;
   for (let guard = 0; guard < 10; guard++) {
-    const result = await c.run('session_link_collect', { dispatch_id: dispatchID, limit: 2, ...(cursor ? { cursor } : {}) });
+    const result = await c.run('opencrew_collect', { dispatch_id: dispatchID, limit: 2, ...(cursor ? { cursor } : {}) });
     seen.push(String(result.content));
     cursor = cursorOf(result.content);
     if (!cursor) break;
@@ -490,22 +490,22 @@ test('a late part before the cursor requires a fresh read rather than silently s
   await dispatch(c, ['ses_worker_a', 'ses_worker_b']);
   const [first, second] = c.items();
   const dispatch_id = c.dispatchRows()[0].dispatch_id;
-  const answer = (item, input) => c.run('session_link_answer', { request_id: item.request_id, ...input }, { sessionID: item.to_session });
+  const answer = (item, input) => c.run('opencrew_answer', { request_id: item.request_id, ...input }, { sessionID: item.to_session });
   await answer(first, { text: 'FIRST_TWO', part: 2, total: 2 });
   await answer(second, { text: 'SECOND_ONE' });
-  const initial = await c.run('session_link_collect', { dispatch_id, limit: 1 });
+  const initial = await c.run('opencrew_collect', { dispatch_id, limit: 1 });
   const cursor = cursorOf(initial.content);
   assert.match(cursor, /^[A-Za-z0-9_-]{28}$/);
   assert.match(initial.content, /FIRST_TWO/);
   await answer(first, { text: 'FIRST_ONE', part: 1, total: 2 });
 
-  const stale = await c.run('session_link_collect', { dispatch_id, limit: 1, cursor });
+  const stale = await c.run('opencrew_collect', { dispatch_id, limit: 1, cursor });
   assert.match(stale.content, /answers changed.*without a cursor/i);
   assert(!stale.content.includes('SECOND_ONE'), 'a stale cursor does not silently return a later page');
-  const refreshed = await c.run('session_link_collect', { dispatch_id });
+  const refreshed = await c.run('opencrew_collect', { dispatch_id });
   assert.match(refreshed.content, /FIRST_ONE[\s\S]*FIRST_TWO[\s\S]*SECOND_ONE/);
   const legacy = Buffer.from(JSON.stringify({ v: 1, d: dispatch_id, position: 0, part: 2 })).toString('base64url');
-  assert.match((await c.run('session_link_collect', { dispatch_id, cursor: legacy })).content, /earlier version.*without a cursor/i);
+  assert.match((await c.run('opencrew_collect', { dispatch_id, cursor: legacy })).content, /earlier version.*without a cursor/i);
   const requestAdmits = c.calls.admit.filter(row => !row.id.startsWith('sl_done_'));
   assert.equal(requestAdmits.length, 2, 'collection never caused a resend');
   assert.equal(c.calls.admit.length - requestAdmits.length, 1, 'the settled dispatch woke its sender once');
@@ -516,7 +516,7 @@ test('the dispatcher is woken once, with the answers inline, when the last reque
   await dispatch(c, ['ses_worker_a', 'ses_worker_b']);
   const [first, second] = c.items();
   const dispatch_id = c.dispatchRows()[0].dispatch_id;
-  const answer = (item, input) => c.run('session_link_answer', { request_id: item.request_id, ...input }, { sessionID: item.to_session });
+  const answer = (item, input) => c.run('opencrew_answer', { request_id: item.request_id, ...input }, { sessionID: item.to_session });
   const notices = () => c.calls.admit.filter(row => row.id.startsWith('sl_done_'));
 
   await answer(first, { text: 'ANSWER_A' });
@@ -530,7 +530,7 @@ test('the dispatcher is woken once, with the answers inline, when the last reque
   const [notice] = notices();
   assert.equal(notice.to_session, 'ses_manager');
   assert.equal(notice.kind, 'send');
-  assert.match(notice.text, new RegExp(`^\\[session-link\\] Dispatch ${dispatch_id} is settled: 2/2`));
+  assert.match(notice.text, new RegExp(`^\\[opencrew\\] Dispatch ${dispatch_id} is settled: 2/2`));
   assert.match(notice.text, /ANSWER_A[\s\S]*B_PART_ONE[\s\S]*B_PART_TWO/);
   const mail = c.db.prepare(`SELECT * FROM mail WHERE id=?`).get(notice.id);
   assert.equal(mail.status, 'delivered');
@@ -550,12 +550,12 @@ test('a settled dispatch with long answers points to collect, and a failed admis
   const [first, second] = c.items();
   assert.equal(second.admission_state, 'failed');
   const long = 'x'.repeat(9_000);
-  await c.run('session_link_answer', { request_id: first.request_id, text: long }, { sessionID: 'ses_worker_a' });
+  await c.run('opencrew_answer', { request_id: first.request_id, text: long }, { sessionID: 'ses_worker_a' });
   const notices = c.calls.admit.filter(row => row.id.startsWith('sl_done_'));
   assert.equal(notices.length, 1);
   assert.match(notices[0].text, /1\/2 request\(s\) answered/);
   assert.match(notices[0].text, new RegExp(`${second.request_id} to ses_worker_b could not be admitted`));
-  assert.match(notices[0].text, /too long to inline[\s\S]*session_link_collect/);
+  assert.match(notices[0].text, /too long to inline[\s\S]*opencrew_collect/);
   assert(!notices[0].text.includes(long));
 });
 
@@ -567,7 +567,7 @@ test('collection sees one snapshot when another connection appends an answer mid
   const request_id = c.items()[0].request_id;
   const writer = new DatabaseSync(join(c.root, 'mailbox.db'));
   const { tools } = createRequestTools({ db: writer, getSessionInfo() {}, insertMail() {}, admitMail() {} });
-  const answer = tools.find(tool => tool.name === 'session_link_answer');
+  const answer = tools.find(tool => tool.name === 'opencrew_answer');
   const prepare = c.db.prepare.bind(c.db);
   let append;
   c.db.prepare = sql => {
@@ -577,12 +577,12 @@ test('collection sees one snapshot when another connection appends an answer mid
     return prepare(sql);
   };
   try {
-    const result = await c.run('session_link_collect', { dispatch_id });
+    const result = await c.run('opencrew_collect', { dispatch_id });
     assert(append);
     assert.match((await append).content, /part 1\/1 accepted/);
     assert.match(result.content, /response awaiting \| parts 0\/\?/);
     assert(!result.content.includes('appended during read'));
-    assert.match((await c.run('session_link_collect', { dispatch_id })).content, /answers complete[\s\S]*appended during read/);
+    assert.match((await c.run('opencrew_collect', { dispatch_id })).content, /answers complete[\s\S]*appended during read/);
   } finally { c.db.prepare = prepare; writer.close(); }
 });
 
@@ -593,16 +593,16 @@ test('collect bounds the page by characters and continues with a cursor instead 
   const size = 15_000;
   for (let part = 1; part <= 3; part++) {
     const text = String(part).repeat(size);
-    await c.run('session_link_answer', { request_id: requestID, text, part, total: 3 }, { sessionID: 'ses_worker_a' });
+    await c.run('opencrew_answer', { request_id: requestID, text, part, total: 3 }, { sessionID: 'ses_worker_a' });
   }
   const dispatchID = c.dispatchRows()[0].dispatch_id;
-  const first = await c.run('session_link_collect', { dispatch_id: dispatchID, limit: 50 });
+  const first = await c.run('opencrew_collect', { dispatch_id: dispatchID, limit: 50 });
   assert.match(String(first.content), /part 1\/3/);
   assert.match(String(first.content), /part 2\/3/);
   assert.doesNotMatch(String(first.content), /part 3\/3/);
   const cursor = cursorOf(first.content);
   assert.ok(cursor, 'the char budget must expose a continuation cursor');
-  const second = await c.run('session_link_collect', { dispatch_id: dispatchID, limit: 50, cursor });
+  const second = await c.run('opencrew_collect', { dispatch_id: dispatchID, limit: 50, cursor });
   assert.match(String(second.content), /part 3\/3/);
   assert.equal(cursorOf(second.content), undefined);
 });
@@ -612,15 +612,15 @@ test('a late multipart part stays attached to its original request and moves it 
   await dispatch(c, ['ses_worker_a']);
   const item = c.items()[0];
   const dispatchID = c.dispatchRows()[0].dispatch_id;
-  await c.run('session_link_answer', { request_id: item.request_id, text: 'early', part: 1, total: 2 }, { sessionID: item.to_session });
+  await c.run('opencrew_answer', { request_id: item.request_id, text: 'early', part: 1, total: 2 }, { sessionID: item.to_session });
 
-  const partial = await c.run('session_link_collect', { dispatch_id: dispatchID });
+  const partial = await c.run('opencrew_collect', { dispatch_id: dispatchID });
   assert.match(String(partial.content), /answers incomplete/);
   assert.match(String(partial.content), /response partial/);
   assert.match(String(partial.content), /parts 1\/2/);
 
-  await c.run('session_link_answer', { request_id: item.request_id, text: 'late', part: 2, total: 2 }, { sessionID: item.to_session });
-  const complete = await c.run('session_link_collect', { dispatch_id: dispatchID });
+  await c.run('opencrew_answer', { request_id: item.request_id, text: 'late', part: 2, total: 2 }, { sessionID: item.to_session });
+  const complete = await c.run('opencrew_collect', { dispatch_id: dispatchID });
   const text = String(complete.content);
   assert.match(text, /answers complete/);
   assert.match(text, /response complete/);
@@ -636,13 +636,13 @@ test('collect rejects a cursor from another dispatch and malformed limits or cur
   await dispatch(c, ['ses_worker_a'], 'second');
   const secondDispatch = c.dispatchRows()[1].dispatch_id;
   const item = c.items()[0];
-  await c.run('session_link_answer', { request_id: item.request_id, text: 'one', part: 1, total: 2 }, { sessionID: item.to_session });
-  await c.run('session_link_answer', { request_id: item.request_id, text: 'two', part: 2, total: 2 }, { sessionID: item.to_session });
-  const page = await c.run('session_link_collect', { dispatch_id: firstDispatch, limit: 1 });
+  await c.run('opencrew_answer', { request_id: item.request_id, text: 'one', part: 1, total: 2 }, { sessionID: item.to_session });
+  await c.run('opencrew_answer', { request_id: item.request_id, text: 'two', part: 2, total: 2 }, { sessionID: item.to_session });
+  const page = await c.run('opencrew_collect', { dispatch_id: firstDispatch, limit: 1 });
   const cursor = cursorOf(page.content);
   assert.ok(cursor);
 
-  const cross = await c.run('session_link_collect', { dispatch_id: secondDispatch, cursor });
+  const cross = await c.run('opencrew_collect', { dispatch_id: secondDispatch, cursor });
   assert.match(String(cross.content), /invalid cursor/i);
   for (const [input, pattern] of [
     [{ dispatch_id: firstDispatch, limit: 0 }, /limit/i],
@@ -650,7 +650,7 @@ test('collect rejects a cursor from another dispatch and malformed limits or cur
     [{ dispatch_id: firstDispatch, cursor: 'not-a-cursor' }, /invalid cursor/i],
     [{ dispatch_id: firstDispatch, actor: 'ses_manager' }, /unsupported input field/i],
   ]) {
-    const result = await c.run('session_link_collect', input);
+    const result = await c.run('opencrew_collect', input);
     assert.match(String(result.content), pattern, JSON.stringify(input));
   }
 });
@@ -660,16 +660,16 @@ test('terminal results survive legacy mail pruning and repeated collects do not 
   await dispatch(c, ['ses_worker_a']);
   const requestID = c.items()[0].request_id;
   const dispatchID = c.dispatchRows()[0].dispatch_id;
-  await c.run('session_link_answer', { request_id: requestID, text: 'survives' }, { sessionID: 'ses_worker_a' });
+  await c.run('opencrew_answer', { request_id: requestID, text: 'survives' }, { sessionID: 'ses_worker_a' });
   const before = c.snapshot();
 
   c.db.prepare(`DELETE FROM mail`).run();
   assert.equal(c.count('mail'), 0);
-  const afterPrune = await c.run('session_link_collect', { dispatch_id: dispatchID });
+  const afterPrune = await c.run('opencrew_collect', { dispatch_id: dispatchID });
   assert.match(String(afterPrune.content), /answers complete/);
   assert.match(String(afterPrune.content), /admission admitted/);
   assert.match(String(afterPrune.content), /survives/);
-  const again = await c.run('session_link_collect', { dispatch_id: dispatchID });
+  const again = await c.run('opencrew_collect', { dispatch_id: dispatchID });
   assert.match(String(again.content), /survives/);
   assert.equal(c.calls.insert.length, before.inserts);
   assert.equal(c.calls.admit.length, before.admits);

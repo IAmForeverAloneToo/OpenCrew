@@ -139,7 +139,7 @@ async function harness(t, options = {}) {
   const home = join(root, 'home');
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(join(home, '.local', 'share', 'opencode'), { recursive: true });
-  process.env.SESSION_LINK_DATA_DIR = dataDir;
+  process.env.OPENCREW_DATA_DIR = dataDir;
   process.env.USERPROFILE = home;
   process.env.HOME = home;
   let db = null;
@@ -208,7 +208,7 @@ function assertUnchanged(c, before, label) {
   assert.deepEqual(after, before, `${label} must not create mail or mutate the host`);
 }
 
-const MANAGEMENT = ['session_link_assign', 'session_link_set_model', 'session_link_fire', 'session_link_stop_worker'];
+const MANAGEMENT = ['opencrew_assign', 'opencrew_set_model', 'opencrew_fire', 'opencrew_stop_worker'];
 
 for (const name of MANAGEMENT) {
   test(`${name}: forged manager, owner, actor and parent fields are rejected`, async t => {
@@ -233,10 +233,10 @@ test('management refuses a call with no authenticated host session identity', as
   c.seedWorker({ session_id: 'ses_own', name: 'own-worker', manager: 'ses_manager' });
   const before = c.snapshot();
   const inputs = {
-    session_link_assign: { worker: 'own-worker', text: 'synthetic task' },
-    session_link_set_model: { worker: 'own-worker', model: 'synthetic/sample' },
-    session_link_fire: { worker: 'own-worker' },
-    session_link_stop_worker: { worker: 'own-worker' },
+    opencrew_assign: { worker: 'own-worker', text: 'synthetic task' },
+    opencrew_set_model: { worker: 'own-worker', model: 'synthetic/sample' },
+    opencrew_fire: { worker: 'own-worker' },
+    opencrew_stop_worker: { worker: 'own-worker' },
   };
   for (const name of MANAGEMENT) {
     for (const call of [{ agent: 'general' }, { sessionID: '   ', agent: 'general' }]) {
@@ -251,7 +251,7 @@ test('management refuses a call with no authenticated host session identity', as
 test('assign: the recorded manager queues exactly one task mail for its own worker', async t => {
   const c = await harness(t, { label: 'assign-owner' });
   c.seedWorker({ session_id: 'ses_own', name: 'own-worker', manager: 'ses_manager' });
-  const result = await c.run('session_link_assign', { worker: 'own-worker', text: 'synthetic task body' });
+  const result = await c.run('opencrew_assign', { worker: 'own-worker', text: 'synthetic task body' });
   const text = String(result.content);
   // Tracked assignment receipt only: assignment ID, attempt ID and the exact
   // native admission line. The old untracked "Task accepted" form is gone.
@@ -297,10 +297,10 @@ test('assign/set_model/fire/stop: an unrelated caller is denied with zero native
   c.seedWorker({ session_id: 'ses_own', name: 'own-worker', manager: 'ses_manager', record: info('ses_own', PROJECT_A, { time: { busy: 5, idle: 4 } }) });
   const before = c.snapshot();
   const inputs = {
-    session_link_assign: { worker: 'own-worker', text: 'synthetic unauthorized task' },
-    session_link_set_model: { worker: 'own-worker', model: 'synthetic/sample' },
-    session_link_fire: { worker: 'own-worker' },
-    session_link_stop_worker: { worker: 'own-worker' },
+    opencrew_assign: { worker: 'own-worker', text: 'synthetic unauthorized task' },
+    opencrew_set_model: { worker: 'own-worker', model: 'synthetic/sample' },
+    opencrew_fire: { worker: 'own-worker' },
+    opencrew_stop_worker: { worker: 'own-worker' },
   };
   for (const [name, input] of Object.entries(inputs)) {
     const result = await c.run(name, input, 'ses_outsider');
@@ -330,11 +330,11 @@ test('unknown, ambiguous and foreign worker selectors fail before any mutation',
     ['ses_manager', /not found|no active worker|not managed|denied/i],
     ['retired-one', /not found|no active worker|not managed|denied/i],
   ]) {
-    const result = await c.run('session_link_assign', { worker, text: 'synthetic task' });
+    const result = await c.run('opencrew_assign', { worker, text: 'synthetic task' });
     assert.match(String(result.content), pattern, `selector ${worker}`);
   }
   for (const worker of ['', 42, null, {}]) {
-    const result = await c.run('session_link_assign', { worker, text: 'synthetic task' });
+    const result = await c.run('opencrew_assign', { worker, text: 'synthetic task' });
     assert.match(String(result.content), /"worker" must be a non-empty string/i, `malformed selector ${JSON.stringify(worker)}`);
   }
   assertUnchanged(c, before, 'invalid selectors');
@@ -343,12 +343,12 @@ test('unknown, ambiguous and foreign worker selectors fail before any mutation',
 test('set_model: the owner can switch, and an archived worker is refused', async t => {
   const c = await harness(t, { label: 'model' });
   c.seedWorker({ session_id: 'ses_own', name: 'own-worker', manager: 'ses_manager' });
-  const changed = await c.run('session_link_set_model', { worker: 'own-worker', model: 'synthetic/second#low' });
+  const changed = await c.run('opencrew_set_model', { worker: 'own-worker', model: 'synthetic/second#low' });
   assert.match(String(changed.content), /second#low/);
   assert.deepEqual(c.calls.switchModel, [{ sessionID: 'ses_own', model: { providerID: 'synthetic', id: 'second', variant: 'low' } }]);
   c.seedWorker({ session_id: 'ses_old', name: 'old-worker', manager: 'ses_manager', record: info('ses_old', PROJECT_A, { archived: true }) });
   const before = c.snapshot();
-  const archived = await c.run('session_link_set_model', { worker: 'old-worker', model: 'synthetic/sample' });
+  const archived = await c.run('opencrew_set_model', { worker: 'old-worker', model: 'synthetic/sample' });
   assert.match(String(archived.content), /archived|unavailable/i);
   assert.deepEqual(c.calls.switchModel.length, 1);
   assertUnchanged(c, before, 'archived model change');
@@ -357,7 +357,7 @@ test('set_model: the owner can switch, and an archived worker is refused', async
 test('fire: retires without interrupt, delete or a claim that the session stopped', async t => {
   const c = await harness(t, { label: 'fire' });
   c.seedWorker({ session_id: 'ses_busy', name: 'busy-worker', manager: 'ses_manager', record: info('ses_busy', PROJECT_A, { time: { busy: 5, idle: 4 } }) });
-  const result = await c.run('session_link_fire', { worker: 'busy-worker' });
+  const result = await c.run('opencrew_fire', { worker: 'busy-worker' });
   assert.match(String(result.content), /fired|retired/i);
   assert.match(String(result.content), /transcript|kept|evidence/i);
   assert.doesNotMatch(String(result.content), /interrupt|stopped|terminated/i);
@@ -371,13 +371,13 @@ test('fire: the legacy destructive delete_session flag is refused and deletes no
   const c = await harness(t, { label: 'fire-delete' });
   c.seedWorker({ session_id: 'ses_own', name: 'own-worker', manager: 'ses_manager' });
   const before = c.snapshot();
-  const result = await c.run('session_link_fire', { worker: 'own-worker', delete_session: true });
+  const result = await c.run('opencrew_fire', { worker: 'own-worker', delete_session: true });
   assert.match(String(result.content), /delete|destructive|not supported|only worker|unknown/i);
   assertUnchanged(c, before, 'destructive fire');
   assert.equal(c.workerRow('ses_own').status, 'active');
   assert.deepEqual(c.calls.remove, []);
 
-  const malformed = await c.run('session_link_fire', { worker: 'own-worker', delete_session: 'yes' });
+  const malformed = await c.run('opencrew_fire', { worker: 'own-worker', delete_session: 'yes' });
   assert.match(String(malformed.content), /delete_session.*boolean/i);
   assertUnchanged(c, before, 'malformed delete_session');
   assert.equal(c.workerRow('ses_own').status, 'active');
@@ -386,7 +386,7 @@ test('fire: the legacy destructive delete_session flag is refused and deletes no
 test('stop: interrupts a busy worker, reads back, and reports observed state without settling it', async t => {
   const c = await harness(t, { label: 'stop-busy' });
   c.seedWorker({ session_id: 'ses_busy', name: 'busy-worker', manager: 'ses_manager', record: info('ses_busy', PROJECT_A, { time: { busy: 5, idle: 4 } }) });
-  const result = await c.run('session_link_stop_worker', { worker: 'busy-worker' });
+  const result = await c.run('opencrew_stop_worker', { worker: 'busy-worker' });
   assert.deepEqual(c.calls.interrupt, ['ses_busy']);
   assert.match(String(result.content), /running|busy/i);
   assert.match(String(result.content), /interrupt|requested|observed|not confirmed|still/i);
@@ -400,7 +400,7 @@ test('stop: interrupts a busy worker, reads back, and reports observed state wit
 test('stop: an idle worker is not interrupted and its idle state is reported', async t => {
   const c = await harness(t, { label: 'stop-idle' });
   c.seedWorker({ session_id: 'ses_idle', name: 'idle-worker', manager: 'ses_manager', record: info('ses_idle', PROJECT_A, { time: { busy: 4, idle: 5 } }) });
-  const result = await c.run('session_link_stop_worker', { worker: 'idle-worker' });
+  const result = await c.run('opencrew_stop_worker', { worker: 'idle-worker' });
   assert.deepEqual(c.calls.interrupt, []);
   assert.match(String(result.content), /idle/i);
   assert.doesNotMatch(String(result.content), /interrupted|stopped|terminated/i);
@@ -409,7 +409,7 @@ test('stop: an idle worker is not interrupted and its idle state is reported', a
 test('stop: a missing or unknown worker session is reported honestly and not interrupted', async t => {
   const c = await harness(t, { label: 'stop-gone' });
   c.seedWorker({ session_id: 'ses_gone', name: 'gone-worker', manager: 'ses_manager', record: { ...info('ses_gone', PROJECT_A), gone: true } });
-  const result = await c.run('session_link_stop_worker', { worker: 'gone-worker' });
+  const result = await c.run('opencrew_stop_worker', { worker: 'gone-worker' });
   assert.deepEqual(c.calls.interrupt, []);
   assert.match(String(result.content), /unknown|gone|not found|unavailable/i);
   assert.doesNotMatch(String(result.content), /idle|interrupted/i);
@@ -418,7 +418,7 @@ test('stop: a missing or unknown worker session is reported honestly and not int
 test('stop: an archived worker is not interrupted and is reported archived', async t => {
   const c = await harness(t, { label: 'stop-archived' });
   c.seedWorker({ session_id: 'ses_arch', name: 'archived-worker', manager: 'ses_manager', record: info('ses_arch', PROJECT_A, { archived: true }) });
-  const result = await c.run('session_link_stop_worker', { worker: 'archived-worker' });
+  const result = await c.run('opencrew_stop_worker', { worker: 'archived-worker' });
   assert.deepEqual(c.calls.interrupt, []);
   assert.match(String(result.content), /archived/i);
   assert.doesNotMatch(String(result.content), /interrupted|stop request|terminated/i);
@@ -428,7 +428,7 @@ test('stop: an interrupt failure is reported as attempted with observed state, n
   const c = await harness(t, { label: 'stop-failure' });
   c.seedWorker({ session_id: 'ses_busy', name: 'busy-worker', manager: 'ses_manager', record: info('ses_busy', PROJECT_A, { time: { busy: 5, idle: 4 } }) });
   c.session.interrupt = async () => { throw new Error('SYNTHETIC interrupt failure'); };
-  const result = await c.run('session_link_stop_worker', { worker: 'busy-worker' });
+  const result = await c.run('opencrew_stop_worker', { worker: 'busy-worker' });
   assert.match(String(result.content), /attempted=yes \(request failed: SYNTHETIC interrupt failure\)/);
   assert.match(String(result.content), /observed after=(running|idle|archived|unknown)/);
   assert.doesNotMatch(String(result.content), /settled|stopped successfully|terminated/i);
@@ -447,7 +447,7 @@ test('stop: a worker fired during the native read is rechecked and never interru
     }
     return info;
   };
-  const result = await c.run('session_link_stop_worker', { worker: 'busy-worker' });
+  const result = await c.run('opencrew_stop_worker', { worker: 'busy-worker' });
   assert.match(String(result.content), /no active worker|no longer manages|not managed/i);
   assert.deepEqual(c.calls.interrupt, []);
 });
@@ -458,7 +458,7 @@ test('assign: an archived or vanished worker gets no task mail', async t => {
   c.seedWorker({ session_id: 'ses_gone', name: 'gone-worker', manager: 'ses_manager', record: { ...info('ses_gone', PROJECT_A), gone: true } });
   const before = c.snapshot();
   for (const [worker, pattern] of [['archived-worker', /archived/i], ['gone-worker', /no longer exists|not found|unknown/i]]) {
-    const result = await c.run('session_link_assign', { worker, text: 'synthetic task' });
+    const result = await c.run('opencrew_assign', { worker, text: 'synthetic task' });
     assert.match(String(result.content), pattern, worker);
   }
   assertUnchanged(c, before, 'unavailable assign');
@@ -469,9 +469,9 @@ test('roster: own rows with an unverifiable project are shown as unknown, not dr
   c.seedWorker({ session_id: 'ses_own', name: 'own-worker', manager: 'ses_manager', record: { ...info('ses_own', PROJECT_A), projectID: undefined, location: { directory: PROJECT_A } } });
   const manager = c.state.get('ses_manager');
   c.state.set('ses_manager', { ...manager, projectID: undefined });
-  const result = await c.run('session_link_workers', {});
+  const result = await c.run('opencrew_workers', {});
   assert.match(c.lineFor(result, 'ses_own'), /project: unknown/i);
-  const widened = await c.run('session_link_workers', { mine: false });
+  const widened = await c.run('opencrew_workers', { mine: false });
   assert.match(String(widened.content), /cannot determine this session's project/i);
 });
 
@@ -481,7 +481,7 @@ test('roster: idle, busy, archived and unknown are reported truthfully, not as a
   c.seedWorker({ session_id: 'ses_busy', name: 'busy-worker', manager: 'ses_manager', record: info('ses_busy', PROJECT_A, { time: { busy: 5, idle: 4 } }) });
   c.seedWorker({ session_id: 'ses_arch', name: 'archived-worker', manager: 'ses_manager', record: info('ses_arch', PROJECT_A, { archived: true }) });
   c.seedWorker({ session_id: 'ses_gone', name: 'gone-worker', manager: 'ses_manager', record: { ...info('ses_gone', PROJECT_A), gone: true } });
-  const result = await c.run('session_link_workers', { mine: true });
+  const result = await c.run('opencrew_workers', { mine: true });
   const idle = c.lineFor(result, 'ses_idle');
   const busy = c.lineFor(result, 'ses_busy');
   const archived = c.lineFor(result, 'ses_arch');
@@ -502,32 +502,32 @@ test('roster: default scope is the caller\'s own active workers in the caller\'s
   c.seedWorker({ session_id: 'ses_foreign', name: 'foreign-a', manager: 'ses_other', record: info('ses_foreign', PROJECT_A) });
   c.seedWorker({ session_id: 'ses_fired', name: 'fired-a', manager: 'ses_manager', status: 'fired', record: info('ses_fired', PROJECT_A) });
 
-  const byDefault = await c.run('session_link_workers', {});
+  const byDefault = await c.run('opencrew_workers', {});
   assert.match(c.lineFor(byDefault, 'ses_own_a'), /own-a/);
   assert.equal(c.lineFor(byDefault, 'ses_own_b'), '');
   assert.equal(c.lineFor(byDefault, 'ses_foreign'), '');
   assert.equal(c.lineFor(byDefault, 'ses_fired'), '');
 
-  const mine = await c.run('session_link_workers', { mine: true });
+  const mine = await c.run('opencrew_workers', { mine: true });
   assert.match(c.lineFor(mine, 'ses_own_a'), /own-a/);
   assert.equal(c.lineFor(mine, 'ses_other'), '');
   assert.equal(c.lineFor(mine, 'ses_foreign'), '');
 
-  const all = await c.run('session_link_workers', { mine: true, all: true });
+  const all = await c.run('opencrew_workers', { mine: true, all: true });
   assert.match(c.lineFor(all, 'ses_fired'), /fired/i);
   assert.equal(c.lineFor(all, 'ses_foreign'), '');
 
-  const cross = await c.run('session_link_workers', { mine: true, cross_project: true });
+  const cross = await c.run('opencrew_workers', { mine: true, cross_project: true });
   assert.match(c.lineFor(cross, 'ses_own_a'), /own-a/);
   assert.match(c.lineFor(cross, 'ses_own_b'), /own-b/);
   assert.equal(c.lineFor(cross, 'ses_foreign'), '');
 
-  const sameProjectAll = await c.run('session_link_workers', { mine: false });
+  const sameProjectAll = await c.run('opencrew_workers', { mine: false });
   assert.match(c.lineFor(sameProjectAll, 'ses_own_a'), /own-a/);
   assert.match(c.lineFor(sameProjectAll, 'ses_foreign'), /foreign-a/);
   assert.equal(c.lineFor(sameProjectAll, 'ses_own_b'), '');
 
-  const everyProject = await c.run('session_link_workers', { mine: false, cross_project: true });
+  const everyProject = await c.run('opencrew_workers', { mine: false, cross_project: true });
   assert.match(c.lineFor(everyProject, 'ses_own_b'), /own-b/);
   assert.match(c.lineFor(everyProject, 'ses_foreign'), /foreign-a/);
 });
@@ -545,7 +545,7 @@ test('discovery: same-project by default, cross_project opt-in, self and non-wor
   const h = await harness(t, { label: 'discovery-scope', sessions });
   h.seedWorker({ session_id: 'ses_worker_a', name: 'discovered-worker', manager: 'ses_manager', record: info('ses_worker_a', PROJECT_A, { title: 'hired worker in A' }) });
 
-  const byDefault = await h.run('session_link_list', {}, 'ses_manager');
+  const byDefault = await h.run('opencrew_list', {}, 'ses_manager');
   assert.equal(h.lineFor(byDefault, 'ses_manager'), '');
   assert.match(h.lineFor(byDefault, 'ses_peer_a'), /peer in A/);
   assert.match(h.lineFor(byDefault, 'ses_worker_a'), /hired worker in A/);
@@ -554,15 +554,15 @@ test('discovery: same-project by default, cross_project opt-in, self and non-wor
   assert.equal(h.lineFor(byDefault, 'ses_child_b'), '');
   assert.equal(h.lineFor(byDefault, 'ses_archived'), '');
 
-  const archived = await h.run('session_link_list', { archived: true }, 'ses_manager');
+  const archived = await h.run('opencrew_list', { archived: true }, 'ses_manager');
   assert.match(h.lineFor(archived, 'ses_archived'), /archived peer in A/);
   assert.equal(h.lineFor(archived, 'ses_peer_a'), '');
 
-  const all = await h.run('session_link_list', { all: true }, 'ses_manager');
+  const all = await h.run('opencrew_list', { all: true }, 'ses_manager');
   assert.match(h.lineFor(all, 'ses_child_a'), /unrelated subagent child/);
   assert.equal(h.lineFor(all, 'ses_peer_b'), '');
 
-  const cross = await h.run('session_link_list', { cross_project: true }, 'ses_manager');
+  const cross = await h.run('opencrew_list', { cross_project: true }, 'ses_manager');
   assert.match(h.lineFor(cross, 'ses_peer_b'), /peer in B/);
   assert.equal(h.lineFor(cross, 'ses_manager'), '');
   assert.equal(h.lineFor(cross, 'ses_child_b'), '');
@@ -580,14 +580,14 @@ test('discovery: an active legacy hire with a native parentID stays visible; ord
   h.seedWorker({ session_id: 'ses_legacy', name: 'legacy-hire', manager: 'ses_manager', record: info('ses_legacy', PROJECT_A, { title: 'legacy active hire', parentID: 'ses_old_parent' }) });
   h.seedWorker({ session_id: 'ses_retired', name: 'retired-hire', manager: 'ses_manager', status: 'fired', record: info('ses_retired', PROJECT_A, { title: 'retired legacy hire', parentID: 'ses_old_parent' }) });
 
-  const byDefault = await h.run('session_link_list', {}, 'ses_manager');
+  const byDefault = await h.run('opencrew_list', {}, 'ses_manager');
   assert.equal(h.calls.list[0].parentID, undefined, 'an approved legacy child requires the unfiltered parent scope');
   assert.match(h.lineFor(byDefault, 'ses_legacy'), /legacy active hire/);
   assert.match(h.lineFor(byDefault, 'ses_legacy'), /\[worker\]/);
   assert.equal(h.lineFor(byDefault, 'ses_ordinary_child'), '');
   assert.equal(h.lineFor(byDefault, 'ses_retired'), '');
 
-  const all = await h.run('session_link_list', { all: true }, 'ses_manager');
+  const all = await h.run('opencrew_list', { all: true }, 'ses_manager');
   assert.match(h.lineFor(all, 'ses_ordinary_child'), /ordinary subagent child/);
   assert.match(h.lineFor(all, 'ses_retired'), /retired legacy hire/);
 });
@@ -601,13 +601,13 @@ test('discovery: walks native pages with the opaque cursor and never duplicates 
     info('ses_p4', PROJECT_A, { title: 'page four', time: { updated: 100 } }),
   ];
   const h = await harness(t, { label: 'discovery-pages', sessions, pageSize: 2 });
-  const pages = [await h.run('session_link_list', { limit: 2 }, 'ses_manager')];
+  const pages = [await h.run('opencrew_list', { limit: 2 }, 'ses_manager')];
   assert.equal(h.calls.list[0].cursor, undefined);
   let next = String(pages[0].content).match(/next cursor[:=]\s*([^\s)]+)/i)?.[1];
   assert.ok(next, 'a truncated list must expose the next opaque cursor');
   for (let guard = 0; next && guard < 10; guard++) {
     const before = h.calls.list.at(-1);
-    const page = await h.run('session_link_list', { limit: 2, cursor: next }, 'ses_manager');
+    const page = await h.run('opencrew_list', { limit: 2, cursor: next }, 'ses_manager');
     const sent = h.calls.list.at(-1);
     assert.equal(sent.cursor, next, 'the cursor must be passed back to the native API unchanged');
     assert.notDeepEqual(sent, before, 'a cursor call must not repeat the previous request');
@@ -630,15 +630,15 @@ test('discovery: q is a literal match, not an SQL LIKE pattern', async t => {
     info('ses_underscore_like', PROJECT_A, { title: 'hostxa copy' }),
   ];
   const h = await harness(t, { label: 'discovery-q', sessions });
-  const percent = await h.run('session_link_list', { q: '50%' }, 'ses_manager');
+  const percent = await h.run('opencrew_list', { q: '50%' }, 'ses_manager');
   assert.match(h.lineFor(percent, 'ses_percent'), /Budget 50% cut/);
   assert.equal(h.lineFor(percent, 'ses_like_only'), '');
-  const underscore = await h.run('session_link_list', { q: 'host_a' }, 'ses_manager');
+  const underscore = await h.run('opencrew_list', { q: 'host_a' }, 'ses_manager');
   assert.match(h.lineFor(underscore, 'ses_underscore'), /host_a copy/);
   assert.equal(h.lineFor(underscore, 'ses_underscore_like'), '');
   // The host LIKE prefilter matches both Budget titles, but no title contains
   // the literal "%Budget%", so trusting the host prefilter would wrongly return rows.
-  const none = await h.run('session_link_list', { q: '%Budget%' }, 'ses_manager');
+  const none = await h.run('opencrew_list', { q: '%Budget%' }, 'ses_manager');
   assert.match(String(none.content), /no (other )?sessions|no match/i);
 });
 
@@ -646,7 +646,7 @@ test('roster search handles non-ASCII case without reading nonmatching worker se
   const h = await harness(t, { sessions: [info('ses_manager', PROJECT_A)] });
   h.seedWorker({ session_id: 'ses_unicode', name: 'Équipe-4', manager: 'ses_manager' });
   h.seedWorker({ session_id: 'ses_other', name: 'team-9', manager: 'ses_manager' });
-  const result = await h.run('session_link_workers', { q: 'éQUIPE' });
+  const result = await h.run('opencrew_workers', { q: 'éQUIPE' });
   assert.match(result.content, /ses_unicode/);
   assert(!result.content.includes('ses_other'));
   assert(!h.calls.get.includes('ses_other'));
@@ -660,17 +660,17 @@ test('roster: limit, cursor and literal q apply to the manager roster', async t 
   c.seedWorker({ session_id: 'ses_pct', name: 'roster-50%', manager: 'ses_manager', hired_at: 900, record: info('ses_pct', PROJECT_A) });
   c.seedWorker({ session_id: 'ses_like', name: 'roster-500', manager: 'ses_manager', hired_at: 800, record: info('ses_like', PROJECT_A) });
 
-  const first = await c.run('session_link_workers', { mine: true, limit: 2 });
+  const first = await c.run('opencrew_workers', { mine: true, limit: 2 });
   assert.match(c.lineFor(first, 'ses_r3'), /roster-3/);
   assert.match(c.lineFor(first, 'ses_r2'), /roster-2/);
   assert.equal(c.lineFor(first, 'ses_r1'), '');
   const next = String(first.content).match(/next cursor[:=]\s*([^\s)]+)/i)?.[1];
   assert.ok(next, 'a truncated roster must expose a cursor');
-  const second = await c.run('session_link_workers', { mine: true, limit: 2, cursor: next });
+  const second = await c.run('opencrew_workers', { mine: true, limit: 2, cursor: next });
   assert.match(c.lineFor(second, 'ses_r1'), /roster-1/);
   assert.equal(c.lineFor(second, 'ses_r3'), '');
 
-  const literal = await c.run('session_link_workers', { mine: true, q: '50%' });
+  const literal = await c.run('opencrew_workers', { mine: true, q: '50%' });
   assert.match(c.lineFor(literal, 'ses_pct'), /roster-50%/);
   assert.equal(c.lineFor(literal, 'ses_like'), '');
 });
@@ -679,13 +679,13 @@ test('roster and discovery: out-of-range limits, malformed cursors and unknown f
   const c = await harness(t, { label: 'inputs' });
   c.seedWorker({ session_id: 'ses_own', name: 'own-worker', manager: 'ses_manager' });
   for (const [tool, input, pattern] of [
-    ['session_link_workers', { limit: 0 }, /limit/i],
-    ['session_link_workers', { limit: 101 }, /limit/i],
-    ['session_link_workers', { cursor: 'not-a-real-cursor' }, /cursor/i],
-    ['session_link_list', { limit: 0 }, /limit/i],
-    ['session_link_list', { limit: 101 }, /limit/i],
-    ['session_link_list', { actor: 'ses_manager' }, /unsupported|unknown|field/i],
-    ['session_link_workers', { manager: 'ses_manager' }, /unsupported|unknown|field/i],
+    ['opencrew_workers', { limit: 0 }, /limit/i],
+    ['opencrew_workers', { limit: 101 }, /limit/i],
+    ['opencrew_workers', { cursor: 'not-a-real-cursor' }, /cursor/i],
+    ['opencrew_list', { limit: 0 }, /limit/i],
+    ['opencrew_list', { limit: 101 }, /limit/i],
+    ['opencrew_list', { actor: 'ses_manager' }, /unsupported|unknown|field/i],
+    ['opencrew_workers', { manager: 'ses_manager' }, /unsupported|unknown|field/i],
   ]) {
     const result = await c.run(tool, input);
     assert.match(String(result.content), pattern, `${tool} ${JSON.stringify(input)}`);
@@ -698,7 +698,7 @@ test('discovery: a fully hidden first page continues to a visible row within the
     info('ses_later', PROJECT_A, { title: 'later page peer', time: { updated: 400 } }),
   ];
   const h = await harness(t, { label: 'discovery-hidden-then-visible', sessions, pageSize: 1 });
-  const first = await h.run('session_link_list', {}, 'ses_manager');
+  const first = await h.run('opencrew_list', {}, 'ses_manager');
   assert.equal(h.calls.list.length, 2, 'the self-only page must be walked, not returned as an empty answer');
   assert.match(h.lineFor(first, 'ses_later'), /later page peer/);
   assert.doesNotMatch(String(first.content), /no matching sessions on this page/i);
@@ -717,7 +717,7 @@ test('discovery: an empty native page with a cursor is walked, not returned as e
       return undefined;
     },
   });
-  const first = await h.run('session_link_list', { limit: 5 }, 'ses_manager');
+  const first = await h.run('opencrew_list', { limit: 5 }, 'ses_manager');
   assert.equal(h.calls.list.length, 2, 'the empty page must be followed by its cursor');
   assert.equal(h.calls.list[0].cursor, undefined);
   assert.equal(h.calls.list[1].cursor, 'cursor-empty-next', 'the opaque cursor is forwarded unchanged');
@@ -745,7 +745,7 @@ test('discovery: more than 100 hidden child rows are walked before a visible row
     session_id: 'ses_legacy', name: 'legacy-hire', manager: 'ses_manager', hired_at: 1,
     record: info('ses_legacy', PROJECT_A, { title: 'approved legacy hire', parentID: 'ses_old_parent', time: { updated: 1 } }),
   });
-  const result = await h.run('session_link_list', {}, 'ses_manager');
+  const result = await h.run('opencrew_list', {}, 'ses_manager');
   assert.ok(h.calls.list.length >= 3, 'the scan must advance past the two fully hidden pages');
   assert.match(h.lineFor(result, 'ses_visible'), /visible root/);
   assert.match(h.lineFor(result, 'ses_legacy'), /approved legacy hire/);
@@ -759,13 +759,13 @@ test('discovery: a truly cap-limited scan returns the last cursor as honest cont
   }
   sessions.push(info('ses_visible', PROJECT_A, { title: '50% visible', time: { updated: 1 } }));
   const h = await harness(t, { label: 'discovery-cap-limited', sessions, pageSize: 1 });
-  const first = await h.run('session_link_list', { limit: 1, q: '50%' }, 'ses_manager');
+  const first = await h.run('opencrew_list', { limit: 1, q: '50%' }, 'ses_manager');
   assert.match(String(first.content), /bounded page limit|not exhaustive/i);
   assert.match(String(first.content), /no matching sessions on this page/i);
   assert.doesNotMatch(String(first.content), /no other sessions found/i);
   const next = String(first.content).match(/next cursor[:=]\s*([^\s)]+)/i)?.[1];
   assert.ok(next, 'a cap-limited scan must keep the native continuation cursor');
-  const second = await h.run('session_link_list', { limit: 1, q: '50%', cursor: next }, 'ses_manager');
+  const second = await h.run('opencrew_list', { limit: 1, q: '50%', cursor: next }, 'ses_manager');
   assert.match(h.lineFor(second, 'ses_visible'), /50% visible/);
 });
 
@@ -782,7 +782,7 @@ test('discovery: a repeated cursor fails closed even when the page is full', asy
       }
       : undefined),
   });
-  const result = await h.run('session_link_list', { limit: 2, cursor: 'cursor-loop' }, 'ses_manager');
+  const result = await h.run('opencrew_list', { limit: 2, cursor: 'cursor-loop' }, 'ses_manager');
   assert.match(String(result.content), /repeated cursor|no results were trusted/i);
   assert.doesNotMatch(String(result.content), /ses_loop_/);
 });
@@ -813,7 +813,7 @@ test('discovery: a host page outside the requested scope is rejected, never disp
   ];
   for (const [label, page, pattern] of cases) {
     forged = page;
-    const result = await h.run('session_link_list', {}, 'ses_manager');
+    const result = await h.run('opencrew_list', {}, 'ses_manager');
     assert.match(String(result.content), pattern, label);
     assert.doesNotMatch(String(result.content), /ses_evil_/, `${label} must not display untrusted rows`);
     assert.doesNotMatch(String(result.content), /Sessions available to message/, `${label} must not render a result list`);
@@ -825,9 +825,9 @@ test('discovery: negative controls for unknown sessions and invalid cursors fail
     if (input.cursor === 'expired') throw new Error('SYNTHETIC invalid cursor');
     return undefined;
   } });
-  const invalid = await c.run('session_link_list', { cursor: 'expired' }, 'ses_manager');
+  const invalid = await c.run('opencrew_list', { cursor: 'expired' }, 'ses_manager');
   assert.match(String(invalid.content), /cursor|session list|failed|invalid/i);
   assert.doesNotMatch(String(invalid.content), /ses_/);
-  const none = await c.run('session_link_list', {}, 'ses_manager');
+  const none = await c.run('opencrew_list', {}, 'ses_manager');
   assert.match(String(none.content), /no (other )?sessions/i);
 });

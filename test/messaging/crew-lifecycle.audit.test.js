@@ -27,7 +27,7 @@ function fixture(t) {
     },
   });
   let seq = 0;
-  const invoke = (name, input, sessionID = manager) => tools.find(t => t.name === `session_link_${name}`).execute(input, {
+  const invoke = (name, input, sessionID = manager) => tools.find(t => t.name === `opencrew_${name}`).execute(input, {
     sessionID, messageID: 'msg_synthetic', id: `call_${++seq}`,
   });
   const latest = () => db.prepare('SELECT * FROM assignments ORDER BY rowid DESC LIMIT 1').get();

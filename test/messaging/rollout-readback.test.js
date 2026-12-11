@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { fingerprintMailbox } from '../../scripts/session-crew-mailbox-fingerprint.mjs';
-import { readRolloutDatabase } from '../../scripts/session-crew-rollout-readback.mjs';
+import { fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
+import { readRolloutDatabase } from '../../scripts/opencrew-rollout-readback.mjs';
 
 test('rollout readback leaves transaction ownership with the mailbox fingerprint reader', t => {
   const base = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : join(tmpdir(), 'opencode');

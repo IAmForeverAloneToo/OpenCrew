@@ -1,4 +1,4 @@
-# Session-link delivery hotfix: inflight-v1
+# OpenCrew delivery hotfix: inflight-v1
 
 Deployed on 2026-11-19 to the separately installed plugin. This is a transport
 fix.
@@ -44,8 +44,8 @@ Pinned source references:
   compatibility. They mean **admitted**, not read or finished.
 
 Source policy: `src/messaging/delivery.js`. Integration patch:
-`patches/session-link-inflight-v1.patch`. The installed copy has the helper at
-`~/.config/opencode/plugins/opencode-session-link/dist/delivery.js` beside the
+`patches/opencrew-inflight-v1.patch`. The installed copy has the helper at
+`~/.config/opencode/plugins/opencrew/dist/delivery.js` beside the
 patched `dist/index.js`. Future updates must retain both, or explicitly rebase
 the patch; do not blindly overwrite a changed plugin.
 
@@ -58,7 +58,7 @@ byte-identical to the deployed index. All seven live plugin locations logged
 
 - `npm test`: **227 tests, 226 passed, 0 failed, 1 existing Windows symlink
   privilege skip**. Five new ordinary policy/receipt tests are included.
-- `node scripts/verify-session-link-stage.mjs <trusted-plugin-dist/index.js>`:
+- `node scripts/verify-opencrew-stage.mjs <trusted-plugin-dist/index.js>`:
   **11/11 controlled-host checks** against the actual staged plugin, including
   all 11 tool registrations, real send/assign paths, and simulated response loss
   after admission followed by an idempotent retry. This is not a native-host test.
@@ -79,10 +79,10 @@ directly. Mailbox/native snapshots were taken using SQLite's backup API, not by
 copying a live database file without its WAL.
 
 Local raw verification artifacts:
-- `%LOCALAPPDATA%/Temp/opencode/session-link-delivery-BHIFz5/`:
+- `%LOCALAPPDATA%/Temp/opencode/opencrew-delivery-BHIFz5/`:
   database snapshots, exact API schema, preserved backlog manifests and
   `final-audit.json` (all 17 payload hashes and native-state assertions).
-- `%LOCALAPPDATA%/Temp/opencode/session-link-delivery-stage-nWTBTz/`:
+- `%LOCALAPPDATA%/Temp/opencode/opencrew-delivery-stage-nWTBTz/`:
   all six original installed files, their manifest, and the tested candidate.
 
 ## Remaining boundaries

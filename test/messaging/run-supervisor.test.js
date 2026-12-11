@@ -65,7 +65,7 @@ async function fixture(t) {
     });
     const engine = makeCrewRuns({ db: handle, assignmentAdapter: a.runAdapter, runMode: mode, supervision: true, ...opts });
     const invoke = (name, input, id = manager) => {
-      const tool = [...engine.tools, ...a.tools].find(t => t.name === `session_link_${name}`);
+      const tool = [...engine.tools, ...a.tools].find(t => t.name === `opencrew_${name}`);
       return tool.execute(input, { sessionID: id, agent: 'test', messageID: 'msg_stage', id: `call_${++seq}` });
     };
     return { db: handle, mode, adapter: a.runAdapter, engine, invoke };

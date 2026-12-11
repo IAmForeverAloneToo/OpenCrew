@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { hasExactLocalRegistration, parseActivationArgs, runActivationOperator } from '../../scripts/session-crew-install-v2.mjs';
-import { ACTIVATION_CHECKS, ACTIVATION_HOST_VERSION, ACTIVATION_PROOF_KIND, validateActivationProof } from '../../scripts/session-crew-activation-proof.mjs';
+import { hasExactLocalRegistration, parseActivationArgs, runActivationOperator } from '../../scripts/opencrew-install-v2.mjs';
+import { ACTIVATION_CHECKS, ACTIVATION_HOST_VERSION, ACTIVATION_PROOF_KIND, validateActivationProof } from '../../scripts/opencrew-activation-proof.mjs';
 
 const candidate = path.resolve('synthetic-release'), proofFile = path.resolve('synthetic-proof.json');
 const args = ['--package', candidate, '--proof', proofFile];
@@ -34,7 +34,7 @@ test('activation proof binds the exact ordered checks, package digest and instal
 });
 
 test('local registration verification projects only a boolean and tolerates JSONC comments and trailing commas', () => {
-  const folder = path.resolve('synthetic', 'plugins', 'opencode-session-link');
+  const folder = path.resolve('synthetic', 'plugins', 'opencrew');
   const url = pathToFileURL(folder).href;
   const raw = `{
     // surrounding app config must be left untouched
@@ -44,7 +44,7 @@ test('local registration verification projects only a boolean and tolerates JSON
   assert.equal(hasExactLocalRegistration(raw, folder), true);
   assert.equal(hasExactLocalRegistration(raw, candidate), false);
   for (const config of [
-    { plugin: [url, url] }, { plugin: [url, 'opencode-session-link@latest'] }, { plugin: [url, 'npm:opencode-session-link@latest'] },
+    { plugin: [url, url] }, { plugin: [url, 'opencrew@latest'] }, { plugin: [url, 'npm:opencrew@latest'] },
     { plugin: [url], plugins: [url] }, { plugin: ['other-package'] }, { plugin: url },
   ]) assert.equal(hasExactLocalRegistration(JSON.stringify(config), folder), false);
   assert.equal(hasExactLocalRegistration('{"key":"synthetic-secret-do-not-log",', folder), false);

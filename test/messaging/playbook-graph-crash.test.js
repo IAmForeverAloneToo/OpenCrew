@@ -1,8 +1,8 @@
-// Independent checkpoint-7 fault-injection tests for the Session Crew
+// Independent checkpoint-7 fault-injection tests for the OpenCrew
 // playbook graph run controller's dispatch crash windows.
 //
 // This lane owns only this file and its synthetic child fixture
-// (scripts/session-crew-playbook-graph-crash-fixture.mjs); no existing file
+// (scripts/opencrew-playbook-graph-crash-fixture.mjs); no existing file
 // is modified. Every case uses the REAL graph controller
 // (createPlaybookGraphRuns), the REAL createAssignmentTools runAdapter and
 // the REAL playbook library around one injected trusted synthetic host (fake
@@ -44,9 +44,9 @@ import {
   MANAGER, RUNS_TABLE, TEXT_A, TEXT_B, WORKER_A, WORKER_B,
   WORKER_BINDINGS, crashFixtureBase, createGraphHarness, initializeSyntheticMailbox,
   saveDefaultPlaybooks, seedSyntheticWorkers,
-} from '../../scripts/session-crew-playbook-graph-crash-fixture.mjs';
+} from '../../scripts/opencrew-playbook-graph-crash-fixture.mjs';
 
-const FIXTURE = fileURLToPath(new URL('../../scripts/session-crew-playbook-graph-crash-fixture.mjs', import.meta.url));
+const FIXTURE = fileURLToPath(new URL('../../scripts/opencrew-playbook-graph-crash-fixture.mjs', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const managerCall = Object.freeze({ sessionID: MANAGER });
 const LEDGER_TABLES = Object.freeze(['assignments', 'assignment_attempts', 'assignment_outbox', 'assignment_reports', 'mail']);
@@ -101,9 +101,9 @@ async function harness(t, label) {
       brief: BRIEF,
     }, managerCall),
     report: async (attemptID, text, sessionID) => {
-      await tools.get('session_link_report')
+      await tools.get('opencrew_report')
         .execute({ attempt_id: attemptID, state: 'picked_up' }, call(sessionID));
-      await tools.get('session_link_report')
+      await tools.get('opencrew_report')
         .execute({ attempt_id: attemptID, state: 'submitted', text }, call(sessionID));
     },
     // A clean controller restart: fresh library and controller instances on

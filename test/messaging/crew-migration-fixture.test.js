@@ -1,5 +1,5 @@
-// Cutover-rehearsal tests for the Session Crew 0.4 migration fixture:
-// scripts/session-crew-migration-fixture.mjs.
+// Cutover-rehearsal tests for the OpenCrew 0.4 migration fixture:
+// scripts/opencrew-migration-fixture.mjs.
 //
 // Every fixture is synthetic: unique directories under Temp/opencode, a
 // real 0.3.1 release package rebuilt from the frozen source commit whose own
@@ -25,8 +25,8 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   createMigrationFixture, MigrationFixtureError,
   MIGRATION_DB_NAME, MIGRATION_INTENT_SEAL_NAME, MIGRATION_JOURNAL_NAME, MIGRATION_RETAINED_DIR,
-} from '../../scripts/session-crew-migration-fixture.mjs';
-import { assertMailboxPreserved, fingerprintMailbox } from '../../scripts/session-crew-mailbox-fingerprint.mjs';
+} from '../../scripts/opencrew-migration-fixture.mjs';
+import { assertMailboxPreserved, fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
 
@@ -115,10 +115,10 @@ async function buildLegacySource() {
           if (!step) return;
           const convId = /conversation_id": "([^"]+)"/.exec(String(delivery.text))?.[1];
           if (!convId) throw new Error('fixture envelope lost its conversation id');
-          await call(step.action === 'reply' ? 'session_link_reply' : 'session_link_final',
+          await call(step.action === 'reply' ? 'opencrew_reply' : 'opencrew_final',
             { conversation_id: convId, text: step.text }, WORKER1);
         } else if (kind === 'ask' && delivery.sessionID === WORKER1) {
-          await call('session_link_send',
+          await call('opencrew_send',
             { to: delivery.metadata.fromSession, text: script.ask, reply_to: delivery.metadata.mailId }, WORKER1);
         }
       },
@@ -126,14 +126,14 @@ async function buildLegacySource() {
     tool: { transform(edit) { edit({ add(tool) { tools.set(tool.name, tool); } }); } },
   };
 
-  const priorEnv = process.env.SESSION_LINK_DATA_DIR;
+  const priorEnv = process.env.OPENCREW_DATA_DIR;
   let plugin;
   try {
-    process.env.SESSION_LINK_DATA_DIR = dataDir;
+    process.env.OPENCREW_DATA_DIR = dataDir;
     plugin = await import(pathToFileURL(join(pkg.directory, 'index.js')).href + '?crew-migration-v031');
   } finally {
-    if (priorEnv === undefined) delete process.env.SESSION_LINK_DATA_DIR;
-    else process.env.SESSION_LINK_DATA_DIR = priorEnv;
+    if (priorEnv === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = priorEnv;
   }
   const dispose = await plugin.setup(context);
   const db = new DatabaseSync(dbPath);
@@ -147,33 +147,33 @@ async function buildLegacySource() {
     seedWorker.run(WORKER2, 'migration-flaky', 'flaky fixture worker', 'synthetic role', MANAGER, now - 4000, 'active', null, null);
     seedWorker.run(WORKER3, 'migration-retired', 'retired fixture worker', 'synthetic role', MANAGER, now - 3000, 'fired', null, now - 2000);
 
-    await call('session_link_assign', { worker: WORKER1, text: 'Synthetic migration task for the healthy worker.', idempotency_key: 'fixture-assign-healthy' });
-    await call('session_link_assign', { worker: WORKER2, text: 'Synthetic migration task for the flaky worker.', idempotency_key: 'fixture-assign-flaky' });
+    await call('opencrew_assign', { worker: WORKER1, text: 'Synthetic migration task for the healthy worker.', idempotency_key: 'fixture-assign-healthy' });
+    await call('opencrew_assign', { worker: WORKER2, text: 'Synthetic migration task for the flaky worker.', idempotency_key: 'fixture-assign-flaky' });
     const healthy = db.prepare('SELECT * FROM assignments WHERE worker_session=?').get(WORKER1);
     assert.ok(healthy, 'the healthy assignment must exist');
-    await call('session_link_report', { attempt_id: healthy.current_attempt_id, state: 'picked_up' }, WORKER1);
-    await call('session_link_report', { attempt_id: healthy.current_attempt_id, state: 'submitted', text: 'Synthetic submitted report body.' }, WORKER1);
-    await call('session_link_assignment', { assignment_id: healthy.id, action: 'review', attempt_id: healthy.current_attempt_id, decision: 'changes_requested', text: 'Synthetic review note.' });
-    await call('session_link_assignment', { assignment_id: healthy.id, action: 'close', attempt_id: healthy.current_attempt_id, text: 'Synthetic close note.' });
+    await call('opencrew_report', { attempt_id: healthy.current_attempt_id, state: 'picked_up' }, WORKER1);
+    await call('opencrew_report', { attempt_id: healthy.current_attempt_id, state: 'submitted', text: 'Synthetic submitted report body.' }, WORKER1);
+    await call('opencrew_assignment', { assignment_id: healthy.id, action: 'review', attempt_id: healthy.current_attempt_id, decision: 'changes_requested', text: 'Synthetic review note.' });
+    await call('opencrew_assignment', { assignment_id: healthy.id, action: 'close', attempt_id: healthy.current_attempt_id, text: 'Synthetic close note.' });
 
-    await call('session_link_dispatch', { to: [WORKER1, WORKER2], text: 'Synthetic dispatch request body.', idempotency_key: 'fixture-dispatch' });
+    await call('opencrew_dispatch', { to: [WORKER1, WORKER2], text: 'Synthetic dispatch request body.', idempotency_key: 'fixture-dispatch' });
     const request = db.prepare('SELECT request_id FROM request_items WHERE to_session=?').get(WORKER1);
     assert.ok(request, 'the dispatch must have created a request for the healthy worker');
-    await call('session_link_answer', { request_id: request.request_id, text: 'Synthetic answer part one.', part: 1, total: 2 }, WORKER1);
-    await call('session_link_answer', { request_id: request.request_id, text: 'Synthetic answer part two.', part: 2, total: 2 }, WORKER1);
+    await call('opencrew_answer', { request_id: request.request_id, text: 'Synthetic answer part one.', part: 1, total: 2 }, WORKER1);
+    await call('opencrew_answer', { request_id: request.request_id, text: 'Synthetic answer part two.', part: 2, total: 2 }, WORKER1);
     const dispatchID = db.prepare('SELECT dispatch_id FROM request_dispatches').get().dispatch_id;
-    await call('session_link_collect', { dispatch_id: dispatchID });
+    await call('opencrew_collect', { dispatch_id: dispatchID });
 
-    const asked = await call('session_link_ask', { to: WORKER1, text: 'Synthetic correlated question?' });
+    const asked = await call('opencrew_ask', { to: WORKER1, text: 'Synthetic correlated question?' });
     assert.match(asked.content, /Reply from session/, `the correlated ask answer must be recorded: ${asked.content}`);
 
-    const clarified = await call('session_link_converse', { to: WORKER1, text: 'Synthetic conversation opening turn.' });
+    const clarified = await call('opencrew_converse', { to: WORKER1, text: 'Synthetic conversation opening turn.' });
     assert.match(clarified.content, /Clarification question from session/, `the clarification turn must be recorded: ${clarified.content}`);
     const conv = db.prepare('SELECT * FROM conversations WHERE to_session=?').get(WORKER1);
     assert.ok(conv, 'the conversation with the healthy worker must exist');
-    const answered = await call('session_link_converse', { to: WORKER1, conversation_id: conv.id, text: 'Synthetic manager clarification answer.' });
+    const answered = await call('opencrew_converse', { to: WORKER1, conversation_id: conv.id, text: 'Synthetic manager clarification answer.' });
     assert.match(answered.content, /Final answer from session/, `the final turn must be recorded: ${answered.content}`);
-    const stuck = await call('session_link_converse', { to: WORKER2, text: 'Synthetic undeliverable conversation turn.' });
+    const stuck = await call('opencrew_converse', { to: WORKER2, text: 'Synthetic undeliverable conversation turn.' });
     assert.match(stuck.content, /could not be delivered/, `the flaky conversation must stay queued: ${stuck.content}`);
 
     db.exec('CREATE TABLE migration_marker (id INTEGER PRIMARY KEY, note TEXT NOT NULL)');

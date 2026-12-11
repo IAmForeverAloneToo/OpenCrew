@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolve } from 'node:path';
 import { makeWorkerModelView } from '../../src/messaging/worker-model.js';
-import { projectDesktopDiagnostic } from '../../scripts/session-crew-native-harness.mjs';
+import { projectDesktopDiagnostic } from '../../scripts/opencrew-native-harness.mjs';
 
 const a = resolve('synthetic-project-A');
 const b = resolve('synthetic-project-B');

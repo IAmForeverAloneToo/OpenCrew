@@ -1,9 +1,9 @@
 {
-  "name": "opencode-session-link",
+  "name": "opencrew",
   "version": "0.2.0-dev",
   "private": true,
   "type": "module",
-  "description": "Session Crew: persistent worker sessions, hiring and tracked assignments for OpenCode",
+  "description": "OpenCrew: persistent worker sessions, hiring and tracked assignments for OpenCode",
   "engines": { "node": ">=24.20.0" },
   "scripts": {
     "test": "node scripts/run-tests.mjs",

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { adoptMailboxV1, LEGACY_V1_TABLES } from '../../scripts/session-crew-mailbox-adoption.mjs';
-import { fingerprintMailbox } from '../../scripts/session-crew-mailbox-fingerprint.mjs';
+import { adoptMailboxV1, LEGACY_V1_TABLES } from '../../scripts/opencrew-mailbox-adoption.mjs';
+import { fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
 
 function fixture(t) {
   const db = new DatabaseSync(':memory:');

@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test, { after } from 'node:test';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 import { ACTIVATION_PERMIT_NAME } from '../../src/messaging/activation-permit.js';
 import { SUPERVISION_BASELINE_MANIFEST_SHA256, SUPERVISION_RELEASE_NAME } from '../../src/messaging/supervision-release-guard.js';
 import {
@@ -56,7 +56,7 @@ function fixture(t, prefix) {
   return dir;
 }
 
-const dataDirOf = home => join(home, '.local', 'share', 'opencode', 'session-link');
+const dataDirOf = home => join(home, '.local', 'share', 'opencode', 'opencrew');
 const mailboxOf = home => join(dataDirOf(home), 'mailbox.db');
 
 // Recursive file snapshot: relative path -> content hash (or 'dir').
@@ -123,12 +123,12 @@ function hostContext(projectDir) {
 function snapshotEnv() {
   return {
     profile: process.env.USERPROFILE, home: process.env.HOME, appdata: process.env.APPDATA,
-    local: process.env.LOCALAPPDATA, xdg: process.env.XDG_DATA_HOME, data: process.env.SESSION_LINK_DATA_DIR,
+    local: process.env.LOCALAPPDATA, xdg: process.env.XDG_DATA_HOME, data: process.env.OPENCREW_DATA_DIR,
   };
 }
 
 function restoreEnv(saved) {
-  const names = { profile: 'USERPROFILE', home: 'HOME', appdata: 'APPDATA', local: 'LOCALAPPDATA', xdg: 'XDG_DATA_HOME', data: 'SESSION_LINK_DATA_DIR' };
+  const names = { profile: 'USERPROFILE', home: 'HOME', appdata: 'APPDATA', local: 'LOCALAPPDATA', xdg: 'XDG_DATA_HOME', data: 'OPENCREW_DATA_DIR' };
   for (const key of Object.keys(names)) {
     if (saved[key] === undefined) delete process.env[names[key]]; else process.env[names[key]] = saved[key];
   }
@@ -140,7 +140,7 @@ function restoreEnv(saved) {
 async function withEnv(overrides, fn) {
   const saved = snapshotEnv();
   const prior = {};
-  for (const name of ['USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'SESSION_LINK_DATA_DIR']) {
+  for (const name of ['USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'OPENCREW_DATA_DIR']) {
     prior[name] = process.env[name];
     if (overrides[name] !== undefined) process.env[name] = overrides[name];
   }
@@ -183,8 +183,8 @@ function releaseBuild() {
   if (!releasePackage) {
     mkdirSync(TEMP_BASE, { recursive: true });
     releasePackageBase = mkdtempSync(join(TEMP_BASE, 'supervision-release-package-'));
-    const built = buildSessionCrew(join(releasePackageBase, 'supervision-release-pkg'), { supervisionRelease: true });
-    releasePackage = { ...built, manifestSha256: sha256(readFileSync(join(built.directory, 'session-crew-manifest.json'))) };
+    const built = buildOpenCrew(join(releasePackageBase, 'supervision-release-pkg'), { supervisionRelease: true });
+    releasePackage = { ...built, manifestSha256: sha256(readFileSync(join(built.directory, 'opencrew-manifest.json'))) };
   }
   return releasePackage;
 }
@@ -255,29 +255,29 @@ function recordingSupervisor() {
 
 test('the supervision release build guards: option typing, exclusivity and unchanged old profiles', t => {
   const base = fixture(t, 'supervision-release-guards-');
-  assert.throws(() => buildSessionCrew(join(base, 'a'), { supervisionRelease: 'yes' }), TypeError);
+  assert.throws(() => buildOpenCrew(join(base, 'a'), { supervisionRelease: 'yes' }), TypeError);
   for (const [label, combo] of [
     ['activation', { activation: true }],
     ['coreOnly', { coreOnly: true }],
     ['supervisionStage', { supervisionStage: true }],
     ['supervisionCutover', { supervisionCutover: true }],
   ]) {
-    assert.throws(() => buildSessionCrew(join(base, `x${label}`), { supervisionRelease: true, ...combo }), /exclusive/, label);
+    assert.throws(() => buildOpenCrew(join(base, `x${label}`), { supervisionRelease: true, ...combo }), /exclusive/, label);
   }
   // The already-qualified lanes keep their exact profiles and versions.
-  assert.equal(buildSessionCrew(join(base, 'act'), { activation: true }).manifest.profile, 'activation-release');
-  assert.equal(buildSessionCrew(join(base, 'stage'), { supervisionStage: true }).manifest.profile, 'supervision-stage');
-  assert.equal(buildSessionCrew(join(base, 'cutover'), { supervisionCutover: true }).manifest.profile, 'supervision-cutover-qualification');
-  assert.equal(buildSessionCrew(join(base, 'dev')).manifest.profile, 'release');
-  assert.equal(buildSessionCrew(join(base, 'core'), { coreOnly: true }).manifest.profile, 'core-qualification');
+  assert.equal(buildOpenCrew(join(base, 'act'), { activation: true }).manifest.profile, 'activation-release');
+  assert.equal(buildOpenCrew(join(base, 'stage'), { supervisionStage: true }).manifest.profile, 'supervision-stage');
+  assert.equal(buildOpenCrew(join(base, 'cutover'), { supervisionCutover: true }).manifest.profile, 'supervision-cutover-qualification');
+  assert.equal(buildOpenCrew(join(base, 'dev')).manifest.profile, 'release');
+  assert.equal(buildOpenCrew(join(base, 'core'), { coreOnly: true }).manifest.profile, 'core-qualification');
   // A development source tree is never the supervision release profile.
   assert.equal(readSupervisionReleaseProfile(), null);
 });
 
 test('the supervision release build packages the exact frozen production artifact', t => {
   const base = fixture(t, 'supervision-release-build-');
-  const a = buildSessionCrew(join(base, 'a'), { supervisionRelease: true });
-  const b = buildSessionCrew(join(base, 'b'), { supervisionRelease: true });
+  const a = buildOpenCrew(join(base, 'a'), { supervisionRelease: true });
+  const b = buildOpenCrew(join(base, 'b'), { supervisionRelease: true });
   assert.equal(a.manifest.version, SUPERVISION_RELEASE_VERSION);
   assert.equal(a.manifest.version, '0.5.0');
   assert.equal(a.manifest.profile, SUPERVISION_RELEASE_PROFILE);
@@ -286,10 +286,10 @@ test('the supervision release build packages the exact frozen production artifac
   assert.equal(a.manifest.mailboxSchemaVersion, 2);
   assert.equal(JSON.parse(readFileSync(join(a.directory, 'package.json'), 'utf8')).version, SUPERVISION_RELEASE_VERSION);
   const readme = readFileSync(join(a.directory, 'README.md'), 'utf8');
-  assert.match(readme, /Session Crew 0\.5\.0 supervision release/);
+  assert.match(readme, /OpenCrew 0\.5\.0 supervision release/);
   assert.doesNotMatch(readme, /0\.4 development qualification only/);
   assert.deepEqual(a.manifest, b.manifest);
-  assert.equal(sha256(readFileSync(join(a.directory, 'session-crew-manifest.json'))), sha256(readFileSync(join(b.directory, 'session-crew-manifest.json'))));
+  assert.equal(sha256(readFileSync(join(a.directory, 'opencrew-manifest.json'))), sha256(readFileSync(join(b.directory, 'opencrew-manifest.json'))));
   const paths = a.manifest.files.map(f => f.path);
   // Exactly the frozen nested production supervisor catalog, nothing else.
   assert.deepEqual(paths.filter(p => p.startsWith('dist/supervision/')).sort(), [...NESTED_PRODUCTION_MODULES].sort());
@@ -308,21 +308,21 @@ test('the supervision release build packages the exact frozen production artifac
     assert(paths.includes(dep), dep);
   }
   assert(paths.includes('gui-experimental.cjs'));
-  assert(paths.includes('skills/session-link-manager/SKILL.md'));
+  assert(paths.includes('skills/opencrew-manager/SKILL.md'));
 });
 
 test('the CLI builds the supervision release only with an explicit --supervision-release flag', t => {
   const base = fixture(t, 'supervision-release-cli-');
   let failed;
   try {
-    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-session-crew.mjs'), join(base, 'both'), '--activation', '--supervision-release']);
+    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-opencrew.mjs'), join(base, 'both'), '--activation', '--supervision-release']);
     failed = null;
   } catch (error) { failed = error; }
   assert(failed, 'combined flags must fail');
   assert.equal(failed.status, 2);
   assert.match(String(failed.stderr), /Usage/);
   assert(!existsSync(join(base, 'both')));
-  const out = execFileSync(process.execPath, [join(REPO, 'scripts', 'build-session-crew.mjs'), join(base, 'pkg'), '--supervision-release'], { encoding: 'utf8' });
+  const out = execFileSync(process.execPath, [join(REPO, 'scripts', 'build-opencrew.mjs'), join(base, 'pkg'), '--supervision-release'], { encoding: 'utf8' });
   const built = JSON.parse(out);
   assert.equal(built.manifest.version, SUPERVISION_RELEASE_VERSION);
   assert.equal(built.manifest.profile, SUPERVISION_RELEASE_PROFILE);
@@ -456,7 +456,7 @@ test('the production runtime starts on a canonical redirected home with an activ
   original.prepare(`UPDATE crew_run_mode SET mode='active' WHERE id=1`).run();
   original.close();
   setProductionEnv(t, home);
-  const logPath = join(dataDirOf(home), 'session-link.log');
+  const logPath = join(dataDirOf(home), 'opencrew.log');
   const logBefore = readFileSync(logPath, 'utf8');
   const runtime = await importReleaseRuntime(pkg);
   const recorder = recordingSupervisor();
@@ -464,8 +464,8 @@ test('the production runtime starts on a canonical redirected home with an activ
   const dispose = await runtime.setup(context, undefined, recorder.attach);
   try {
     assert.equal(names.size, 22);
-    assert(names.has('session_link_send'));
-    assert(names.has('session_link_run_start'));
+    assert(names.has('opencrew_send'));
+    assert(names.has('opencrew_run_start'));
     assert.match(readFileSync(logPath, 'utf8').slice(logBefore.length), /setup complete/);
     // The exact private integration seam, and nothing else.
     assert.equal(recorder.calls.length, 1);
@@ -521,7 +521,7 @@ test('a manual-only permit registers the run tools without attaching a superviso
   const dispose = await runtime.setup(context, undefined, () => { attaches++; });
   try {
     assert.equal(attaches, 0);
-    for (const name of ['session_link_send', 'session_link_run_start', 'session_link_run']) assert(names.has(name), name);
+    for (const name of ['opencrew_send', 'opencrew_run_start', 'opencrew_run']) assert(names.has(name), name);
   } finally { await dispose(); }
   const db = openMailbox(home);
   try { assert.equal(db.prepare("SELECT count(*) n FROM sqlite_master WHERE name GLOB 'crew_supervision_*'").get().n, 0); }
@@ -627,7 +627,7 @@ test('the read-only runs panel reports a production attach failure without hidin
   context.rpc = { register(_definition, registered) { handlers = registered; return { dispose() {} }; } };
   const dispose = await runtime.setup(context, undefined, () => { throw new Error('synthetic attach failure'); });
   try {
-    assert(names.has('session_link_send'));
+    assert(names.has('opencrew_send'));
     const page = await handlers.crewRunPage({ manager });
     assert.equal(page.status, 'ok');
     assert(page.notes.some(note => note.startsWith('Supervisor unavailable in this project.')));
@@ -650,7 +650,7 @@ test('noncanonical environments and data dirs are refused before any write', asy
     const before = snapshot(home);
     await withEnv({ USERPROFILE: home, HOME: home, APPDATA: join(home, 'AppData', 'Roaming'),
       LOCALAPPDATA: join(home, 'AppData', 'Local'), XDG_DATA_HOME: join(home, '.local', 'share'),
-      SESSION_LINK_DATA_DIR: dataDirOf(home) }, async () => {
+      OPENCREW_DATA_DIR: dataDirOf(home) }, async () => {
       const runtime = await importReleaseRuntime(pkg);
       await assert.rejects(() => runtime.setup(hostContext(home).context, undefined, recordingSupervisor().attach), /supervision release refused startup/);
     });
@@ -731,7 +731,7 @@ test('production writable open cannot create a replacement if the verified mailb
   assert.equal(source.split(anchor).length, 2);
   const instrumented = Buffer.from(source.replace(anchor, "  const { renameSync: simulateDisappearance } = await import('node:fs');\n  simulateDisappearance(dbPath, dbPath + '.held');\n" + anchor));
   writeFileSync(runtimeFile, instrumented);
-  const manifestFile = join(directory, 'session-crew-manifest.json');
+  const manifestFile = join(directory, 'opencrew-manifest.json');
   const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
   Object.assign(manifest.files.find(row => row.path === 'dist/index.js'), { bytes: instrumented.length, sha256: sha256(instrumented) });
   const manifestBytes = Buffer.from(JSON.stringify(manifest));

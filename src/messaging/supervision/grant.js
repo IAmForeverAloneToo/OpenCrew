@@ -1,4 +1,4 @@
-// Session Crew supervisor grant wire contract: canonical payload encoding,
+// OpenCrew supervisor grant wire contract: canonical payload encoding,
 // trust-pin key fingerprinting and signed-grant parsing for the fixed
 // fictional-text review round. Source-only and generic: this module reads no
 // host paths, configuration or key material of its own. The runtime never
@@ -54,8 +54,8 @@ function normalizePayload(input) {
   const { version, purpose, grantID, packageSha256, mailboxIdentity, epoch,
     runID, manager, projectID, directory, authorDigest, issuedAt, expiresAt } = input;
   if (version !== 1) throw new Error('Grant payload version must be 1.');
-  if (purpose !== 'session-crew/fixed-review-v1') {
-    throw new Error('Grant payload purpose must be "session-crew/fixed-review-v1".');
+  if (purpose !== 'opencrew/fixed-review-v1') {
+    throw new Error('Grant payload purpose must be "opencrew/fixed-review-v1".');
   }
   if (!isString(grantID) || !UUID_V4.test(grantID)) throw new Error('grantID must be a lowercase UUID v4.');
   if (!isString(epoch) || !UUID_V4.test(epoch)) throw new Error('epoch must be a lowercase UUID v4.');

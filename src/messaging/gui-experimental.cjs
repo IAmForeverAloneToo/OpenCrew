@@ -1,11 +1,11 @@
 'use strict';
-// Window half of the read-only Session Crew panel. Plain DOM; every record
+// Window half of the read-only OpenCrew panel. Plain DOM; every record
 // string is assigned through textContent only. No markup parsing, no dynamic
 // code, no links, and no action that writes. The panel displays this session's
 // own workers at this project and can open a worker's native tab. It cannot
 // assign, stop, review, approve or message anyone.
 //
-// Session Crew 0.4 views: Attention (default) and Active assignments read
+// OpenCrew 0.4 views: Attention (default) and Active assignments read
 // crewWorkPage, Runs reads crewRunPage, and Workers keeps the legacy roster
 // (crewState) with its search and retired filter. Each view pages through its
 // own cursor stack, resets it on any session, server, location or view change,
@@ -14,7 +14,7 @@
 // Admission is only admission to a work queue, never execution, and a ready run
 // is only ready for a decision, never accepted work or human approval.
 
-const PLUGIN_ID = 'opencode-session-link.crew-panel';
+const PLUGIN_ID = 'opencrew.crew-panel';
 const ANY_OBJECT = { type: 'object' };
 const PAGE_LIMIT = 25;
 const RUN_LIMIT = 10;
@@ -315,7 +315,7 @@ const gui = sdk();
 
 module.exports.default = gui.Plugin.define({
   setup(ctx) {
-    const tab = { id: 'main', title: 'Session Crew', closable: 'compact' };
+    const tab = { id: 'main', title: 'OpenCrew', closable: 'compact' };
 
     ctx.add(gui.Panel, {
       id: 'main',
@@ -386,7 +386,7 @@ module.exports.default = gui.Plugin.define({
         ]);
 
         const root = h('div', { 'data-crew-panel': 'rendered', 'data-crew-current-view': 'attention', style: 'padding:12px' }, [
-          h('div', { style: MONO + 'font-weight:bold;font-size:14px', text: 'Session Crew (read-only)' }),
+          h('div', { style: MONO + 'font-weight:bold;font-size:14px', text: 'OpenCrew (read-only)' }),
           subtitle,
           h('div', { style: 'margin:8px 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px' },
             [...VIEWS.map((name) => viewButtons.get(name)), refreshButton]),
@@ -626,7 +626,7 @@ module.exports.default = gui.Plugin.define({
       const session = ctx.sessions.current();
       if (session) ctx.layout.open(`${ctx.id}:main`, session);
     };
-    ctx.add(gui.Command, { id: 'open', title: 'Session Crew: open panel', keywords: 'session crew workers', run: openPanel });
-    ctx.add(gui.MenuItem, { menu: 'session.panel', id: 'open', title: 'Session Crew', run: openPanel });
+    ctx.add(gui.Command, { id: 'open', title: 'OpenCrew: open panel', keywords: 'opencrew crew workers', run: openPanel });
+    ctx.add(gui.MenuItem, { menu: 'session.panel', id: 'open', title: 'OpenCrew', run: openPanel });
   },
 });

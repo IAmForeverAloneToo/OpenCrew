@@ -1,4 +1,4 @@
-// Helpers for opencode-session-link that are pure functions of a SQLite handle (unit-testable in isolation).
+// Helpers for OpenCrew that are pure functions of a SQLite handle (unit-testable in isolation).
 
 export function ensureWaitsSchema(db) {
   db.exec(`

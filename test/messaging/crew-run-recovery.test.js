@@ -1,4 +1,4 @@
-// Independent synthetic recovery tests for Session Crew 0.4 review runs.
+// Independent synthetic recovery tests for OpenCrew 0.4 review runs.
 //
 // Every test uses a unique temporary SQLite database, a real subprocess for the
 // crash/reopen boundary, and a fake durable assignment adapter. No native host,
@@ -38,7 +38,7 @@ async function crewModule() {
   try {
     return await import('../../src/messaging/crew-runs.js');
   } catch (error) {
-    throw new Error(`Session Crew runs source is unavailable: ${error?.message ?? error}`);
+    throw new Error(`OpenCrew runs source is unavailable: ${error?.message ?? error}`);
   }
 }
 
@@ -92,7 +92,7 @@ async function harness(t, label) {
       assert.ok(tool, `${name} must be registered`);
       return tool.execute(input, { sessionID, agent: 'build', id: `call_${name}`, messageID: `msg_${name}` });
     },
-    start: () => h.call('session_link_run_start', {
+    start: () => h.call('opencrew_run_start', {
       brief: BRIEF,
       workers: AUTHORS.map((worker, index) => ({ worker, output: `author ${index + 1} output` })),
       idempotency_key: START_KEY,
@@ -102,7 +102,7 @@ async function harness(t, label) {
       return page?.runs?.[0] ?? null;
     },
     detail: runID => runOf(runs.readRun({ manager: MANAGER, runID })),
-    advance: runID => h.call('session_link_run', { run_id: runID, action: 'advance' }),
+    advance: runID => h.call('opencrew_run', { run_id: runID, action: 'advance' }),
     counts: () => fakeCounts(db),
     seedBehavior: (worker, options) => seedFakeBehavior(db, worker, options),
     clearBehavior: worker => db.prepare(`UPDATE fake_behavior SET crash='none' WHERE worker=?`).run(worker),
@@ -311,7 +311,7 @@ test('closed stalled author slot: genuine replacement, old late result ignored, 
 
   closeFakeReceipt(h.db, { manager: MANAGER, worker: AUTHORS[0], key: oldReceipt.key });
   const sendsBeforeReplace = h.counts().sends;
-  const replaced = await h.call('session_link_run', {
+  const replaced = await h.call('opencrew_run', {
     run_id: run.runID, action: 'replace', slot: 1, attempt_id: oldAttempt, worker: REPLACEMENT,
   });
   assert.ok(!/error|refus|denied/i.test(textOf(replaced)), `replacement must be accepted: ${textOf(replaced)}`);
@@ -361,8 +361,8 @@ test('read-only run status calls never send or mutate durable state', async t =>
   const run = await drive(h, prepared.runID);
   const before = dumpTables(h);
   const sends = h.counts().sends;
-  const readOne = await h.call('session_link_run', { run_id: prepared.runID });
-  const list = await h.call('session_link_runs', { limit: 5 });
+  const readOne = await h.call('opencrew_run', { run_id: prepared.runID });
+  const list = await h.call('opencrew_runs', { limit: 5 });
   const readRun = h.runs.readRun({ manager: MANAGER, runID: prepared.runID });
   const readRuns = h.runs.readRuns({ manager: MANAGER, limit: 5 });
   assert.ok(readOne && list && readRun && readRuns);

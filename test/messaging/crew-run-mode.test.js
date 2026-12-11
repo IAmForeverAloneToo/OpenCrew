@@ -1,4 +1,4 @@
-// Independent synthetic integration tests for Session Crew run-mode controls.
+// Independent synthetic integration tests for OpenCrew run-mode controls.
 //
 // Each test uses a unique SQLite mailbox under Temp/opencode, real assignment
 // and crew-run modules, and synthetic workers/mail. No live mailbox, plugin,
@@ -16,7 +16,7 @@ import { makeRunMode, RUN_MODE_TABLE } from '../../src/messaging/run-mode.js';
 const MANAGER = 'ses_mode_manager';
 const WORKERS = ['ses_mode_author_1', 'ses_mode_author_2', 'ses_mode_author_3'];
 const PROJECT = resolve('synthetic-run-mode-project');
-const CLI = resolve('scripts/session-crew-run-mode.mjs');
+const CLI = resolve('scripts/opencrew-run-mode.mjs');
 
 function tempRoot(label) {
   const base = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
@@ -196,7 +196,7 @@ function mailbox(t, label, { initialize = true } = {}) {
 }
 
 async function startRun(h, key = 'mode-start-key') {
-  const result = await h.callRun('session_link_run_start', {
+  const result = await h.callRun('opencrew_run_start', {
     brief: 'Synthetic run-mode brief. No production content.',
     workers: WORKERS.map((worker, index) => ({ worker, output: `mode output ${index + 1}` })),
     idempotency_key: key,
@@ -301,11 +301,11 @@ test('paused mode refuses start, advance and replace without touching run or ass
   const run = await startRun(h);
   h.mode.set('paused');
   const before = h.snapshot();
-  await assert.rejects(async () => h.callRun('session_link_run_start', {
+  await assert.rejects(async () => h.callRun('opencrew_run_start', {
     brief: 'Synthetic refused start.', workers: WORKERS.map((worker, index) => ({ worker, output: `refused output ${index}` })), idempotency_key: 'refused-key',
   }), /paused/i);
-  await assert.rejects(async () => h.callRun('session_link_run', { run_id: run.runID, action: 'advance' }), /paused/i);
-  await assert.rejects(async () => h.callRun('session_link_run', {
+  await assert.rejects(async () => h.callRun('opencrew_run', { run_id: run.runID, action: 'advance' }), /paused/i);
+  await assert.rejects(async () => h.callRun('opencrew_run', {
     run_id: run.runID, action: 'replace', slot: 1, attempt_id: 'att_synthetic_missing', worker: WORKERS[1],
   }), /paused/i);
   assert.equal(h.snapshot(), before, 'paused refusals must not mutate the run or assignment tables');
@@ -323,7 +323,7 @@ test('cross-connection pause and resume ABA rejects a suspended old epoch and ne
   // The advance first checks workers, then the real adapter suspends on the
   // second host read inside submitRun. Pause and resume happen in that window.
   const hold = h.holdWorker(WORKERS[0], 2);
-  const pending = h.callRun('session_link_run', { run_id: run.runID, action: 'advance' });
+  const pending = h.callRun('opencrew_run', { run_id: run.runID, action: 'advance' });
   await hold.entered;
   const paused = otherMode.set('paused');
   const resumed = otherMode.set('active');
@@ -341,7 +341,7 @@ test('cross-connection pause and resume ABA rejects a suspended old epoch and ne
   assert.equal(h.mode.requireEpoch(resumed.epoch), true);
 
   const before = h.counts();
-  const recovery = await h.callRun('session_link_run', { run_id: run.runID, action: 'advance' });
+  const recovery = await h.callRun('opencrew_run', { run_id: run.runID, action: 'advance' });
   assert.match(JSON.stringify(recovery), /attention|claim without|receipt/i);
   assert.deepEqual(h.counts(), before, 'resume must not auto-resend the old claim');
   assert.equal(h.detail(run.runID).status, 'attention');
@@ -352,7 +352,7 @@ test('generic assignment, applied pickups and reports remain allowed while run w
   const h = mailbox(t, 'legacy');
   h.mode.set('active');
   const run = await startRun(h);
-  await h.callRun('session_link_run', { run_id: run.runID, action: 'advance' });
+  await h.callRun('opencrew_run', { run_id: run.runID, action: 'advance' });
   h.mode.set('paused');
   const runAssignment = h.db.prepare(
     `SELECT a.* FROM assignments a JOIN assignment_attempts t ON t.id=a.current_attempt_id
@@ -362,17 +362,17 @@ test('generic assignment, applied pickups and reports remain allowed while run w
   const runOutbox = h.db.prepare('SELECT * FROM assignment_outbox WHERE assignment_id=?').get(runAssignment.id);
   assert.ok(runOutbox);
 
-  const generic = await h.callAssign('session_link_assign', { worker: WORKERS[1], text: 'Synthetic generic task while paused.' });
+  const generic = await h.callAssign('opencrew_assign', { worker: WORKERS[1], text: 'Synthetic generic task while paused.' });
   assert.match(String(generic.content), /Assignment .* attempt /);
   const genericAssignment = h.db.prepare(
     `SELECT a.* FROM assignments a WHERE a.worker_session=? AND a.id<>? ORDER BY a.created_at DESC LIMIT 1`
   ).get(WORKERS[1], runAssignment.id);
   assert.ok(genericAssignment);
   const genericAttempt = h.db.prepare('SELECT * FROM assignment_attempts WHERE assignment_id=?').get(genericAssignment.id);
-  await h.callAssignAs(WORKERS[1], 'session_link_report', { attempt_id: genericAttempt.id, state: 'picked_up' });
-  await h.callAssignAs(WORKERS[1], 'session_link_report', { attempt_id: genericAttempt.id, state: 'submitted', text: 'Synthetic generic report.' });
+  await h.callAssignAs(WORKERS[1], 'opencrew_report', { attempt_id: genericAttempt.id, state: 'picked_up' });
+  await h.callAssignAs(WORKERS[1], 'opencrew_report', { attempt_id: genericAttempt.id, state: 'submitted', text: 'Synthetic generic report.' });
   assert.equal(h.db.prepare('SELECT state FROM assignment_attempts WHERE id=?').get(genericAttempt.id).state, 'submitted');
-  const reviewed = await h.callAssign('session_link_assignment', { assignment_id: genericAssignment.id, action: 'review', attempt_id: genericAttempt.id });
+  const reviewed = await h.callAssign('opencrew_assignment', { assignment_id: genericAssignment.id, action: 'review', attempt_id: genericAttempt.id });
   assert.match(String(reviewed.content), /Review .*decision=reviewed/);
   assert.equal(h.db.prepare('SELECT status FROM assignments WHERE id=?').get(runAssignment.id).status, runAssignment.status, 'the existing run assignment is unchanged');
   assert.equal(h.db.prepare('SELECT status FROM assignment_outbox WHERE assignment_id=?').get(runAssignment.id).status, runOutbox.status);
@@ -392,14 +392,14 @@ test('a resumed explicit caller receives the active epoch as a private second su
   const runs = makeCrewRuns({ db: h.db, assignmentAdapter: adapter, runMode: h.mode });
   const tools = new Map(runs.tools.map(tool => [tool.name, tool]));
   const call = (name, input) => tools.get(name).execute(input, { sessionID: MANAGER, agent: 'build', id: `epoch_${captured.length}`, messageID: `epoch_msg_${captured.length}` });
-  await assert.rejects(async () => call('session_link_run_start', {
+  await assert.rejects(async () => call('opencrew_run_start', {
     brief: 'Synthetic epoch argument test.', workers: WORKERS.map((worker, index) => ({ worker, output: `epoch output ${index}` })), idempotency_key: 'epoch-private-key', epoch: active.epoch,
   }), /unsupported|field|epoch/i);
-  await call('session_link_run_start', {
+  await call('opencrew_run_start', {
     brief: 'Synthetic epoch argument test.', workers: WORKERS.map((worker, index) => ({ worker, output: `epoch output ${index}` })), idempotency_key: 'epoch-key',
   });
   const run = runs.readRuns({ manager: MANAGER }).runs[0];
-  await call('session_link_run', { run_id: run.runID, action: 'advance' });
+  await call('opencrew_run', { run_id: run.runID, action: 'advance' });
   assert.ok(captured.length >= 1);
   assert.ok(captured.every(epoch => epoch === active.epoch), 'submit must receive the exact admitted epoch as its second positional argument');
 });
@@ -466,7 +466,7 @@ test('operator CLI controls only a schema-2 temp mailbox and refuses unsafe or i
   stageMailbox(noRunsRoot, { withRuns: false });
   const noRuns = cli(['status', '--stage-mailbox', noRunsRoot]);
   assert.equal(noRuns.status, 1);
-  assert.match(noRuns.stderr, /initialized Session Crew schema-2 mailbox/i);
+  assert.match(noRuns.stderr, /initialized OpenCrew schema-2 mailbox/i);
 
   // The checkout itself may be under the approved temp base. Use an existing
   // mailbox known to pass, and set a different base only in this subprocess.

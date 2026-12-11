@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { manager, queueHarness, scope, secondWorker, worker } from '../../scripts/session-crew-organization-queue-fixture.mjs';
+import { manager, queueHarness, scope, secondWorker, worker } from '../../scripts/opencrew-organization-queue-fixture.mjs';
 import { projectHasOrganizationBudget } from '../../src/messaging/organization/budget.js';
 import { attachOrganizationStage } from '../../src/messaging/organization/stage-host.js';
 
@@ -101,7 +101,7 @@ test('an exact worker submission can free capacity without treating unknown cost
   const h=queueHarness(db,{seed:true,budgetPolicy:policy,maxSlots:1,inspectIdle:async()=>true});
   const {goal_id,first,second}=await plan(h);
   const {attemptID}=await h.queue.claim({goal_id,job_id:first.jobID,worker},manager);
-  const tool=h.assignment.tools.find(row=>row.name==='session_link_report');
+  const tool=h.assignment.tools.find(row=>row.name==='opencrew_report');
   await tool.execute({attempt_id:attemptID,state:'picked_up'},{sessionID:worker,messageID:'msg_pick',id:'call_pick'});
   await tool.execute({attempt_id:attemptID,state:'submitted',text:'Synthetic label ready.'},{sessionID:worker,messageID:'msg_done',id:'call_done'});
   assert.equal((await h.queue.reconcile({goal_id,job_id:first.jobID},manager)).slotHeld,false);

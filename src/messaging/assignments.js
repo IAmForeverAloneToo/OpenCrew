@@ -1,4 +1,4 @@
-// Tracked Session Crew assignments: durable activity + immutable attempts,
+// Tracked OpenCrew assignments: durable activity + immutable attempts,
 // worker reports, manager review and a delivery outbox that survives legacy
 // mailbox retention. This module is coordination only. It does not read case
 // state, approve work, or provide an OS isolation boundary.
@@ -396,13 +396,13 @@ function verifyRunSessions(manager, managerInfo, workers, infos) {
 function outboxMailText(kind, assignment, attempt, workerName, managerSession, report = null) {
   if (kind === 'assignment') {
     return [
-      `[session-link] TRACKED ASSIGNMENT ${assignment.id}`,
+      `[opencrew] TRACKED ASSIGNMENT ${assignment.id}`,
       `Attempt: ${attempt.id} (revision ${attempt.revision})`,
       `Manager: ${managerSession}`,
       '',
       cleanPeerText(attempt.text),
       '',
-      'Before starting work, acknowledge this exact attempt with session_link_report using:',
+      'Before starting work, acknowledge this exact attempt with opencrew_report using:',
       `{"attempt_id": "${attempt.id}", "state": "picked_up"}`,
       'Report blocked or submitted work with the same attempt_id. A stale attempt stays preserved but cannot change a newer attempt.',
       'Put your results in the submitted report text. The report reaches the manager, so no separate message is needed.',
@@ -411,14 +411,14 @@ function outboxMailText(kind, assignment, attempt, workerName, managerSession, r
     ].join('\n');
   }
   return [
-    `[session-link] TRACKED REPORT for assignment ${assignment.id}`,
+    `[opencrew] TRACKED REPORT for assignment ${assignment.id}`,
     `Worker: ${workerName} (${attempt.worker_session})`,
     `Attempt: ${attempt.id} (revision ${attempt.revision})`,
     `State: ${report.state}`,
     '',
     cleanPeerText(report.text) || '(no report text)',
     '',
-    'This is a worker assertion, not host evidence or completion. The report text is above; review with session_link_assignment and this attempt ID, and read stored detail only if you need more.',
+    'This is a worker assertion, not host evidence or completion. The report text is above; review with opencrew_assignment and this attempt ID, and read stored detail only if you need more.',
     '',
   ].join('\n');
 }
@@ -803,9 +803,9 @@ function detailContent(db, assignment, options) {
   }
   if (options.decision !== undefined) throw new ManagerControlError('"decision" is only accepted with action:"review".');
   if (options.text !== undefined) throw new ManagerControlError('"text" is only accepted with action:"review" or action:"close".');
-  const limit = readPageLimit(options, BODY_DEFAULT_LIMIT, BODY_MAX_LIMIT, 'session_link_assignment');
+  const limit = readPageLimit(options, BODY_DEFAULT_LIMIT, BODY_MAX_LIMIT, 'opencrew_assignment');
   const attemptId = readOptionalIdentifier(options, 'attempt_id');
-  const cursor = readPageCursor(options, 'session_link_assignment');
+  const cursor = readPageCursor(options, 'opencrew_assignment');
   const attempt = attemptId ? attemptRow(db, attemptId) : null;
   if (attemptId && (!attempt || attempt.assignment_id !== assignment.id)) {
     throw new ManagerControlError(`attempt ${attemptId} was not found for assignment ${assignment.id}.`);
@@ -917,13 +917,13 @@ function detailContent(db, assignment, options) {
 }
 
 function listContent(db, caller, input) {
-  const options = requireInput(input, LIST_KEYS, 'session_link_assignments');
+  const options = requireInput(input, LIST_KEYS, 'opencrew_assignments');
   const status = options.status;
   if (status !== undefined && (typeof status !== 'string' || !ASSIGNMENT_STATUSES.includes(status))) {
     throw new ManagerControlError(`"status" must be one of ${ASSIGNMENT_STATUSES.join(', ')}.`);
   }
   const includeClosed = readOptionalBoolean(options, 'all', true);
-  const limit = readPageLimit(options, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT, 'session_link_assignments');
+  const limit = readPageLimit(options, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT, 'opencrew_assignments');
   const workerKey = readOptionalIdentifier(options, 'worker');
   let workerId = null;
   let workerLabel = '';
@@ -947,7 +947,7 @@ function listContent(db, caller, input) {
     }
   }
   const scope = { caller, status: status ?? null, workerId, all: includeClosed };
-  const anchor = decodePageCursor(readPageCursor(options, 'session_link_assignments'), 'list', 'assignment list', scope);
+  const anchor = decodePageCursor(readPageCursor(options, 'opencrew_assignments'), 'list', 'assignment list', scope);
 
   const conditions = ['(manager_session=? OR worker_session=?)'];
   const params = [caller, caller];
@@ -982,7 +982,7 @@ function listContent(db, caller, input) {
       `Assignment ${row.id} | status: ${row.status} | worker: ${row.worker_name} (${row.worker_session}) | current: ${current ? `${current.id} rev ${current.revision} state ${current.state}` : 'unavailable'} | attempts: ${attempts} | reports: ${reports} | reviews: ${reviews} | updated ${isoTime(row.updated_at)}${closure ? ` | closed ${isoTime(closure.created_at)}` : ''}`
     );
   }
-  lines.push('', 'Metadata only; no task, report or review body is included. Use session_link_assignment with include:history, include:task, include:reports, include:reviews or include:closure. This read does not wake any session.');
+  lines.push('', 'Metadata only; no task, report or review body is included. Use opencrew_assignment with include:history, include:task, include:reports, include:reviews or include:closure. This read does not wake any session.');
   if (nextCursor) lines.push(`More assignments exist. Next cursor: ${nextCursor}`);
   return { content: lines.join('\n'), nextCursor };
 }
@@ -1290,7 +1290,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
 
   async function assign(input, call) {
     const manager = managerOf(call);
-    const options = requireInput(input, ASSIGN_KEYS, 'session_link_assign');
+    const options = requireInput(input, ASSIGN_KEYS, 'opencrew_assign');
     if (options.handoff_of !== undefined) return handoff(options, call, manager);
     if (options.handoff_reason !== undefined) throw new ManagerControlError('handoff_reason requires handoff_of.');
     const workerKey = readWorkerKey(options);
@@ -1407,7 +1407,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
 
   async function report(input, call) {
     const workerSession = managerOf(call);
-    const options = requireInput(input, REPORT_KEYS, 'session_link_report');
+    const options = requireInput(input, REPORT_KEYS, 'opencrew_report');
     const attemptId = readIdentifier(options.attempt_id, 'attempt_id');
     const state = readReportState(options);
     const text = readText(options, 'text');
@@ -1487,7 +1487,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
           db.prepare(`UPDATE assignments SET status=?, updated_at=? WHERE id=?`).run(state, now, freshAssignment.id);
         }
         // picked_up is an acknowledgement only; routine status is read with
-        // session_link_assignment. A repeated state also does not wake anyone.
+        // opencrew_assignment. A repeated state also does not wake anyone.
         if (applied && changed && state !== 'picked_up') {
           const updatedAssignment = assignmentRow(db, freshAssignment.id);
           const updatedAttempt = attemptRow(db, freshAttempt.id);
@@ -1526,7 +1526,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
 
   async function assignment(input, call) {
     const caller = managerOf(call);
-    const options = requireInput(input, ASSIGNMENT_KEYS, 'session_link_assignment');
+    const options = requireInput(input, ASSIGNMENT_KEYS, 'opencrew_assignment');
     const assignmentId = readIdentifier(options.assignment_id, 'assignment_id');
     const action = options.action;
     if (action === undefined) {
@@ -1736,7 +1736,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
 
   const tools = [
     {
-      name: 'session_link_assign',
+      name: 'opencrew_assign',
       description: 'Create tracked work for an active worker you manage, or hand off a blocked or changes-requested attempt to another worker. You are woken when the worker reports blocked or submitted; do not poll.',
       input: {
         type: 'object',
@@ -1754,7 +1754,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       execute: assign,
     },
     {
-      name: 'session_link_assignment',
+      name: 'opencrew_assignment',
       description: 'Read one assignment, page its stored text with include, or review/close the exact current attempt. Never wakes a session.',
       input: {
         type: 'object',
@@ -1774,7 +1774,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       execute: assignment,
     },
     {
-      name: 'session_link_assignments',
+      name: 'opencrew_assignments',
       description: 'List assignments you manage or are assigned, without body text.',
       input: {
         type: 'object',
@@ -1783,14 +1783,14 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
           status: { type: 'string', enum: ASSIGNMENT_STATUSES, description: 'Exact assignment status filter' },
           all: { type: 'boolean', description: 'Include closed assignments (default true)' },
           limit: { type: 'integer', description: `Page size, 1 to ${LIST_MAX_LIMIT}` },
-          cursor: { type: 'string', description: 'Opaque cursor from a previous session_link_assignments response' },
+          cursor: { type: 'string', description: 'Opaque cursor from a previous opencrew_assignments response' },
         },
         additionalProperties: false,
       },
       execute: list,
     },
     {
-      name: 'session_link_report',
+      name: 'opencrew_report',
       description: 'Record a worker assertion for an exact attempt: picked_up, blocked or submitted. Stale attempts are preserved without changing the current assignment or notifying the manager.',
       input: {
         type: 'object',

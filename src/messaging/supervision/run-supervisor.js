@@ -140,7 +140,7 @@ function createRunSupervisorCore({ db, engine, assignmentAdapter, runMode, scope
     const key = digest([result.state, result.code, details]);
     prepareWrite(db);
     const insert = db.prepare(`INSERT OR IGNORE INTO crew_supervision_notices
-      (run_id,manager_session,incident_key,state,code,details,observed_at) VALUES(?,?,?,?,?,?,?)`).run(scope.runID, scope.manager,
+      (run_id,manager_session,stall_key,state,code,details,observed_at) VALUES(?,?,?,?,?,?,?)`).run(scope.runID, scope.manager,
       key, result.state, result.code, JSON.stringify(details), now);
     return { ...result, noticeCreated: insert.changes === 1 };
   }

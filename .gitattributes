@@ -5,7 +5,7 @@ src/messaging/*.cjs -text
 src/messaging/supervision/*.js -text
 src/messaging/playbooks/*.js -text
 src/messaging/organization/*.js -text
-docs/session-crew-package.md -text
-docs/session-crew-supervision-release-package.md -text
-skills/session-link-manager/SKILL.md -text
+docs/opencrew-package.md -text
+docs/opencrew-supervision-release-package.md -text
+skills/opencrew-manager/SKILL.md -text
 LICENSE -text

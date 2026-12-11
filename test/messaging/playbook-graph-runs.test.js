@@ -1,4 +1,4 @@
-// Synthetic contract tests for the Session Crew playbook graph run controller
+// Synthetic contract tests for the OpenCrew playbook graph run controller
 // (checkpoint 6, bounded text graph). No live OpenCode database, plugin,
 // host, session or mailbox is read. Every fixture is a unique temporary
 // SQLite database with fake host session info under the approved local temp
@@ -385,13 +385,13 @@ async function harness(t, { admission = 'admitted', withRunMode = true, fence = 
     advance: (runID, hostCall = managerCall) => runs.advance({ run_id: runID }, hostCall),
     decision: (runID, hostCall = managerCall) => runs.decisionCandidate({ run_id: runID }, hostCall),
     replace: (input, hostCall = managerCall) => runs.replace(input, hostCall),
-    report: (attemptID, text, sessionID) => tools.get('session_link_report')
+    report: (attemptID, text, sessionID) => tools.get('opencrew_report')
       .execute({ attempt_id: attemptID, state: 'picked_up' }, call(sessionID))
-      .then(() => tools.get('session_link_report')
+      .then(() => tools.get('opencrew_report')
         .execute({ attempt_id: attemptID, state: 'submitted', text }, call(sessionID))),
-    changesRequested: (assignmentID, attemptID, text) => tools.get('session_link_assignment')
+    changesRequested: (assignmentID, attemptID, text) => tools.get('opencrew_assignment')
       .execute({ assignment_id: assignmentID, action: 'review', attempt_id: attemptID, decision: 'changes_requested', text }, call()),
-    close: (assignmentID, attemptID, text) => tools.get('session_link_assignment')
+    close: (assignmentID, attemptID, text) => tools.get('opencrew_assignment')
       .execute({ assignment_id: assignmentID, action: 'close', attempt_id: attemptID, text }, call()),
     count: table => Number(db.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n),
     counts: () => ({
@@ -766,7 +766,7 @@ test('one synthetic four-step graph advances one deterministic eligible step per
   assert.equal(reviewed.advanced, 'review');
   assert.equal(reviewed.steps.filter(step => step.dispatch.claimed).length, 3);
   // Raw substring assertions are valid for these synthetic texts because they
-  // contain no tracked-mail `[session-link]` source lines. For lines a
+  // contain no tracked-mail `[opencrew]` source lines. For lines a
   // tracked-mail sanitizer would alter, the shared frameDependencyText seam
   // emits a tagged lossless JSON-string representation instead, and the exact
   // report/digest is verified by decoding, never by a raw substring.
@@ -809,7 +809,7 @@ test('a late changes request on an ancestor cannot release downstream work based
   const review=stepOf(await h.advance(runID),'review').dispatch;
   assert.equal(review.status,'admitted');
   await h.report(review.attemptID,TEXT_R,REVIEWER);
-  const disposition = await h.tools.get('session_link_assignment').execute({assignment_id:a.assignmentID,
+  const disposition = await h.tools.get('opencrew_assignment').execute({assignment_id:a.assignmentID,
     action:'review',attempt_id:a.attemptID,decision:'changes_requested',text:'Synthetic source correction.'},h.call());
   assert.match(disposition.content,/changes_requested/);
   const counts=h.counts();
@@ -844,7 +844,7 @@ test('the default shared seam is the accepted flow-proofs module', async t => {
   const reviewed = await controller.advance({ run_id: prepared.runID }, managerCall);
   assert.equal(reviewed.advanced, 'review');
   const claim = h.claimFor(prepared.runID, 'review');
-  assert.ok(claim.body.includes('session-crew-flow-proof'), 'the accepted flow-proofs framing is used');
+  assert.ok(claim.body.includes('opencrew-flow-proof'), 'the accepted flow-proofs framing is used');
   assert.ok(claim.body.includes(TEXT_A), 'the exact draft-a report bytes survive the real frame');
   assert.ok(claim.body.includes(TEXT_B), 'the exact draft-b report bytes survive the real frame');
   assert.ok(claim.body.includes(`reviewer: ${REVIEWER}`), 'the review framing pins the exact reviewer session');
@@ -1834,7 +1834,7 @@ test('a file step releases downstream work only with both the exact snapshot and
   assert.ok(built.attemptID);
   const buildClaim = h.claimFor(runID, 'build');
   assert.ok(buildClaim.body.includes('output: file'));
-  assert.ok(buildClaim.body.includes('session_link_playbook_file'));
+  assert.ok(buildClaim.body.includes('opencrew_playbook_file'));
   assert.ok(buildClaim.body.includes('action "put"'));
 
   // A submitted report alone does not release the review.
@@ -1861,7 +1861,7 @@ test('a file step releases downstream work only with both the exact snapshot and
   assert.ok(reviewClaim.body.includes(TEXT_F), 'the applied tracked report is framed');
   assert.ok(reviewClaim.body.includes(FILE_B64), 'the exact immutable snapshot bytes are framed');
   assert.ok(reviewClaim.body.includes(sha256Bytes(FILE_BYTES)));
-  assert.ok(reviewClaim.body.includes('session-crew-file-proofs'), 'the accepted file-proofs framing is used');
+  assert.ok(reviewClaim.body.includes('opencrew-file-proofs'), 'the accepted file-proofs framing is used');
   assert.equal(reviewClaim.body_sha256, sha256Text(reviewClaim.body));
 
   // The fixed chain completes: the downstream publisher gets only its direct
@@ -1875,7 +1875,7 @@ test('a file step releases downstream work only with both the exact snapshot and
   // worker has picked the attempt up but not submitted any report.
   const second = await h.prepareFile({ idempotency_key: 'f2' });
   const build2 = stepOf(await h.advance(second.runID), 'build').dispatch;
-  await h.tools.get('session_link_report')
+  await h.tools.get('opencrew_report')
     .execute({ attempt_id: build2.attemptID, state: 'picked_up' }, h.call(WORKER_A));
   await h.uploadFile({
     run_id: second.runID, step_id: 'build', attempt_id: build2.attemptID, content_base64: FILE_B64,
@@ -1899,7 +1899,7 @@ test('uploadFile admits only the authenticated effective worker of the exact adm
   await assert.rejects(h.uploadFile({ ...base, attempt_id: built.attemptID }, h.call(WORKER_A)),
     /not picked_up or submitted/);
   assert.equal(h.fileCount(), 0);
-  await h.tools.get('session_link_report')
+  await h.tools.get('opencrew_report')
     .execute({ attempt_id: built.attemptID, state: 'picked_up' }, h.call(WORKER_A));
 
   // Foreign, unbound and unknown actors are refused without any write.
@@ -1989,7 +1989,7 @@ test('a worker moving during the manager lookup cannot upload from stale native 
   const h = await harness(t, { files: true });
   const {runID} = await h.prepareFile();
   const built = stepOf(await h.advance(runID), 'build').dispatch;
-  await h.tools.get('session_link_report').execute({attempt_id:built.attemptID,state:'picked_up'},h.call(WORKER_A));
+  await h.tools.get('opencrew_report').execute({attempt_id:built.attemptID,state:'picked_up'},h.call(WORKER_A));
   h.override.resolver = call => {
     if (call.sessionID === MANAGER) h.states.set(WORKER_A,info(WORKER_A,PROJECT_B));
     const state = h.states.get(call.sessionID);
@@ -2004,7 +2004,7 @@ test('a worker retired during the upload window cannot store bytes', async t => 
   const h = await harness(t, { files: true });
   const { runID } = await h.prepareFile();
   const built = stepOf(await h.advance(runID), 'build').dispatch;
-  await h.tools.get('session_link_report')
+  await h.tools.get('opencrew_report')
     .execute({ attempt_id: built.attemptID, state: 'picked_up' }, h.call(WORKER_A));
   let resolverCalls = 0;
   h.override.resolver = call2 => {

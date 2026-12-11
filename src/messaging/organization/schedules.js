@@ -1,4 +1,4 @@
-// Organization one-shot trusted schedules for Session Crew (checkpoint 13b,
+// Organization one-shot trusted schedules for OpenCrew (checkpoint 13b,
 // core lane).
 //
 // This module is a source library only. It owns the persisted organization
@@ -377,14 +377,14 @@ function bindingConflict() {
 
 function schemaError(detail) {
   return controlError(
-    `Session Crew organization schedule storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
+    `OpenCrew organization schedule storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
     'ORG_SCHEDULE_SCHEMA_INVALID',
   );
 }
 
 function notInitialized() {
   return controlError(
-    'Session Crew organization schedule storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
+    'OpenCrew organization schedule storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
     'ORG_SCHEDULE_NOT_INITIALIZED',
   );
 }
@@ -544,7 +544,7 @@ function beginOwned(db, mode) {
   } catch (error) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw controlError(
-        'Session Crew organization schedule storage cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew organization schedule storage cannot start its own transaction inside another open transaction; no state was changed.',
         'ORG_SCHEDULE_TRANSACTION_OPEN',
       );
     }

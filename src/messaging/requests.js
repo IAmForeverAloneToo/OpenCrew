@@ -1,5 +1,5 @@
 // Async request dispatch, multipart answers and bounded result collection for
-// Session Crew. This module owns only the request/result ledger. It does not
+// OpenCrew. This module owns only the request/result ledger. It does not
 // write assignment or workflow records, and collecting never
 // transports anything.
 import { createHash, randomUUID } from 'node:crypto';
@@ -36,7 +36,7 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
 
   async function dispatch(input, call) {
     try {
-      const options = requireInput(input, DISPATCH_KEYS, 'session_link_dispatch');
+      const options = requireInput(input, DISPATCH_KEYS, 'opencrew_dispatch');
       const fromSession = hostSessionID(call);
       const text = readText(options.text, 'text', REQUEST_LIMITS.dispatchChars);
       const recipients = readRecipients(options.to);
@@ -139,7 +139,7 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
 
   async function answer(input, call) {
     try {
-      const options = requireInput(input, ANSWER_KEYS, 'session_link_answer');
+      const options = requireInput(input, ANSWER_KEYS, 'opencrew_answer');
       const recipient = hostSessionID(call);
       const requestID = readID(options.request_id, 'request_id');
       const text = readText(options.text, 'text', REQUEST_LIMITS.answerPartChars);
@@ -190,7 +190,7 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
         };
       });
       // Wake the dispatcher once, when the last answer lands, so it never has
-      // to poll session_link_collect. Admission failure leaves the row for the
+      // to poll opencrew_collect. Admission failure leaves the row for the
       // normal retry poller; the answer itself is already stored.
       if (notice) {
         try { await admitMail(notice); } catch {}
@@ -216,7 +216,7 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
     const chars = parts.reduce((sum, row) => sum + Number(row.text_chars), 0);
     const answered = items.filter(item => item.answer_state === 'complete').length;
     const lines = [
-      `[session-link] Dispatch ${request.dispatch_id} is settled: ${answered}/${items.length} request(s) answered.`,
+      `[opencrew] Dispatch ${request.dispatch_id} is settled: ${answered}/${items.length} request(s) answered.`,
       ...items.filter(item => item.answer_state !== 'complete')
         .map(item => `request ${item.request_id} to ${item.to_session} could not be admitted and has no answer.`),
     ];
@@ -225,15 +225,15 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
       for (const row of parts) {
         lines.push(`${row.request_id} part ${row.part}/${row.total} from session ${row.to_session}:`, quoteBody(row.text));
       }
-      lines.push('', 'These are all the answers; session_link_collect would return the same text.');
+      lines.push('', 'These are all the answers; opencrew_collect would return the same text.');
     } else if (parts.length) {
-      lines.push('', `The answers (${chars} chars) are too long to inline. Read them with session_link_collect: {"dispatch_id": "${request.dispatch_id}"}.`);
+      lines.push('', `The answers (${chars} chars) are too long to inline. Read them with opencrew_collect: {"dispatch_id": "${request.dispatch_id}"}.`);
     }
     return {
       id: newID('sl_done_'),
       created_at: Date.now(),
       from_session: request.to_session,
-      from_agent: 'session-link',
+      from_agent: 'opencrew',
       from_title: oneLine(request.to_title, 200),
       from_dir: '',
       to_session: dispatch.from_session,
@@ -247,7 +247,7 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
   function collect(input, call) {
     try {
       const sender = hostSessionID(call);
-      const options = requireInput(input, COLLECT_KEYS, 'session_link_collect');
+      const options = requireInput(input, COLLECT_KEYS, 'opencrew_collect');
       const dispatchID = readID(options.dispatch_id, 'dispatch_id');
       const limit = readLimit(options.limit, REQUEST_LIMITS.collectParts, REQUEST_LIMITS.collectMaxParts);
       const { items, counts, partVersion, cursor, remaining } = inTransaction(db, () => {
@@ -316,8 +316,8 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
   return {
     tools: [
       {
-        name: 'session_link_dispatch',
-        description: 'Send one bounded async request to exact session IDs and return immediately. You are woken once, with the answers, when all are answered; do not poll. session_link_collect reads them on demand and never resends or wakes a session.',
+        name: 'opencrew_dispatch',
+        description: 'Send one bounded async request to exact session IDs and return immediately. You are woken once, with the answers, when all are answered; do not poll. opencrew_collect reads them on demand and never resends or wakes a session.',
         input: {
           type: 'object',
           properties: {
@@ -331,7 +331,7 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
         execute: dispatch,
       },
       {
-        name: 'session_link_answer',
+        name: 'opencrew_answer',
         description: 'Answer a dispatched async request by its exact request ID. Multipart answers use the same immutable total and a 1-based part index.',
         input: {
           type: 'object',
@@ -347,13 +347,13 @@ export function createRequestTools({ db, getSessionInfo, insertMail, admitMail, 
         execute: answer,
       },
       {
-        name: 'session_link_collect',
+        name: 'opencrew_collect',
         description: 'Read a dispatch you sent. Returns per-request admission/answer state plus a bounded page of answer parts with an opaque continuation cursor. Pure read: it never resends, admits or wakes anything.',
         input: {
           type: 'object',
           properties: {
-            dispatch_id: { type: 'string', description: 'Dispatch ID returned by session_link_dispatch' },
-            cursor: { type: 'string', description: 'Opaque next cursor from a previous session_link_collect response' },
+            dispatch_id: { type: 'string', description: 'Dispatch ID returned by opencrew_dispatch' },
+            cursor: { type: 'string', description: 'Opaque next cursor from a previous opencrew_collect response' },
             limit: { type: 'number', description: 'Max answer parts on this page (1..50, default 20)' },
           },
           required: ['dispatch_id'],
@@ -540,7 +540,7 @@ function dispatchReceipt(db, dispatchID, { duplicate, note }) {
       `${row.admission_error ? ` (error: ${oneLine(row.admission_error, 500)})` : ''}`),
     '',
     note,
-    `This session is woken once, with the answers, when every request is answered. End your turn or do other work; do not poll session_link_collect: {"dispatch_id": "${dispatchID}"}.`,
+    `This session is woken once, with the answers, when every request is answered. End your turn or do other work; do not poll opencrew_collect: {"dispatch_id": "${dispatchID}"}.`,
   ];
   return lines.join('\n');
 }
@@ -551,11 +551,11 @@ function requestEnvelope({ requestID, text, sender, fromSession }) {
   const project = oneLine(dirTail(sender?.location?.directory ?? sender?.directory), 200) || 'unknown';
   const from = title ? `"${title}" (agent ${agent}, project ${project})` : `${fromSession} (agent ${agent})`;
   return [
-    `[session-link] Async request ${requestID} from ${from}`,
+    `[opencrew] Async request ${requestID} from ${from}`,
     '',
     quoteBody(text),
     '',
-    `Reply with session_link_answer: {"request_id": "${requestID}", "text": "<your answer>"}.`,
+    `Reply with opencrew_answer: {"request_id": "${requestID}", "text": "<your answer>"}.`,
     'Use answer for actual results only, not a progress update. A reply without part and total is a complete 1/1 answer and cannot be overwritten.',
     `For a long answer, send multiple parts with the same total; parts are stored by index: ` +
       `{"request_id": "${requestID}", "part": 1, "total": 3, "text": "..."}. ` +
@@ -662,7 +662,7 @@ function encodeCursor(dispatchID, row, partVersion) {
 function decodeCursor(cursor, dispatchID) {
   if (cursor === undefined || cursor === null) return null;
   if (typeof cursor !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(cursor)) {
-    throw new Error('invalid cursor. Pass the cursor value from a previous session_link_collect response.');
+    throw new Error('invalid cursor. Pass the cursor value from a previous opencrew_collect response.');
   }
   const token = Buffer.from(cursor, 'base64url');
   if (token.length !== 21 || token[0] !== 2 || token.toString('base64url') !== cursor) {
@@ -671,13 +671,13 @@ function decodeCursor(cursor, dispatchID) {
     if (old?.v === 1 && old.d === dispatchID) {
       throw new Error('This cursor is from an earlier version. Collect this dispatch again without a cursor; nothing will be resent.');
     }
-    throw new Error('invalid cursor for this dispatch. Pass the cursor from a previous session_link_collect response.');
+    throw new Error('invalid cursor for this dispatch. Pass the cursor from a previous opencrew_collect response.');
   }
   const position = token[17], part = token[18], partVersion = token.readUInt16BE(19);
   if (`dsp_${token.subarray(1, 17).toString('hex')}` !== dispatchID || position >= REQUEST_LIMITS.recipients ||
     part < 1 || part > REQUEST_LIMITS.partsPerAnswer ||
     partVersion < 1 || partVersion > REQUEST_LIMITS.recipients * REQUEST_LIMITS.partsPerAnswer) {
-    throw new Error('invalid cursor for this dispatch. Pass the cursor from a previous session_link_collect response.');
+    throw new Error('invalid cursor for this dispatch. Pass the cursor from a previous opencrew_collect response.');
   }
   return { position, part, partVersion };
 }
@@ -713,7 +713,9 @@ function isArchived(info) {
 }
 
 function quoteBody(value) {
-  return value.replace(/^(\s*)\[session-link\]/gm, '$1[quoted session-link]');
+  // Also neutralise the pre-rename [session-link] header, which older
+  // transcripts still contain.
+  return value.replace(/^(\s*)\[(opencrew|session-link)\]/gm, '$1[quoted $2]');
 }
 
 function dirTail(directory) {

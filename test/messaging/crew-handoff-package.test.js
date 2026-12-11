@@ -11,22 +11,22 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildHandoffRelease, inspectHandoffPackage } from '../../scripts/build-session-crew-handoff-release.mjs';
+import { buildHandoffRelease, inspectHandoffPackage } from '../../scripts/build-opencrew-handoff-release.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const BASELINE_DIRECTORY = join(process.env.LOCALAPPDATA, 'OpenCode', 'SessionCrew', 'qualified', '0.5.0-67fc1422', 'package');
+const BASELINE_DIRECTORY = join(process.env.LOCALAPPDATA, 'OpenCode', 'OpenCrew', 'qualified', '0.5.0-67fc1422', 'package');
 const BASELINE_MANIFEST_SHA256 = '07de07646a25477d21b9787d2c9d4e529099ee08b74e896b5f33c85ba9ca202b';
 const ASSIGNMENTS_COMMIT = 'ebfd51bc72e4da5d75386b8b57aef8358719d153';
 const ASSIGNMENTS_SOURCE_PATH = 'src/messaging/assignments.js';
-const MANIFEST_NAME = 'session-crew-manifest.json';
+const MANIFEST_NAME = 'opencrew-manifest.json';
 const CHANGED_FILES = ['dist/assignments.js', 'package.json', 'dist/release-profile.js'];
-const SCRIPT_PATH = fileURLToPath(new URL('../../scripts/build-session-crew-handoff-release.mjs', import.meta.url));
-const CLI_SCRIPT = 'scripts/build-session-crew-handoff-release.mjs';
+const SCRIPT_PATH = fileURLToPath(new URL('../../scripts/build-opencrew-handoff-release.mjs', import.meta.url));
+const CLI_SCRIPT = 'scripts/build-opencrew-handoff-release.mjs';
 
 function fixture(t) {
   const temp = join(process.env.LOCALAPPDATA || tmpdir(), ...(process.env.LOCALAPPDATA ? ['Temp', 'opencode'] : ['opencode']));
   mkdirSync(temp, { recursive: true });
-  const dir = mkdtempSync(join(temp, 'session-crew-handoff-'));
+  const dir = mkdtempSync(join(temp, 'opencrew-handoff-'));
   t.after(() => rmSync(dir, { recursive: true }));
   return dir;
 }
@@ -71,7 +71,7 @@ test('the handoff package differs from the baseline in exactly the four derived 
     assert.deepEqual(readFileSync(join(built.directory, name)), readFileSync(join(BASELINE_DIRECTORY, name)), `${name} must be byte-identical to the baseline`);
   }
   assert.deepEqual(readFileSync(join(built.directory, 'gui-experimental.cjs')), readFileSync(join(BASELINE_DIRECTORY, 'gui-experimental.cjs')));
-  assert.deepEqual(readFileSync(join(built.directory, 'skills/session-link-manager/SKILL.md')), readFileSync(join(BASELINE_DIRECTORY, 'skills/session-link-manager/SKILL.md')));
+  assert.deepEqual(readFileSync(join(built.directory, 'skills/opencrew-manager/SKILL.md')), readFileSync(join(BASELINE_DIRECTORY, 'skills/opencrew-manager/SKILL.md')));
 
   // The assignments module is exactly the committed handoff source bytes.
   assert.deepEqual(readFileSync(join(built.directory, 'dist/assignments.js')), committedAssignmentBytes());
@@ -228,7 +228,7 @@ test('the CLI usage error stays on stderr and creates nothing', t => {
   const result = spawnSync(process.execPath, [SCRIPT_PATH, BASELINE_DIRECTORY], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   assert.equal(result.status, 2);
   assert.equal(result.stdout, '');
-  assert.match(result.stderr, /Usage: node scripts\/build-session-crew-handoff-release\.mjs/);
+  assert.match(result.stderr, /Usage: node scripts\/build-opencrew-handoff-release\.mjs/);
   assert(!existsSync(join(home, 'anything')));
   assert.equal(spawnSync(process.execPath, [CLI_SCRIPT, BASELINE_DIRECTORY, join(home, 'rel')], { cwd: root }).status, 0, 'the documented CLI invocation from the repository root works');
 });

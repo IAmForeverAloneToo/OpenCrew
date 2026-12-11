@@ -8,6 +8,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { defaultDataDir } from '../src/messaging/legacy-names.js';
 
 const [gateArg, mode] = process.argv.slice(2);
 const temp = path.join(process.env.LOCALAPPDATA, 'Temp', 'opencode');
@@ -28,14 +29,14 @@ const prior = stage ? null : JSON.parse(fs.readFileSync(path.join(gate,'native-s
 const root = stage ? fs.mkdtempSync(path.join(gate,'fixture-')) : prior.root;
 assert(path.dirname(root) === gate && path.basename(root).startsWith('fixture-'));
 const a = path.join(root,'manager-a'), b = path.join(root,'manager-b');
-const prefix = stage ? 'slwm_stage_' : 'session_link_';
-const stageID = 'session-link-worker-model-stage';
+const prefix = stage ? 'slwm_stage_' : 'opencrew_';
+const stageID = 'opencrew-worker-model-stage';
 const stageDb = path.join(root,'fixture-mail');
 const home = process.env.USERPROFILE;
-// Set SESSION_CREW_MANAGER_MODEL and SESSION_CREW_ALT_MODEL (providerID/modelID) for your OpenCode setup.
+// Set OPENCREW_MANAGER_MODEL and OPENCREW_ALT_MODEL (providerID/modelID) for your OpenCode setup.
 const parseModel = (value) => { const [providerID, id] = value.split('/'); return { providerID, id }; };
-const managerModel = parseModel(process.env.SESSION_CREW_MANAGER_MODEL ?? 'example-provider/example-model');
-const sol = parseModel(process.env.SESSION_CREW_ALT_MODEL ?? 'example-gateway/example-model-b');
+const managerModel = parseModel(process.env.OPENCREW_MANAGER_MODEL ?? process.env.SESSION_CREW_MANAGER_MODEL ?? 'example-provider/example-model');
+const sol = parseModel(process.env.OPENCREW_ALT_MODEL ?? process.env.SESSION_CREW_ALT_MODEL ?? 'example-gateway/example-model-b');
 const ref = m => `${m.providerID}/${m.id}`;
 const same = (observed, model, variant) => observed?.providerID === model.providerID && observed.id === model.id && (observed.variant ?? 'default') === variant;
 const report = { mode, root, pid:api('get','/api/info').pid, checks:[], sessions:[], workerIDs:[] };
@@ -57,12 +58,12 @@ function setup() {
   for(const dir of [a,b]) fs.mkdirSync(dir,{recursive:true});
   if(!stage) return;
   const dir=path.join(root,'fixture-plugin');fs.mkdirSync(dir);
-  for (const file of ['index.js','delivery.js','store-utils.js','standalone-hire.js','worker-placement.js','worker-model.js']) fs.copyFileSync(path.join(gate,'candidate','dist',file),path.join(dir,file));
+  for (const file of ['index.js','delivery.js','legacy-names.js','store-utils.js','standalone-hire.js','worker-placement.js','worker-model.js']) fs.copyFileSync(path.join(gate,'candidate','dist',file),path.join(dir,file));
   const entry=path.join(dir,'index.js');
   const original=fs.readFileSync(entry,'utf8');
-  const patched=original.replace('const PLUGIN_ID = "opencode-session-link";',`const PLUGIN_ID = "${stageID}";`)
+  const patched=original.replace('const PLUGIN_ID = "opencrew";',`const PLUGIN_ID = "${stageID}";`)
     .replace(/^const DATA_DIR = .*;$/m,`const DATA_DIR = ${JSON.stringify(stageDb)};`)
-    .replaceAll('session_link_',prefix).replaceAll('__sessionLink','__slWorkerModelStage');
+    .replaceAll('opencrew_',prefix).replaceAll('__opencrew','__slWorkerModelStage');
   assert(patched.includes(`const DATA_DIR = ${JSON.stringify(stageDb)};`));
   fs.writeFileSync(entry,patched);fs.writeFileSync(path.join(dir,'package.json'),'{"type":"module"}\n');
   const config=JSON.stringify({plugin:[pathToFileURL(dir).href]},null,2);
@@ -108,7 +109,7 @@ let db;
 try {
   setup();const mgr=create(a,'manager A'), other=create(b,'manager B');
   if(stage) await until(()=>[a,b].every(d=>api('get','/api/plugin'+locationQuery(d)).some(p=>p.id===stageID&&p.state?.status==='active')),'stage plugin loaded');
-  const pathDB=stage?path.join(stageDb,'mailbox.db'):path.join(home,'.local','share','opencode','session-link','mailbox.db');
+  const pathDB=stage?path.join(stageDb,'mailbox.db'):path.join(defaultDataDir(home),'mailbox.db');
   db=new DatabaseSync(pathDB,{readOnly:true});
   const ledger=db.prepare('SELECT session_id,manager,status FROM workers WHERE name=? AND manager=?');
   const track=entry=>{report.sessions.push(entry.session_id);report.workerIDs.push(entry.session_id);return entry.session_id;};

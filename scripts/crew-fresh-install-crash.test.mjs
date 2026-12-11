@@ -3,11 +3,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { createFreshCrewInstaller } from './session-crew-fresh-install.mjs';
-import { initializeFreshCrewMailbox } from './session-crew-fresh-mailbox.mjs';
+import { createFreshCrewInstaller } from './opencrew-fresh-install.mjs';
+import { initializeFreshCrewMailbox } from './opencrew-fresh-mailbox.mjs';
 
-const engine=new URL('./session-crew-fresh-install.mjs',import.meta.url).href;
-const bootstrap=new URL('./session-crew-fresh-mailbox.mjs',import.meta.url).href;
+const engine=new URL('./opencrew-fresh-install.mjs',import.meta.url).href;
+const bootstrap=new URL('./opencrew-fresh-mailbox.mjs',import.meta.url).href;
 
 for(const [boundary,expected] of [
   ['mailbox-published',[true,false,false]],
@@ -17,7 +17,7 @@ for(const [boundary,expected] of [
   const root=fs.mkdtempSync(path.join(process.env.LOCALAPPDATA,'Temp/opencode/crew-fresh-crash-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const home=path.join(root,'home');fs.mkdirSync(home);
-  const packageDirectory=path.join(process.env.LOCALAPPDATA,'OpenCode/SessionCrew/qualified/0.5.0-67fc1422/package');
+  const packageDirectory=path.join(process.env.LOCALAPPDATA,'OpenCode/OpenCrew/qualified/0.5.0-67fc1422/package');
   const installer=createFreshCrewInstaller({home,packageDirectory,initializeMailbox:initializeFreshCrewMailbox,assertOffline:()=>true});
   const plan=await installer.preflight();
   const child=spawnSync(process.execPath,['--input-type=module','-'],{

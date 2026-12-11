@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { manager, queueHarness, scope, secondWorker, worker } from '../../scripts/session-crew-organization-queue-fixture.mjs';
+import { manager, queueHarness, scope, secondWorker, worker } from '../../scripts/opencrew-organization-queue-fixture.mjs';
 import { getOrganizationScheduledClaim } from '../../src/messaging/organization/queue.js';
 import { createOrganizationSchedules } from '../../src/messaging/organization/schedules.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';

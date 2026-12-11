@@ -1,4 +1,4 @@
-// Organization passive alerts for Session Crew (checkpoint 13a, core lane).
+// Organization passive alerts for OpenCrew (checkpoint 13a, core lane).
 //
 // This module is a source library only. It derives and persists at most one
 // durable scoped notice per exact current queue claim, for the exact current
@@ -248,21 +248,21 @@ function invalid(message) {
 // never converted to an absence, a null notice or a silent skip.
 function factInvalid(message) {
   return controlError(
-    `Session Crew organization alerts received an invalid or inconsistent fact${message ? `: ${message}` : ''}. The observation failed closed; nothing was recorded.`,
+    `OpenCrew organization alerts received an invalid or inconsistent fact${message ? `: ${message}` : ''}. The observation failed closed; nothing was recorded.`,
     'ORG_ALERTS_FACT_INVALID',
   );
 }
 
 function schemaError(detail) {
   return controlError(
-    `Session Crew organization alerts storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
+    `OpenCrew organization alerts storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
     'ORG_ALERTS_SCHEMA_INVALID',
   );
 }
 
 function notInitialized() {
   return controlError(
-    'Session Crew organization alerts storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
+    'OpenCrew organization alerts storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
     'ORG_ALERTS_NOT_INITIALIZED',
   );
 }
@@ -300,7 +300,7 @@ function beginOwned(db, mode) {
   } catch (error) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw controlError(
-        'Session Crew organization alerts storage cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew organization alerts storage cannot start its own transaction inside another open transaction; no state was changed.',
         'ORG_ALERTS_TRANSACTION_OPEN',
       );
     }

@@ -9,11 +9,11 @@ let n = 0;
 
 async function fixture(t) {
   const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-correlated-'));
-  const prior = process.env.SESSION_LINK_DATA_DIR;
-  process.env.SESSION_LINK_DATA_DIR = root;
+  const prior = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = root;
   const { setup } = await import(`../../src/messaging/server.js?correlated=${++n}`);
-  if (prior === undefined) delete process.env.SESSION_LINK_DATA_DIR;
-  else process.env.SESSION_LINK_DATA_DIR = prior;
+  if (prior === undefined) delete process.env.OPENCREW_DATA_DIR;
+  else process.env.OPENCREW_DATA_DIR = prior;
   const events = [], tools = new Map(), sessions = new Set([manager, worker, outsider]);
   let onDelivery, transcriptReads = 0;
   const session = {
@@ -25,7 +25,7 @@ async function fixture(t) {
   const dispose = await setup({ session, location: { directory: root }, tool: { transform(edit) { edit({ add(def) { tools.set(def.name, def); } }); } } });
   const db = new DatabaseSync(join(root, 'mailbox.db'));
   t.after(async () => { db.close(); await dispose(); rmSync(root, { recursive: true }); });
-  const call = (name, input, sessionID) => tools.get(`session_link_${name}`).execute(input, { sessionID, agent: 'general', id: 'call_fixture', messageID: 'msg_fixture' });
+  const call = (name, input, sessionID) => tools.get(`opencrew_${name}`).execute(input, { sessionID, agent: 'general', id: 'call_fixture', messageID: 'msg_fixture' });
   return { events, call, db, listen: fn => { onDelivery = fn; }, reads: () => transcriptReads };
 }
 

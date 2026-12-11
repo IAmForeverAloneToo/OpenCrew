@@ -1,4 +1,4 @@
-// Synthetic contract tests for the Session Crew graph decision receipt
+// Synthetic contract tests for the OpenCrew graph decision receipt
 // verification seam (checkpoint 8b, source-only and unwired). No live
 // OpenCode database, plugin, host, session, mailbox, file, API, evidence,
 // config or credential access, and no real operator keys: every Ed25519 key
@@ -176,7 +176,7 @@ test('an existing supervision grant cannot be replayed as a decision receipt', (
   // purpose before any signature or expectation is even considered.
   const grant = {
     version: 1,
-    purpose: 'session-crew/fixed-review-v1',
+    purpose: 'opencrew/fixed-review-v1',
     grantID: randomUUID(),
     packageSha256: newDigest('grant-package'),
     mailboxIdentity: { dev: '2049', ino: '17605477609832341002' },
@@ -191,7 +191,7 @@ test('an existing supervision grant cannot be replayed as a decision receipt', (
   };
   const bytes = makeReceipt(grant, pinned.privateKey);
   assert.throws(() => verify(bytes, pinned.publicKey, baseExpected(basePayload())), /contract fields/);
-  const wrongPurpose = basePayload({ purpose: 'session-crew/fixed-review-v1' });
+  const wrongPurpose = basePayload({ purpose: 'opencrew/fixed-review-v1' });
   assert.throws(() => verify(makeReceipt(wrongPurpose, pinned.privateKey), pinned.publicKey, baseExpected(wrongPurpose)), /purpose/);
 });
 

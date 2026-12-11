@@ -4,10 +4,10 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { qualifyFixtureToolCall, waitForFixtureTurn } from '../../scripts/session-crew-native-harness.mjs';
+import { qualifyFixtureToolCall, waitForFixtureTurn } from '../../scripts/opencrew-native-harness.mjs';
 
 const input = { name: 'synthetic', mission: 'fixture' };
-const intended = { name: 'slcrew_qual_hire', id: 'expected_call', state: { status: 'completed', input } };
+const intended = { name: 'ocrew_qual_hire', id: 'expected_call', state: { status: 'completed', input } };
 const maintenance = { name: 'ctx_reduce', id: 'ambient_call', state: { status: 'completed', input: { drop: '2' } } };
 
 test('the known completed context action is recorded without hiding the exact commanded call', () => {
@@ -21,7 +21,7 @@ test('context activity alone, duplicate or changed commands, and unrelated tools
     [maintenance],
     [maintenance, intended, intended],
     [maintenance, { ...intended, state: { ...intended.state, input: { ...input, name: 'different' } } }],
-    [intended, { name: 'slcrew_qual_assign', id: 'different_call', state: { status: 'completed', input: {} } }],
+    [intended, { name: 'ocrew_qual_assign', id: 'different_call', state: { status: 'completed', input: {} } }],
     [intended, { ...maintenance, state: { ...maintenance.state, status: 'error' } }],
   ]) assert.throws(() => qualifyFixtureToolCall(calls, intended.name, input), assert.AssertionError);
 });
@@ -78,7 +78,7 @@ test('an interrupted verifier leaves its progress and ownership, not a final rec
   const isolatedLocal = join(scratch, 'Local');
   const gate = join(isolatedLocal, 'Temp', 'opencode', 'sl-manager-0000000000');
   mkdirSync(gate, { recursive: true });
-  const harness = new URL('../../scripts/session-crew-native-harness.mjs', import.meta.url).href;
+  const harness = new URL('../../scripts/opencrew-native-harness.mjs', import.meta.url).href;
   const script = `
     import { nativeFixture } from ${JSON.stringify(harness)};
     const f = nativeFixture(process.argv[1], 'unused-without-setup');

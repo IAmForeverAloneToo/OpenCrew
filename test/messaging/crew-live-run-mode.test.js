@@ -5,17 +5,17 @@ import { join, dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, before, after } from 'node:test';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
-import { createActivationInstaller } from '../../scripts/session-crew-activation-engine.mjs';
-import { runLiveModeOperator } from '../../scripts/session-crew-live-run-mode.mjs';
-import { fingerprintMailbox } from '../../scripts/session-crew-mailbox-fingerprint.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
+import { createActivationInstaller } from '../../scripts/opencrew-activation-engine.mjs';
+import { runLiveModeOperator } from '../../scripts/opencrew-live-run-mode.mjs';
+import { fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
 import { readActivationProfile } from '../../src/messaging/release-profile.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
 
 const onWindows = process.platform === 'win32';
-const stamp = fileURLToPath(new URL('../../scripts/session-crew-live-run-mode.mjs', import.meta.url));
-const markers = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OPENCODE_CONFIG_DIR', 'SESSION_LINK_DATA_DIR'];
+const stamp = fileURLToPath(new URL('../../scripts/opencrew-live-run-mode.mjs', import.meta.url));
+const markers = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OPENCODE_CONFIG_DIR', 'OPENCREW_DATA_DIR'];
 let root, v1, v2, seed;
 
 before(async () => {
@@ -23,17 +23,17 @@ before(async () => {
   root = fs.mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'sc-mode-tests-'));
   v1 = join(root, 'baseline-package'); v2 = join(root, 'activation-package');
   await buildV031ReleaseFixture(root, v1);
-  buildSessionCrew(v2, { activation: true });
+  buildOpenCrew(v2, { activation: true });
   const data = join(root, 'seed');
   seed = join(data, 'mailbox.db');
-  const prior = process.env.SESSION_LINK_DATA_DIR;
-  process.env.SESSION_LINK_DATA_DIR = data;
+  const prior = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = data;
   try {
     const plugin = (await import(pathToFileURL(join(v1, 'index.js')).href)).default;
     const stop = await plugin.setup({ location: { directory: root }, session: { hook() {} }, tool: { transform() {} } });
     await stop();
   } finally {
-    if (prior === undefined) delete process.env.SESSION_LINK_DATA_DIR; else process.env.SESSION_LINK_DATA_DIR = prior;
+    if (prior === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = prior;
   }
   useDb(seed, db => {
     db.exec("INSERT INTO workers(session_id,name,manager,hired_at,status) VALUES('ses_test_worker','test-worker','ses_test_manager',1,'active')");
@@ -50,9 +50,9 @@ function useDb(file, work, writable = false) {
 async function fixture() {
   const home = fs.mkdtempSync(join(root, 'owner-'));
   const config = join(home, '.config', 'opencode');
-  const pkg = join(config, 'plugins', 'opencode-session-link');
-  const work = join(config, '.session-crew-activation');
-  const mailbox = join(home, '.local', 'share', 'opencode', 'session-link', 'mailbox.db');
+  const pkg = join(config, 'plugins', 'opencrew');
+  const work = join(config, '.opencrew-activation');
+  const mailbox = join(home, '.local', 'share', 'opencode', 'opencrew', 'mailbox.db');
   fs.mkdirSync(dirname(mailbox), { recursive: true });
   fs.mkdirSync(dirname(pkg), { recursive: true });
   fs.copyFileSync(seed, mailbox);
@@ -199,7 +199,7 @@ check('the real CLI shows status but refuses a piped confirmation and all altern
   assert.equal(denied.status, 1); assert.match(denied.stderr, /interactive local terminal/);
   const path = cli(['resume', '--mailbox', f.mailbox]);
   assert.equal(path.status, 1); assert.match(path.stderr, /Usage:/);
-  const overrides = cli(['status'], { env: { ...f.env, SESSION_LINK_DATA_DIR: dirname(f.mailbox) } });
+  const overrides = cli(['status'], { env: { ...f.env, OPENCREW_DATA_DIR: dirname(f.mailbox) } });
   assert.equal(overrides.status, 1); assert.match(overrides.stderr, /non-default/);
   assert.deepEqual(f.snap(), initial);
 });

@@ -5,13 +5,13 @@ import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 test('playbook stage is an exclusive panel-free package that refuses startup outside its private profile', {skip:process.platform!=='win32'}, t=>{
   const root=fs.mkdtempSync(path.join(process.env.LOCALAPPDATA,'Temp','opencode','crew-playbook-stage-test-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const {directory,manifest}=buildSessionCrew(path.join(root,'stage'),{playbookStage:true});
+  const {directory,manifest}=buildOpenCrew(path.join(root,'stage'),{playbookStage:true});
   assert.equal(manifest.profile,'playbook-stage');
   assert.equal(manifest.mailboxSchemaVersion,2);
   const expected=['definitions.js','file-proofs.js','flow-proofs.js','graph-runs.js','host-tools.js','library.js','runs.js','stage-host.js'].map(f=>`dist/playbooks/${f}`);
@@ -19,7 +19,7 @@ test('playbook stage is an exclusive panel-free package that refuses startup out
   assert(!manifest.files.some(f=>f.path.startsWith('skills/')||f.path==='gui-experimental.cjs'));
   for(const f of manifest.files)assert.equal(sha256(fs.readFileSync(path.join(directory,f.path))),f.sha256);
   for(const mode of ['coreOnly','activation','supervisionStage','supervisionCutover','supervisionRelease']){
-    assert.throws(()=>buildSessionCrew(path.join(root,mode),{playbookStage:true,[mode]:true}),/private playbook stage/);
+    assert.throws(()=>buildOpenCrew(path.join(root,mode),{playbookStage:true,[mode]:true}),/private playbook stage/);
     assert(!fs.existsSync(path.join(root,mode)));
   }
   const home=path.join(root,'home');const local=path.join(home,'AppData','Local');
@@ -31,7 +31,7 @@ test('playbook stage is an exclusive panel-free package that refuses startup out
     try { await entry.setup({}); process.exitCode=5; }
     catch(error) { if(!/dedicated private stage.*No mailbox was opened/.test(error.message)) throw error; console.log('REFUSED'); }
   `],{encoding:'utf8',timeout:8000,env:{SystemRoot:process.env.SystemRoot,HOME:home,USERPROFILE:home,LOCALAPPDATA:local,
-    OPENCODE_SIMULATE:'1',SESSION_LINK_DATA_DIR:data}});
+    OPENCODE_SIMULATE:'1',OPENCREW_DATA_DIR:data}});
   assert.equal(child.status,0,child.stderr);
   assert.equal(child.stdout.trim(),'REFUSED');
   assert(!fs.existsSync(data));
@@ -46,11 +46,11 @@ test('the operator witness build option validates pins before output and cannot 
   const pin=pair.publicKey.export({format:'der',type:'spki'}).toString('base64url');
   for(const value of ['',null,'A'.repeat(59),pin+'=',`${pin}\n`,pair.publicKey,
     pair.privateKey.export({format:'der',type:'pkcs8'}).toString('base64url')]) {
-    assert.throws(()=>buildSessionCrew(out,{playbookStage:true,playbookDecisionStagePublicKey:value}),/canonical Ed25519 SPKI public key/);
+    assert.throws(()=>buildOpenCrew(out,{playbookStage:true,playbookDecisionStagePublicKey:value}),/canonical Ed25519 SPKI public key/);
     assert(!fs.existsSync(out));
   }
   for(const options of [{},{coreOnly:true},{activation:true},{supervisionRelease:true}]) {
-    assert.throws(()=>buildSessionCrew(out,{...options,playbookDecisionStagePublicKey:pin}),/only available in the private playbook stage/);
+    assert.throws(()=>buildOpenCrew(out,{...options,playbookDecisionStagePublicKey:pin}),/only available in the private playbook stage/);
     assert(!fs.existsSync(out));
   }
 });
@@ -59,9 +59,9 @@ test('only the explicit private witness artifact carries the three verification 
   const root=fs.mkdtempSync(path.join(process.env.LOCALAPPDATA,'Temp','opencode','crew-playbook-witness-tree-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const pin=generateKeyPairSync('ed25519').publicKey.export({format:'der',type:'spki'}).toString('base64url');
-  const normal=buildSessionCrew(path.join(root,'normal'),{playbookStage:true});
-  const witness=buildSessionCrew(path.join(root,'witness'),{playbookStage:true,playbookDecisionStagePublicKey:pin});
-  const repeated=buildSessionCrew(path.join(root,'repeated'),{playbookStage:true,playbookDecisionStagePublicKey:pin});
+  const normal=buildOpenCrew(path.join(root,'normal'),{playbookStage:true});
+  const witness=buildOpenCrew(path.join(root,'witness'),{playbookStage:true,playbookDecisionStagePublicKey:pin});
+  const repeated=buildOpenCrew(path.join(root,'repeated'),{playbookStage:true,playbookDecisionStagePublicKey:pin});
   assert.deepEqual(witness.manifest,repeated.manifest);
   const normalFiles=new Map(normal.manifest.files.map(f=>[f.path,f.sha256]));
   const added=witness.manifest.files.filter(f=>!normalFiles.has(f.path)).map(f=>f.path).sort();

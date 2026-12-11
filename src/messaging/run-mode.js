@@ -1,4 +1,4 @@
-// Store-wide, durable pause for new Session Crew run work.
+// Store-wide, durable pause for new OpenCrew run work.
 //
 // This is an additive single-row policy over the existing mailbox. It does not
 // cancel, revoke or restart any work. Missing or malformed state fails closed:
@@ -12,11 +12,11 @@ export const RUN_MODES = Object.freeze(['paused', 'active']);
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const INVALID_MESSAGE = 'Session Crew run mode policy is missing or invalid; run work is refused. No state was created or guessed.';
-const PAUSED_MESSAGE = 'Session Crew run mode is paused; new run work is refused until an operator resumes it.';
-const CHANGED_MESSAGE = 'Session Crew run mode epoch changed; this run operation was refused. Earlier committed work is unchanged and may require explicit recovery.';
-const BUSY_MESSAGE = 'Session Crew run mode storage is busy; retry the operator command.';
-const STORAGE_MESSAGE = 'Session Crew run mode storage failed; no state was created or guessed.';
+const INVALID_MESSAGE = 'OpenCrew run mode policy is missing or invalid; run work is refused. No state was created or guessed.';
+const PAUSED_MESSAGE = 'OpenCrew run mode is paused; new run work is refused until an operator resumes it.';
+const CHANGED_MESSAGE = 'OpenCrew run mode epoch changed; this run operation was refused. Earlier committed work is unchanged and may require explicit recovery.';
+const BUSY_MESSAGE = 'OpenCrew run mode storage is busy; retry the operator command.';
+const STORAGE_MESSAGE = 'OpenCrew run mode storage failed; no state was created or guessed.';
 
 export class RunModeError extends ManagerControlError {
   constructor(code, message, options = {}) {
@@ -34,7 +34,7 @@ function invalid(cause) {
 function notInitialized() {
   return new RunModeError(
     'RUN_MODE_NOT_INITIALIZED',
-    'Session Crew run mode is not initialized in this mailbox; run work is refused. No state was created or guessed.',
+    'OpenCrew run mode is not initialized in this mailbox; run work is refused. No state was created or guessed.',
   );
 }
 
@@ -66,7 +66,7 @@ function beginOwned(db) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw new RunModeError(
         'RUN_MODE_TRANSACTION',
-        'Session Crew run mode cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew run mode cannot start its own transaction inside another open transaction; no state was changed.',
         { cause: error },
       );
     }
@@ -236,7 +236,7 @@ export function applyRunModeDDL(db) {
   if (db.isTransaction !== true) {
     throw new RunModeError(
       'RUN_MODE_TRANSACTION',
-      'Session Crew run mode DDL requires an open caller transaction; it never starts its own and never autocommits.',
+      'OpenCrew run mode DDL requires an open caller transaction; it never starts its own and never autocommits.',
     );
   }
   ensureModeState(db);

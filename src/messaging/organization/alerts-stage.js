@@ -25,7 +25,7 @@ export function createOrganizationAlertTool(alerts) {
     throw new TypeError('Queue alert tool requires a trusted controller.');
   }
   return Object.freeze({
-    name: 'session_link_queue_alert',
+    name: 'opencrew_queue_alert',
     description: 'Read the existing passive notice for your claimed queue job, or inspect that one job. Does not send or change work.',
     input: {
       type: 'object', additionalProperties: false, required: ['action','goal_id','job_id'],

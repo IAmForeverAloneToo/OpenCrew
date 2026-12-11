@@ -1,4 +1,4 @@
-// Read-only assignment and run board for the Session Crew panel.
+// Read-only assignment and run board for the OpenCrew panel.
 //
 // The panel RPC has no caller identity, so nothing here authorizes an action.
 // The manager session is a display selector that the caller (crew-panel.js) has

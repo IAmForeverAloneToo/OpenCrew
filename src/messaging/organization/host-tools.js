@@ -121,7 +121,7 @@ export function createOrganizationGoalTool(goals) {
     kind: Object.freeze({ type: 'string', enum: Object.freeze(['assignment', 'run']) }),
     id: Object.freeze({ type: 'string', description: 'Exact existing work ID owned by the caller.' }),
     ...paging,
-  }, 'session_link_goal', 'Goal',
+  }, 'opencrew_goal', 'Goal',
   'Create or read a project goal, delegate or revoke access to that goal, or link your own exact existing assignment or playbook run. No action transfers worker ownership, sends a message, advances a run, or records an approval.');
 }
 
@@ -130,6 +130,6 @@ export function createOrganizationQueueTool(queue) {
     goal_id: string, text: string, idempotency_key: string, job_id: string,
     worker: Object.freeze({ type: 'string', description: 'Exact session ID of an active worker you manage.' }),
     ...paging,
-  }, 'session_link_queue', 'Queue',
+  }, 'opencrew_queue', 'Queue',
   'Enqueue work on a goal, list visible queued jobs, claim one exact job for your own worker, or reconcile your earlier claim. Only a new claim can dispatch. Uncertain claims keep their slot; reconciliation never resends.');
 }

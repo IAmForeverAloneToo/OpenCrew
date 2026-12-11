@@ -1,5 +1,5 @@
 // Fresh Windows installer mailbox bootstrap tests (checkpoint 14, data
-// lane): scripts/session-crew-fresh-mailbox.mjs.
+// lane): scripts/opencrew-fresh-mailbox.mjs.
 //
 // Every database is synthetic: a unique directory under the approved
 // Temp/opencode base, created and removed by this test only. No live
@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { after, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { initializeFreshCrewMailbox } from '../../scripts/session-crew-fresh-mailbox.mjs';
+import { initializeFreshCrewMailbox } from '../../scripts/opencrew-fresh-mailbox.mjs';
 import { assertActivationCatalog } from '../../src/messaging/activation-schema.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 

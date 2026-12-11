@@ -1,4 +1,4 @@
-// Synthetic contract tests for the scoped Session Crew playbook library.
+// Synthetic contract tests for the scoped OpenCrew playbook library.
 // No live mailbox, plugin, host, credential or user data is used. Every
 // fixture is a unique SQLite file under the approved local temp directory.
 import assert from 'node:assert/strict';

@@ -43,7 +43,7 @@ test('a reopened run derives progress from the actual assignment and mail tables
   } finally { setup.close(); }
   let current = scoped(), seq = 0;
   const tool = (name, input, sessionID = manager) => {
-    const spec = current.tools.find(t => t.name === 'session_link_' + name);
+    const spec = current.tools.find(t => t.name === 'opencrew_' + name);
     assert(spec, name);
     return spec.execute(input, { sessionID, agent: 'test', messageID: 'msg_test_run', id: `call_${++seq}` });
   };
@@ -107,7 +107,7 @@ const CRASH_RUN_CHILD = `
     admitMail: async () => process.exit(83),
   });
   const run = makeCrewRuns({ db, assignmentAdapter: a.runAdapter });
-  await run.tools.find(t => t.name === 'session_link_run').execute(
+  await run.tools.find(t => t.name === 'opencrew_run').execute(
     { run_id: runID, action: 'advance' }, { sessionID: 'ses_manager', id: 'call_child' },
   );
   throw new Error('The synthetic child missed the crash boundary');
@@ -136,7 +136,7 @@ for (const boundary of ['inside-assignment', 'after-assignment']) {
       });
       return makeCrewRuns({ db, assignmentAdapter: a.runAdapter });
     };
-    const call = (engine, name, input) => engine.tools.find(t => t.name === 'session_link_' + name).execute(input, { sessionID: manager, id: 'call_parent' });
+    const call = (engine, name, input) => engine.tools.find(t => t.name === 'opencrew_' + name).execute(input, { sessionID: manager, id: 'call_parent' });
     const first = real();
     await call(first, 'run_start', { brief: 'Synthetic text.', workers: workers.map(worker => ({ worker, output: worker + '.txt' })), idempotency_key: 'one-run' });
     const [{ runID }] = first.readRuns({ manager }).runs;
@@ -171,7 +171,7 @@ test('adopting older run proof columns holds the actual SQLite write lock during
   competingLocation.exec('PRAGMA busy_timeout=0;');
   const adapter = { checkWorkers: async () => {}, submit: () => assert.fail('migration cannot send'), lookup: () => null };
   const first = makeCrewRuns({ db, assignmentAdapter: adapter });
-  const start = first.tools.find(tool => tool.name === 'session_link_run_start');
+  const start = first.tools.find(tool => tool.name === 'opencrew_run_start');
   await start.execute({ brief: 'synthetic migration sentinel', idempotency_key: 'one',
     workers: [1, 2, 3].map(n => ({ worker: `ses_worker${n}`, output: `memo${n}` })) }, { sessionID: 'ses_manager' });
   db.exec('ALTER TABLE crew_run_steps DROP COLUMN proof_report_id; ALTER TABLE crew_run_steps DROP COLUMN proof_sha256;');

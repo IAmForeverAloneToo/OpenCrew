@@ -1,4 +1,4 @@
-// Organization shared work queue for Session Crew (checkpoint 11, core lane).
+// Organization shared work queue for OpenCrew (checkpoint 11, core lane).
 //
 // This module is a source library only. It owns the persisted organization
 // queue catalog for one exact trusted location: an additive bounded job
@@ -379,14 +379,14 @@ function conflict() {
 
 function schemaError(detail) {
   return controlError(
-    `Session Crew organization queue storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
+    `OpenCrew organization queue storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
     'ORG_QUEUE_SCHEMA_INVALID',
   );
 }
 
 function notInitialized() {
   return controlError(
-    'Session Crew organization queue storage or its slot policy is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
+    'OpenCrew organization queue storage or its slot policy is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
     'ORG_QUEUE_NOT_INITIALIZED',
   );
 }
@@ -486,7 +486,7 @@ function beginOwned(db, mode) {
   } catch (error) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw controlError(
-        'Session Crew organization queue storage cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew organization queue storage cannot start its own transaction inside another open transaction; no state was changed.',
         'ORG_QUEUE_TRANSACTION_OPEN',
       );
     }

@@ -1,4 +1,4 @@
-// Organization goals for Session Crew (checkpoint 10, core lane).
+// Organization goals for OpenCrew (checkpoint 10, core lane).
 //
 // This module is a source library only. It owns the persisted organization
 // goal store for one exact trusted location: goals, one-hop manager
@@ -306,14 +306,14 @@ function conflict() {
 
 function schemaError(detail) {
   return controlError(
-    `Session Crew organization goal storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
+    `OpenCrew organization goal storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
     'ORG_GOAL_SCHEMA_INVALID',
   );
 }
 
 function notInitialized() {
   return controlError(
-    'Session Crew organization goal storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
+    'OpenCrew organization goal storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
     'ORG_GOAL_NOT_INITIALIZED',
   );
 }
@@ -371,7 +371,7 @@ function beginOwned(db, mode) {
   } catch (error) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw controlError(
-        'Session Crew organization goal storage cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew organization goal storage cannot start its own transaction inside another open transaction; no state was changed.',
         'ORG_GOAL_TRANSACTION_OPEN',
       );
     }

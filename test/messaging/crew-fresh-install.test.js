@@ -1,7 +1,7 @@
-// Checkpoint 14 installer lane tests: scripts/session-crew-fresh-install.mjs.
+// Checkpoint 14 installer lane tests: scripts/opencrew-fresh-install.mjs.
 //
 // The fresh installer targets the exact archived qualified keyless 0.5.0
-// artifact (read-only under LOCALAPPDATA/OpenCode/SessionCrew/qualified) and
+// artifact (read-only under LOCALAPPDATA/OpenCode/OpenCrew/qualified) and
 // installs it into blank synthetic fixture homes under the approved temp
 // root only. No live profile, config, plugin path or credential is ever
 // read or written, nothing is started, downloaded, deployed or committed.
@@ -17,14 +17,14 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { createFreshCrewInstaller } from '../../scripts/session-crew-fresh-install.mjs';
-import { initializeFreshCrewMailbox } from '../../scripts/session-crew-fresh-mailbox.mjs';
-import { inspectHandoffPackage } from '../../scripts/build-session-crew-handoff-release.mjs';
+import { createFreshCrewInstaller } from '../../scripts/opencrew-fresh-install.mjs';
+import { initializeFreshCrewMailbox } from '../../scripts/opencrew-fresh-mailbox.mjs';
+import { inspectHandoffPackage } from '../../scripts/build-opencrew-handoff-release.mjs';
 import { readActivationPermit } from '../../src/messaging/activation-permit.js';
 import { readProductionSupervisionPermit } from '../../src/messaging/supervision/production-permit.js';
 import { SUPERVISION_BASELINE_MANIFEST_SHA256 } from '../../src/messaging/supervision-release-guard.js';
 
-const ARCHIVE = join(process.env.LOCALAPPDATA || tmpdir(), 'OpenCode', 'SessionCrew', 'qualified', '0.5.0-67fc1422', 'package');
+const ARCHIVE = join(process.env.LOCALAPPDATA || tmpdir(), 'OpenCode', 'OpenCrew', 'qualified', '0.5.0-67fc1422', 'package');
 const PINNED_MANIFEST = '07de07646a25477d21b9787d2c9d4e529099ee08b74e896b5f33c85ba9ca202b';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const isWin32 = process.platform === 'win32';
@@ -52,10 +52,10 @@ function pathsFor(home) {
     json: join(configRoot, 'opencode.json'),
     jsonc: join(configRoot, 'opencode.jsonc'),
     plugins: join(configRoot, 'plugins'),
-    plugin: join(configRoot, 'plugins', 'opencode-session-link'),
+    plugin: join(configRoot, 'plugins', 'opencrew'),
     dataRoot: join(home, '.local', 'share', 'opencode'),
-    mailbox: join(home, '.local', 'share', 'opencode', 'session-link'),
-    lock: join(home, '.session-crew-fresh-install.lock'),
+    mailbox: join(home, '.local', 'share', 'opencode', 'opencrew'),
+    lock: join(home, '.opencrew-fresh-install.lock'),
   };
 }
 
@@ -86,7 +86,7 @@ test('preflight is non-writing, metadata-only and frozen on a blank home', async
   assert.deepEqual(Object.keys(plan).sort(), ['approval', 'boundaries', 'configName', 'destinations', 'installedRunMode',
     'installer', 'keyless', 'manifestSha256', 'operatorPublicKey', 'packageDirectory', 'packageFileCount',
     'packageVersion', 'requiredAbsent', 'targetHome']);
-  assert.equal(plan.installer, 'session-crew-fresh-install');
+  assert.equal(plan.installer, 'opencrew-fresh-install');
   assert.equal(plan.targetHome, home);
   assert.equal(plan.packageDirectory, ARCHIVE);
   assert.equal(plan.packageVersion, '0.5.0');
@@ -204,7 +204,7 @@ test('a hardlinked existing config is refused conservatively', async t => {
 });
 
 test('zero work on an existing plugin, other plugin names or older backups', async t => {
-  for (const entry of ['opencode-session-link', 'some-other-plugin', 'opencode-session-link.bak', 'opencode-session-link-0.4']) {
+  for (const entry of ['opencrew', 'some-other-plugin', 'opencrew.bak', 'opencrew-0.4']) {
     const home = blankHome(t);
     const p = pathsFor(home);
     mkdirSync(join(p.plugins, entry), { recursive: true });
@@ -230,14 +230,14 @@ test('zero work on an existing, legacy or linked mailbox footprint', async t => 
   const cases = [
     ['directory', home => mkdirSync(pathsFor(home).mailbox, { recursive: true })],
     ['file', home => { mkdirSync(pathsFor(home).dataRoot, { recursive: true }); writeFileSync(pathsFor(home).mailbox, 'x'); }],
-    ['legacy sibling', home => mkdirSync(join(pathsFor(home).dataRoot, 'session-link-old'), { recursive: true })],
+    ['legacy sibling', home => mkdirSync(join(pathsFor(home).dataRoot, 'opencrew-old'), { recursive: true })],
   ];
   for (const [, setup] of cases) {
     const home = blankHome(t);
     setup(home);
     const installer = makeInstaller(home);
-    await assert.rejects(() => installer.preflight(), /session-link/);
-    await assert.rejects(() => installer.apply({ approval: 'c'.repeat(64) }), /session-link/);
+    await assert.rejects(() => installer.preflight(), /opencrew/);
+    await assert.rejects(() => installer.apply({ approval: 'c'.repeat(64) }), /opencrew/);
     assert(!existsSync(pathsFor(home).json));
     assert(!existsSync(pathsFor(home).plugin));
     assert(!existsSync(pathsFor(home).lock));
@@ -249,7 +249,7 @@ test('zero work on an existing, legacy or linked mailbox footprint', async t => 
     const target = join(home, 'junction-target');
     mkdirSync(target);
     symlinkSync(target, p.mailbox, 'junction');
-    await assert.rejects(() => makeInstaller(home).preflight(), /session-link/);
+    await assert.rejects(() => makeInstaller(home).preflight(), /opencrew/);
     rmSync(p.mailbox, { force: true });
   }
 });
@@ -310,7 +310,7 @@ test('an interrupted publication leaves the mailbox first, never retries and del
   assert(!existsSync(p.json));
   // The interrupted attempt's lock and staging remain as the disposition.
   assert(existsSync(p.lock));
-  const stages = () => readdirSync(home).filter(name => name.startsWith('.session-crew-fresh-install-staging-'));
+  const stages = () => readdirSync(home).filter(name => name.startsWith('.opencrew-fresh-install-staging-'));
   assert.equal(stages().length, 1);
 
   // No retry on partial: both a new preflight and the same approval refuse.
@@ -329,7 +329,7 @@ test('an approval that does not bind the current state is refused with zero work
   const plan = await installer.preflight();
   // A changed target state is caught by the fresh state check itself.
   mkdirSync(p.mailbox, { recursive: true });
-  await assert.rejects(() => installer.apply({ approval: plan.approval }), /session-link/);
+  await assert.rejects(() => installer.apply({ approval: plan.approval }), /opencrew/);
   // The stale state is left untouched (no deletion, no lock, no staging).
   assert(existsSync(p.mailbox));
   assert(!existsSync(p.lock));

@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { HANDOFF_CHECKS, HANDOFF_MANIFEST_SHA256, HANDOFF_QUALIFICATION_SOURCE_FILES, handoffSourceSeal, readHandoffProof } from '../../scripts/session-crew-handoff-proof.mjs';
-import { PRODUCTION_HOST, PRODUCTION_MANIFEST } from '../../scripts/session-crew-production-proof.mjs';
+import { HANDOFF_CHECKS, HANDOFF_MANIFEST_SHA256, HANDOFF_QUALIFICATION_SOURCE_FILES, handoffSourceSeal, readHandoffProof } from '../../scripts/opencrew-handoff-proof.mjs';
+import { PRODUCTION_HOST, PRODUCTION_MANIFEST } from '../../scripts/opencrew-production-proof.mjs';
 
 test('the cutover witness pins the package, the source, the host and every completed native check', t => {
   const parent = process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : tmpdir();

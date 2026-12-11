@@ -1,4 +1,4 @@
-﻿// Independent offline contract tests for the Session Crew Phase 2 read panel.
+﻿// Independent offline contract tests for the OpenCrew Phase 2 read panel.
 //
 // All state is a unique synthetic SQLite database under Temp/opencode plus an
 // injected run fake. No native host, installed plugin, configuration, user data

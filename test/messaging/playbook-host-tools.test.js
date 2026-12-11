@@ -216,10 +216,10 @@ test('the descriptors are frozen with exact names and 2.2.5-safe schemas', () =>
   const tools = createPlaybookTools({ library, runs });
   assert.ok(Object.isFrozen(tools));
   assert.deepEqual(tools.map(tool => tool.name), [
-    'session_link_playbook_save',
-    'session_link_playbook_read',
-    'session_link_playbook_list',
-    'session_link_playbook_run',
+    'opencrew_playbook_save',
+    'opencrew_playbook_read',
+    'opencrew_playbook_list',
+    'opencrew_playbook_run',
   ]);
   for (const tool of tools) {
     assert.ok(Object.isFrozen(tool));
@@ -236,7 +236,7 @@ test('the descriptors are frozen with exact names and 2.2.5-safe schemas', () =>
     assert.ok(!serialized.includes('"pattern"'), `${tool.name} schema uses an unsupported constraint`);
     assert.ok(!serialized.includes('$ref'), `${tool.name} schema uses an unsupported reference`);
   }
-  const runTool = tools.find(tool => tool.name === 'session_link_playbook_run');
+  const runTool = tools.find(tool => tool.name === 'opencrew_playbook_run');
   assert.deepEqual(runTool.input.required, ['action']);
   assert.deepEqual(runTool.input.properties.action.enum, ['prepare', 'read', 'advance', 'replace', 'decision']);
 });
@@ -246,18 +246,18 @@ test('host-passed extras reach the handler and are rejected by post-validation',
   const runs = { prepare: async () => {}, read: async () => {}, advance: async () => {}, replace: async () => {} };
   const tools = new Map(createPlaybookTools({ library, runs }).map(tool => [tool.name, tool.execute]));
   const call = { sessionID: OWNER };
-  await assert.rejects(tools.get('session_link_playbook_save')({ kind: 'team', id: 'x', expectedRevision: 0, definition: {}, rogue: 1 }, call), /unsupported input field/);
-  await assert.rejects(tools.get('session_link_playbook_read')({ kind: 'team', id: 'x', revision: 1, rogue: 1 }, call), /unsupported input field/);
-  await assert.rejects(tools.get('session_link_playbook_list')({ kind: 'team', after: '', limit: 5, rogue: 1 }, call), /unsupported input field/);
-  await assert.rejects(tools.get('session_link_playbook_run')({ action: 'prepare', run_id: 'run_1', team: {}, workflow: {}, worker: WORKER, idempotency_key: 'k', brief: 'b' }, call), /does not accept/);
-  await assert.rejects(tools.get('session_link_playbook_run')({ action: 'read', run_id: 'run_1', [Symbol('rogue')]: 1 }, call), /symbol/);
+  await assert.rejects(tools.get('opencrew_playbook_save')({ kind: 'team', id: 'x', expectedRevision: 0, definition: {}, rogue: 1 }, call), /unsupported input field/);
+  await assert.rejects(tools.get('opencrew_playbook_read')({ kind: 'team', id: 'x', revision: 1, rogue: 1 }, call), /unsupported input field/);
+  await assert.rejects(tools.get('opencrew_playbook_list')({ kind: 'team', after: '', limit: 5, rogue: 1 }, call), /unsupported input field/);
+  await assert.rejects(tools.get('opencrew_playbook_run')({ action: 'prepare', run_id: 'run_1', team: {}, workflow: {}, worker: WORKER, idempotency_key: 'k', brief: 'b' }, call), /does not accept/);
+  await assert.rejects(tools.get('opencrew_playbook_run')({ action: 'read', run_id: 'run_1', [Symbol('rogue')]: 1 }, call), /symbol/);
 });
 
 test('the tool envelope refuses proxies, accessors and hidden fields without invoking them', async () => {
   let touched = 0;
   const unused = async () => { touched++; };
   const library = {save:unused,read:unused,list:unused}, runs={prepare:unused,read:unused,advance:unused,replace:unused};
-  const run = createPlaybookTools({library,runs}).find(tool=>tool.name==='session_link_playbook_run').execute;
+  const run = createPlaybookTools({library,runs}).find(tool=>tool.name==='opencrew_playbook_run').execute;
   const call = {sessionID:OWNER};
   const input = {action:'read',run_id:'run_1'};
   const hidden = Object.defineProperty({...input}, 'rogue', {value:1});
@@ -278,12 +278,12 @@ test('save, read and list forward the validated input and the original call', as
   const tools = new Map(createPlaybookTools({ library, runs }).map(tool => [tool.name, tool.execute]));
   const call = Object.freeze({ sessionID: OWNER });
   const saveInput = { kind: 'team', id: 'authors', expectedRevision: 0, definition: team() };
-  assert.deepEqual(await tools.get('session_link_playbook_save')(saveInput, call),
+  assert.deepEqual(await tools.get('opencrew_playbook_save')(saveInput, call),
     { content: JSON.stringify({ kind: 'team', id: 'authors', revision: 1, digest: 'a'.repeat(64) }) });
   const readInput = { kind: 'team', id: 'authors', revision: 1 };
-  assert.deepEqual(await tools.get('session_link_playbook_read')(readInput, call), { content: 'null' });
+  assert.deepEqual(await tools.get('opencrew_playbook_read')(readInput, call), { content: 'null' });
   const listInput = { kind: 'workflow', after: 'a', limit: 5 };
-  assert.deepEqual(await tools.get('session_link_playbook_list')(listInput, call), { content: JSON.stringify({ items: [], nextAfter: null }) });
+  assert.deepEqual(await tools.get('opencrew_playbook_list')(listInput, call), { content: JSON.stringify({ items: [], nextAfter: null }) });
   assert.deepEqual(seen.map(entry => entry[0]), ['save', 'read', 'list']);
   assert.deepEqual(seen[0][1], saveInput);
   assert.deepEqual(seen[1][1], readInput);
@@ -300,7 +300,7 @@ test('run forwards the cut-only input without action plus the original call', as
     replace: async () => assert.fail('replace was not requested'),
   };
   const library = { save: async () => {}, read: async () => {}, list: async () => {} };
-  const run = createPlaybookTools({ library, runs }).find(tool => tool.name === 'session_link_playbook_run').execute;
+  const run = createPlaybookTools({ library, runs }).find(tool => tool.name === 'opencrew_playbook_run').execute;
   const call = Object.freeze({ sessionID: OWNER });
   const prepareInput = {
     action: 'prepare',
@@ -341,7 +341,7 @@ test('run enforces strict per-action key sets', async () => {
     replace: async () => ({}),
   };
   const library = { save: async () => {}, read: async () => {}, list: async () => {} };
-  const run = createPlaybookTools({ library, runs }).find(tool => tool.name === 'session_link_playbook_run').execute;
+  const run = createPlaybookTools({ library, runs }).find(tool => tool.name === 'opencrew_playbook_run').execute;
   const call = { sessionID: OWNER };
   const prepareBody = {
     team: { id: 'authors', revision: 1 },
@@ -365,7 +365,7 @@ test('graph prepare forwards exact role bindings and refuses an ambiguous dispat
   const seen=[];
   const library={save:async()=>{},read:async()=>{},list:async()=>{}};
   const runs={...{read:async()=>{},advance:async()=>{},replace:async()=>{}},prepare:async (input, call)=>{seen.push([input,call]);return { runID:'pbgraph_fixture' };}};
-  const run=createPlaybookTools({library,runs}).find(tool=>tool.name==='session_link_playbook_run').execute;
+  const run=createPlaybookTools({library,runs}).find(tool=>tool.name==='opencrew_playbook_run').execute;
   const call={sessionID:OWNER}, base={team:{id:'team',revision:1},workflow:{id:'workflow',revision:1},idempotency_key:'graph',brief:'Synthetic text'};
   const workers=[{role:'writer',worker:WORKER}];
   await assert.rejects(run({action:'prepare',...base},call),/exactly one of/);
@@ -383,7 +383,7 @@ test('replace forwards only the exact closed-attempt intent and the authenticate
     seen.push({ input, call });
     return { runID: input.run_id, advanced: null };
   } };
-  const run = createPlaybookTools({ library, runs }).find(tool => tool.name === 'session_link_playbook_run').execute;
+  const run = createPlaybookTools({ library, runs }).find(tool => tool.name === 'opencrew_playbook_run').execute;
   const call = Object.freeze({ sessionID: OWNER });
   const intent = { run_id: 'pbgraph_fixture', step_id: 'draft', attempt_id: 'att_old', worker: WORKER, reason: 'Worker blocked.' };
   for (const key of Object.keys(intent)) {
@@ -407,7 +407,7 @@ test('decision is a readiness read only; there is no action to accept or decline
   const payload = {action:'decision',run_id:'pbgraph_fixture'};
   const base = {prepare:unused,read:unused,advance:unused,replace:unused};
   const seen = [];
-  const make = runs => createPlaybookTools({library,runs}).find(tool=>tool.name==='session_link_playbook_run').execute;
+  const make = runs => createPlaybookTools({library,runs}).find(tool=>tool.name==='opencrew_playbook_run').execute;
   assert.throws(() => make({...base,decision:null}), /read-only handler/);
   await assert.rejects(make(base)(payload, call), /not available/);
   const run = make({...base,decision:async (input,identity)=>{
@@ -433,7 +433,7 @@ test('file tool accepts only exact put/read fields and forwards the original nat
     uploadFile: async (input, call) => { seen.push(['put', input, call]); return { sha256:'verified' }; },
     readFile: async (input, call) => { seen.push(['read', input, call]); return { contentBase64:'AP8=' }; },
   });
-  assert.equal(tool.name, 'session_link_playbook_file');
+  assert.equal(tool.name, 'opencrew_playbook_file');
   assert(Object.isFrozen(tool));
   assert.deepEqual(tool.input.required, ['action','run_id','step_id','attempt_id']);
   assert(!JSON.stringify(tool.input).includes('"pattern"'));
@@ -460,7 +460,7 @@ test('run results stay small JSON projections without scope or grant data', asyn
   const projection = Object.freeze({ runID: 'run_x', status: 'prepared', steps: [] });
   const runs = { prepare: async () => projection, read: async () => projection, advance: async () => projection, replace: async () => projection };
   const library = { save: async () => {}, read: async () => {}, list: async () => {} };
-  const run = createPlaybookTools({ library, runs }).find(tool => tool.name === 'session_link_playbook_run').execute;
+  const run = createPlaybookTools({ library, runs }).find(tool => tool.name === 'opencrew_playbook_run').execute;
   const call = { sessionID: OWNER };
   for (const input of [
     { action: 'prepare', team: {}, workflow: {}, worker: WORKER, idempotency_key: 'k', brief: 'b' },
@@ -490,33 +490,33 @@ test('a denied scope writes no bytes and cannot reroute stored revisions', async
   const rows = () => db.prepare('SELECT count(*) n FROM crew_playbook_revisions').get().n;
 
   // The verified own session saves through the tool.
-  const saved = await tools.get('session_link_playbook_save')(
+  const saved = await tools.get('opencrew_playbook_save')(
     { kind: 'team', id: 'authors', expectedRevision: 0, definition: team() }, ownerCall);
   assert.equal(JSON.parse(saved.content).revision, 1);
   assert.equal(rows(), 1);
 
   // A foreign project is denied with no bytes written and no reroute to the
   // owner's stored revision.
-  await assert.rejects(tools.get('session_link_playbook_save')(
+  await assert.rejects(tools.get('opencrew_playbook_save')(
     { kind: 'team', id: 'authors', expectedRevision: 0, definition: team() }, foreignCall), { code: 'PLAYBOOK_SCOPE_UNVERIFIED' });
-  await assert.rejects(tools.get('session_link_playbook_read')({ kind: 'team', id: 'authors' }, foreignCall), { code: 'PLAYBOOK_SCOPE_UNVERIFIED' });
-  await assert.rejects(tools.get('session_link_playbook_list')({ kind: 'team' }, foreignCall), { code: 'PLAYBOOK_SCOPE_UNVERIFIED' });
-  await assert.rejects(tools.get('session_link_playbook_save')(
+  await assert.rejects(tools.get('opencrew_playbook_read')({ kind: 'team', id: 'authors' }, foreignCall), { code: 'PLAYBOOK_SCOPE_UNVERIFIED' });
+  await assert.rejects(tools.get('opencrew_playbook_list')({ kind: 'team' }, foreignCall), { code: 'PLAYBOOK_SCOPE_UNVERIFIED' });
+  await assert.rejects(tools.get('opencrew_playbook_save')(
     { kind: 'team', id: 'authors', expectedRevision: 1, definition: team() }, archivedCall), { code: 'PLAYBOOK_SCOPE_UNVERIFIED' });
   assert.equal(rows(), 1);
 
   // A drifted host reply (the record answers for a different id) is denied too.
   const original = infos.get(OWNER);
   infos.set(OWNER, { ...original, id: 'ses_drifted_reply' });
-  await assert.rejects(tools.get('session_link_playbook_save')(
+  await assert.rejects(tools.get('opencrew_playbook_save')(
     { kind: 'team', id: 'authors', expectedRevision: 1, definition: team() }, ownerCall), { code: 'PLAYBOOK_SCOPE_UNVERIFIED' });
   assert.equal(rows(), 1);
 
   // Restoring the exact record makes the same tool work again.
   infos.set(OWNER, original);
-  const read = await tools.get('session_link_playbook_read')({ kind: 'team', id: 'authors' }, ownerCall);
+  const read = await tools.get('opencrew_playbook_read')({ kind: 'team', id: 'authors' }, ownerCall);
   assert.equal(JSON.parse(read.content).revision, 1);
-  const listed = await tools.get('session_link_playbook_list')({ kind: 'team' }, ownerCall);
+  const listed = await tools.get('opencrew_playbook_list')({ kind: 'team' }, ownerCall);
   assert.equal(JSON.parse(listed.content).items.length, 1);
   assert.equal(rows(), 1);
 });

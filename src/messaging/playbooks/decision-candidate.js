@@ -1,4 +1,4 @@
-// Session Crew graph decision candidate digest: a pure, source-only helper
+// OpenCrew graph decision candidate digest: a pure, source-only helper
 // for the checkpoint 8b.2 optional operator witness. It recomputes the
 // domain-separated SHA-256 of the exact read-only candidate projection that
 // the graph controller's decisionCandidate() exposes for a ready run
@@ -25,6 +25,8 @@
 import { createHash } from 'node:crypto';
 import { types } from 'node:util';
 
+// Frozen signing domain from before the OpenCrew rename: existing receipts are
+// signed over it, so it must not change.
 export const GRAPH_DECISION_CANDIDATE_DOMAIN = 'session-crew/graph-decision-candidate-v1';
 export const MAX_DECISION_CANDIDATE_OUTPUTS = 48;
 export const MAX_DECISION_CANDIDATE_JSON_BYTES = 32 * 1024;

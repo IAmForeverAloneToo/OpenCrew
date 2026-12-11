@@ -1,6 +1,7 @@
-// Live session-link transport policy. This module transports coordination,
+// Live OpenCrew transport policy. This module transports coordination,
 // not evidence.
 import { createHash } from 'node:crypto';
+import { NATIVE_MESSAGE_ID_PREFIX } from './legacy-names.js';
 
 export const DELIVERY_POLICY_VERSION = 'inflight-v1';
 const LIVE_KINDS = new Set(['send', 'ask', 'converse', 'assignment_report']);
@@ -15,7 +16,7 @@ export function messageIdForMail(mailId) {
   // SessionInbox reconciles an already-admitted/promoted matching id. Reusing
   // this id closes the enqueue-success/receipt-failure retry window without
   // mutating or deleting any existing message.
-  return 'msg_session_link_' + createHash('sha256').update(mailId).digest('hex');
+  return NATIVE_MESSAGE_ID_PREFIX + createHash('sha256').update(mailId).digest('hex');
 }
 
 export function makeSyntheticDelivery(row, text) {
@@ -26,9 +27,9 @@ export function makeSyntheticDelivery(row, text) {
     sessionID: row.to_session,
     id: messageIdForMail(row.id),
     text,
-    description: `opencode-session-link ${row.kind} ${row.id}`,
+    description: `opencrew ${row.kind} ${row.id}`,
     metadata: {
-      plugin: 'opencode-session-link', mailId: row.id, kind: row.kind,
+      plugin: 'opencrew', mailId: row.id, kind: row.kind,
       replyTo: row.reply_to ?? null, fromSession: row.from_session,
       createdAt: row.created_at, delivery,
     },

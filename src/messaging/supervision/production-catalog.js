@@ -19,9 +19,15 @@ export const SUPERVISOR_CATALOG_DDL = `
       PRIMARY KEY(run_id, action)
     );
     CREATE TABLE IF NOT EXISTS crew_supervision_notices (
-      run_id TEXT NOT NULL, manager_session TEXT NOT NULL, incident_key TEXT NOT NULL, state TEXT NOT NULL, code TEXT NOT NULL,
-      details TEXT NOT NULL, observed_at INTEGER NOT NULL, PRIMARY KEY(run_id, incident_key)
+      run_id TEXT NOT NULL, manager_session TEXT NOT NULL, stall_key TEXT NOT NULL, state TEXT NOT NULL, code TEXT NOT NULL,
+      details TEXT NOT NULL, observed_at INTEGER NOT NULL, PRIMARY KEY(run_id, stall_key)
     );`;
+
+// Catalogs created before the rename name the notice identity column
+// incident_key. That exact earlier shape is still accepted, read as it is, and
+// upgraded in place by renaming the column inside an authorized write.
+const LEGACY_NOTICE_KEY = 'incident_key';
+const NOTICE_KEY = 'stall_key';
 
 // [name, declared type, notnull, pk] in exact cid order for each table.
 const CATALOG_SHAPES = Object.freeze({
@@ -37,7 +43,7 @@ const CATALOG_SHAPES = Object.freeze({
   crew_supervision_notices: Object.freeze([
     Object.freeze(['run_id', 'TEXT', 1, 1]),
     Object.freeze(['manager_session', 'TEXT', 1, 0]),
-    Object.freeze(['incident_key', 'TEXT', 1, 2]),
+    Object.freeze(['stall_key', 'TEXT', 1, 2]),
     Object.freeze(['state', 'TEXT', 1, 0]),
     Object.freeze(['code', 'TEXT', 1, 0]),
     Object.freeze(['details', 'TEXT', 1, 0]),
@@ -53,6 +59,18 @@ const CATALOG_SQL = new Map(SUPERVISOR_CATALOG_DDL.trim().split(';').filter(sql 
   const canonical = catalogText(sql).replace(/^CREATE TABLE IF NOT EXISTS /, 'CREATE TABLE ');
   return [/^CREATE TABLE ([a-z_]+) \(/.exec(canonical)[1], canonical];
 }));
+// The earlier notices table differs only in the name of its key column.
+const LEGACY_NOTICES_SQL = CATALOG_SQL.get('crew_supervision_notices').replaceAll(NOTICE_KEY, LEGACY_NOTICE_KEY);
+const LEGACY_NOTICES_SHAPE = Object.freeze(CATALOG_SHAPES.crew_supervision_notices.map(column =>
+  column[0] === NOTICE_KEY ? Object.freeze([LEGACY_NOTICE_KEY, ...column.slice(1)]) : column));
+
+function shapeMatches(actual, expected) {
+  return actual.length === expected.length && actual.every((column, index) =>
+    column.name === expected[index][0] &&
+    String(column.type ?? '').toUpperCase() === expected[index][1] &&
+    Number(column.notnull) === expected[index][2] &&
+    Number(column.pk) === expected[index][3]);
+}
 
 function requireHandle(db) {
   if (!db || typeof db.prepare !== 'function' || typeof db.exec !== 'function') {
@@ -68,7 +86,9 @@ function refuse(message) {
  * Inspect the supervisor catalog without writing anything.
  *
  * Returns { present: false } when neither table exists and { present: true }
- * when both exist with the exact expected shape. Throws when the catalog is
+ * when both exist with the exact expected shape. `legacy: true` marks the
+ * exact earlier notices table that still names its key column incident_key;
+ * readers can use it as it is and the next authorized write upgrades it. Throws when the catalog is
  * partial, reshaped, aliased, or touched by any trigger — known or unknown —
  * because a tampered catalog is absence of authority, never a repair task.
  */
@@ -104,20 +124,19 @@ export function inspectSupervisorCatalog(db) {
     if (NAME_RE.test(String(trigger.sql ?? ''))) refuse(`the trigger ${trigger.name} references a supervisor table.`);
   }
   if (found.size === SUPERVISOR_CATALOG_TABLES.length) {
+    let legacy = false;
     for (const [name, { table, sql }] of found) {
       if (name !== table) refuse(`${name} is reported under ${table}.`);
-      if (catalogText(sql) !== CATALOG_SQL.get(name)) refuse(`${name} does not have the exact supervisor definition.`);
-      const expected = CATALOG_SHAPES[name];
+      const text = catalogText(sql);
+      const isLegacy = name === 'crew_supervision_notices' && text === LEGACY_NOTICES_SQL;
+      if (text !== CATALOG_SQL.get(name) && !isLegacy) refuse(`${name} does not have the exact supervisor definition.`);
       const actual = db.prepare(`PRAGMA table_info(${name})`).all();
-      if (actual.length !== expected.length || actual.some((column, index) =>
-        column.name !== expected[index][0] ||
-        String(column.type ?? '').toUpperCase() !== expected[index][1] ||
-        Number(column.notnull) !== expected[index][2] ||
-        Number(column.pk) !== expected[index][3])) {
+      if (!shapeMatches(actual, isLegacy ? LEGACY_NOTICES_SHAPE : CATALOG_SHAPES[name])) {
         refuse(`${name} does not have the exact supervisor shape.`);
       }
+      legacy ||= isLegacy;
     }
-    return Object.freeze({ present: true });
+    return Object.freeze(legacy ? { present: true, legacy: true } : { present: true });
   }
   if (found.size !== 0) refuse(`only ${[...found.keys()].join(', ')} of the two exact tables exists.`);
   return Object.freeze({ present: false });
@@ -136,6 +155,28 @@ export function applySupervisorCatalogDDL(db) {
     throw new Error('applySupervisorCatalogDDL requires an open caller transaction; it never starts its own and never autocommits.');
   }
   db.exec(SUPERVISOR_CATALOG_DDL);
+  let legacy = false;
+  try { legacy = inspectSupervisorCatalog(db).legacy === true; } catch { /* only the exact earlier catalog is upgraded */ }
+  if (legacy) upgradeLegacySupervisorCatalog(db);
+}
+
+/**
+ * Schema migration for the notice key column: rename incident_key to
+ * stall_key on the exact earlier catalog. Runs only inside a caller-owned
+ * transaction, so it commits or rolls back with the authorized write. Any
+ * catalog that is not exactly the earlier or the current shape is still
+ * refused by the inspection, never repaired.
+ */
+export function upgradeLegacySupervisorCatalog(db) {
+  requireHandle(db);
+  if (db.isTransaction !== true) {
+    throw new Error('upgradeLegacySupervisorCatalog requires an open caller transaction; it never starts its own and never autocommits.');
+  }
+  if (inspectSupervisorCatalog(db).legacy !== true) return Object.freeze({ upgraded: false });
+  db.exec(`ALTER TABLE crew_supervision_notices RENAME COLUMN ${LEGACY_NOTICE_KEY} TO ${NOTICE_KEY}`);
+  const after = inspectSupervisorCatalog(db);
+  if (!after.present || after.legacy) refuse('the notice key column rename did not produce the exact current table.');
+  return Object.freeze({ upgraded: true });
 }
 
 /**
@@ -149,7 +190,11 @@ export function ensureSupervisorCatalogInWrite(db) {
   if (db.isTransaction !== true) {
     throw new Error('ensureSupervisorCatalogInWrite requires the open authorized write transaction.');
   }
-  if (inspectSupervisorCatalog(db).present) return Object.freeze({ present: true });
+  const current = inspectSupervisorCatalog(db);
+  if (current.present) {
+    if (current.legacy) upgradeLegacySupervisorCatalog(db);
+    return Object.freeze({ present: true });
+  }
   applySupervisorCatalogDDL(db);
   if (!inspectSupervisorCatalog(db).present) {
     refuse('the authorized write did not produce both exact tables.');

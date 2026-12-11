@@ -1,4 +1,4 @@
-// Scoped playbook graph run controller for Session Crew (checkpoints 6-7).
+// Scoped playbook graph run controller for OpenCrew (checkpoints 6-7).
 //
 // This module is a source library only. It owns the persisted immutable
 // multi-step plan snapshot, the exact role/worker bindings and one durable
@@ -395,7 +395,7 @@ function unknownRevision() {
 
 function schemaError(detail) {
   return controlError(
-    `Session Crew playbook graph run storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
+    `OpenCrew playbook graph run storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
     'PLAYBOOK_GRAPH_SCHEMA_INVALID',
   );
 }
@@ -746,7 +746,7 @@ function beginOwned(db, mode) {
   } catch (error) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw controlError(
-        'Session Crew playbook graph run storage cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew playbook graph run storage cannot start its own transaction inside another open transaction; no state was changed.',
         'PLAYBOOK_GRAPH_TRANSACTION_OPEN',
       );
     }
@@ -797,7 +797,7 @@ function assertSchema(db) {
   const runsTable = db.prepare(`SELECT type, sql FROM main.sqlite_master WHERE name=?`).get(RUNS_TABLE);
   if (!runsTable) {
     throw controlError(
-      'Session Crew playbook graph run storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
+      'OpenCrew playbook graph run storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
       'PLAYBOOK_GRAPH_NOT_INITIALIZED',
     );
   }
@@ -1410,7 +1410,7 @@ function buildStepTaskText(row, validated, step, worker, proofs, framed, fileFra
   lines.push(
     '',
     step.output.kind === 'file'
-      ? 'Upload the exact file bytes for this step using the session_link_playbook_file tool with action "put", this exact run ID, this step ID and the exact current attempt ID, then submit the original tracked text report for this attempt. The uploaded file is not a substitute for the tracked report.'
+      ? 'Upload the exact file bytes for this step using the opencrew_playbook_file tool with action "put", this exact run ID, this step ID and the exact current attempt ID, then submit the original tracked text report for this attempt. The uploaded file is not a substitute for the tracked report.'
       : 'Produce the text output for this step and submit it as a tracked assignment report for this attempt.',
   );
   return lines.join('\n');

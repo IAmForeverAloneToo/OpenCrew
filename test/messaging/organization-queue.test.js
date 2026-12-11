@@ -401,10 +401,10 @@ function harness(t, { maxSlots = 2, proofWorkers = false } = {}) {
       const entry = {
         connection, queue, runMode, toolMap, scope, flags, slots, initialize,
         report: (attemptID, state, text, sessionID) =>
-          toolMap.get('session_link_report').execute(
+          toolMap.get('opencrew_report').execute(
             { attempt_id: attemptID, state, text }, call(sessionID)),
         close: (assignmentID, attemptID, actor) =>
-          toolMap.get('session_link_assignment').execute(
+          toolMap.get('opencrew_assignment').execute(
             { assignment_id: assignmentID, attempt_id: attemptID, action: 'close' }, call(actor)),
       };
       stacks.push(entry);

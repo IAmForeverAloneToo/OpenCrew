@@ -1,4 +1,4 @@
-// Immutable file-byte catalog and deterministic framing for Session Crew
+// Immutable file-byte catalog and deterministic framing for OpenCrew
 // playbook file outputs (checkpoint 8a, store/packet lane).
 //
 // This module is a scoped storage and framing library only. It registers no
@@ -28,7 +28,7 @@
 //
 // frameFileProofs(files) renders verified store entries into one
 // deterministic single-line JSON object
-// {"format":"session-crew-file-proofs","version":1,"files":[...]} carrying the
+// {"format":"opencrew-file-proofs","version":1,"files":[...]} carrying the
 // exact source run/step/generation/assignment/attempt/worker identifiers,
 // label, digest, byte length and canonical base64 bytes of each file, in input
 // order. The framed aggregate is bounded to 32 KiB UTF-8 bytes; oversized
@@ -217,14 +217,14 @@ function storedDrift() {
 
 function schemaError(detail) {
   return controlError(
-    `Session Crew playbook file storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
+    `OpenCrew playbook file storage is missing, partial or malformed${detail ? `: ${detail}` : ''}. Explicit initialization in a trusted stage is required; no repair was attempted.`,
     'PLAYBOOK_FILE_SCHEMA_INVALID',
   );
 }
 
 function notInTransaction() {
   return controlError(
-    'Session Crew playbook file puts require the caller-owned open write transaction, so controller authority and the immutable file row commit together; none was open and nothing was written.',
+    'OpenCrew playbook file puts require the caller-owned open write transaction, so controller authority and the immutable file row commit together; none was open and nothing was written.',
     'PLAYBOOK_FILE_NOT_IN_TRANSACTION',
   );
 }
@@ -376,7 +376,7 @@ function beginOwned(db, mode) {
   } catch (error) {
     if (/cannot start a transaction within a transaction/i.test(String(error?.message ?? error))) {
       throw controlError(
-        'Session Crew playbook file storage cannot start its own transaction inside another open transaction; no state was changed.',
+        'OpenCrew playbook file storage cannot start its own transaction inside another open transaction; no state was changed.',
         'PLAYBOOK_FILE_TRANSACTION_OPEN',
       );
     }
@@ -425,7 +425,7 @@ function assertSchema(db) {
   const filesTable = db.prepare(`SELECT type, sql FROM main.sqlite_master WHERE name=?`).get(FILES_TABLE);
   if (!filesTable) {
     throw controlError(
-      'Session Crew playbook file storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
+      'OpenCrew playbook file storage is not initialized in this mailbox. Initialize it explicitly in a trusted stage.',
       'PLAYBOOK_FILE_NOT_INITIALIZED',
     );
   }
@@ -703,7 +703,7 @@ export function frameFileProofs(files) {
   // input always produces byte-identical output, and a recipient can recover
   // every exact field with one JSON.parse.
   const payload = {
-    format: 'session-crew-file-proofs',
+    format: 'opencrew-file-proofs',
     version: 1,
     files: verified.map(file => ({
       runID: file.runID,

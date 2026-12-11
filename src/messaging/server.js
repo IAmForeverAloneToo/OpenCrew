@@ -1,7 +1,7 @@
-// opencode-session-link — inter-session messaging for OpenCode
+// OpenCrew — inter-session messaging for OpenCode
 // v2 lane: setup(context) with context.tool.transform + context.session.*
 // v1 lane: inert (log only)
-// Storage: ~/.local/share/opencode/session-link/{mailbox.db,session-link.log}
+// Storage: ~/.local/share/opencode/opencrew/{mailbox.db,opencrew.log}
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, appendFileSync, lstatSync, realpathSync, statSync, renameSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -23,6 +23,7 @@ import { isPlaybookStageDirectory, isSupervisorStageDirectory, runStageMailboxAl
 import { createRequestTools } from "./requests.js";
 import { registerCrewPanel } from "./crew-panel.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
+import { LEGACY_LOG_NAMES, LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, LOG_NAMES, defaultDataDirName, readEnv } from './legacy-names.js';
 import { authorizeHire, readHireGrants, resolveHirePermissions } from './hire-policy.js';
 import { changeManagedWorkerModel, describeWorkerModel, getWorkerModelScope, makeWorkerModelView, parseWorkerModel, registerWorkerModelScope, selectWorkerModel } from "./worker-model.js";
 import {
@@ -30,10 +31,12 @@ import {
   readWorkerRoster, requireInput, requireOwnedWorker, stopOwnedWorker,
 } from "./manager-controls.js";
 
-const PLUGIN_ID = "opencode-session-link";
-const DATA_DIR = process.env.SESSION_LINK_DATA_DIR || join(homedir(), ".local", "share", "opencode", "session-link");
+const PLUGIN_ID = "opencrew";
+// Upgraded installs keep their pre-rename mailbox folder; see legacy-names.js.
+const DATA_PARENT = join(homedir(), ".local", "share", "opencode");
+const DATA_DIR = readEnv("OPENCREW_DATA_DIR") || join(DATA_PARENT, defaultDataDirName(DATA_PARENT));
 const DB_PATH = join(DATA_DIR, "mailbox.db");
-const LOG_PATH = join(DATA_DIR, "session-link.log");
+const LOG_PATH = join(DATA_DIR, "opencrew.log");
 
 export { runStageMailboxAllowed };
 const POLL_MS = 2000;
@@ -44,14 +47,14 @@ const MAX_BROADCAST_TARGETS = 20;
 const MAX_BROADCAST_BODY_CHARS = 100_000;
 export const MAILBOX_SCHEMA_VERSION = 2;
 // Segments of the canonical default mailbox directory below homedir().
-const ACTIVATION_DATA_SEGMENTS = Object.freeze(['.local', 'share', 'opencode', 'session-link']);
+const ACTIVATION_DATA_SEGMENTS = Object.freeze(['.local', 'share', 'opencode', defaultDataDirName(DATA_PARENT)]);
 const LOG_MAX_BYTES = 5_000_000;
 const ASK_DEFAULT_TIMEOUT_MS = 300_000;
 const ASK_MAX_TIMEOUT_MS = 600_000;
 
-const POLLERS = (globalThis.__sessionLinkPollers ??= new Map());
-const MODEL_SCOPES = (globalThis.__sessionLinkModelScopes ??= new Map());
-const MODEL_CHANGES = (globalThis.__sessionLinkModelChanges ??= new Set());
+const POLLERS = (globalThis.__opencrewPollers ??= new Map());
+const MODEL_SCOPES = (globalThis.__opencrewModelScopes ??= new Map());
+const MODEL_CHANGES = (globalThis.__opencrewModelChanges ??= new Set());
 
 let logFH = null;
 function log(...args) {
@@ -192,7 +195,7 @@ async function openDatabase() {
 
 function validateSchemaVersion(db) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
-  if (!Number.isInteger(version) || version < 0 || version > MAILBOX_SCHEMA_VERSION) throw new Error(`Unsupported Session Crew mailbox schema version ${version}; nothing migrated.`);
+  if (!Number.isInteger(version) || version < 0 || version > MAILBOX_SCHEMA_VERSION) throw new Error(`Unsupported OpenCrew mailbox schema version ${version}; nothing migrated.`);
   return version;
 }
 
@@ -271,7 +274,7 @@ function envelopeFor(row) {
   const title = oneLine(row.from_title, 200);
   const from = `${title ? `"${title}"` : "untitled session"} (agent ${oneLine(row.from_agent, 100) || "unknown"}, project ${oneLine(dirTail(row.from_dir ?? "", 1), 200) || "unknown"})`;
   const lines = [
-    `[session-link] ${row.kind === "ask" ? "Question" : "Message"} ${row.id} from ${from}`,
+    `[opencrew] ${row.kind === "ask" ? "Question" : "Message"} ${row.id} from ${from}`,
     `Created: ${new Date(row.created_at).toISOString()}`,
     "",
     row.text,
@@ -282,14 +285,14 @@ function envelopeFor(row) {
   if (!String(row.text ?? "").includes(PEER_NOTE)) lines.push(PEER_NOTE, "");
   if (row.kind === "ask") {
     lines.push(
-      `Reply using session_link_send with {"to":"${row.from_session}","text":"<your answer>","reply_to":"${row.id}"}. An uncorrelated transcript response will not be treated as an answer.`
+      `Reply using opencrew_send with {"to":"${row.from_session}","text":"<your answer>","reply_to":"${row.id}"}. An uncorrelated transcript response will not be treated as an answer.`
     );
-  } else if (row.kind === "send" && !/^\[session-link\] /.test(String(row.text ?? ""))) {
+  } else if (row.kind === "send" && !/^\[opencrew\] /.test(String(row.text ?? ""))) {
     // Only plain peer mail gets a reply hint. Tracked work, reports, missions,
     // requests and conversations name their own reply tool. Every message
     // wakes its recipient, so acknowledgements cost a full model turn.
     lines.push(
-      `If a reply is needed, call session_link_send with {"to": "${row.from_session}", "text": "<your reply>", "reply_to": "${row.id}"}. Do not reply only to acknowledge or thank.`
+      `If a reply is needed, call opencrew_send with {"to": "${row.from_session}", "text": "<your reply>", "reply_to": "${row.id}"}. Do not reply only to acknowledge or thank.`
     );
   }
   return lines.join("\n");
@@ -310,7 +313,7 @@ function isOpenCode2HostContext(context) {
 // Refusal is total: no log write, no database open, no registration, no
 // migration, no creation and no repair. The message says what was refused.
 function refuseActivation(message) {
-  throw new Error(`Session Crew activation refused startup: ${message} Nothing was migrated, created or repaired.`);
+  throw new Error(`OpenCrew activation refused startup: ${message} Nothing was migrated, created or repaired.`);
 }
 
 const activationPathKey = value => {
@@ -395,8 +398,8 @@ async function prepareActivationRuntime(context) {
   }
   if (!manifest) return null;
   if (!isOpenCode2HostContext(context)) refuseActivation('this host does not expose the required OpenCode 2 session API.');
-  if (process.env.SESSION_LINK_DATA_DIR !== undefined) {
-    refuseActivation('SESSION_LINK_DATA_DIR is set; the activation runtime uses only the canonical default mailbox.');
+  if (readEnv('OPENCREW_DATA_DIR') !== undefined) {
+    refuseActivation('OPENCREW_DATA_DIR is set; the activation runtime uses only the canonical default mailbox.');
   }
   const home = homedir();
   let current = home;
@@ -432,7 +435,7 @@ async function prepareActivationRuntime(context) {
       refuseActivation(`the permit pins a different mailbox than ${dbPath}.`);
     }
     for (const suffix of ['-wal', '-shm', '-journal']) requirePlainFile(dbPath + suffix, 'the canonical mailbox sidecar', { optional: true });
-    for (const name of ['session-link.log', 'session-link.log.1']) requirePlainFile(join(dataDir, name), 'the canonical mailbox log', { optional: true });
+    for (const name of [...LOG_NAMES, ...LEGACY_LOG_NAMES]) requirePlainFile(join(dataDir, name), 'the canonical mailbox log', { optional: true });
   };
   let db;
   try {
@@ -450,7 +453,7 @@ async function prepareActivationRuntime(context) {
 // The candidate never opens the default real profile and never enrolls a
 // supervisor; this is the same-mailbox, no-DDL qualification runtime.
 function refuseSupervisionCutover(message) {
-  throw new Error(`Session Crew supervision cutover refused startup: ${message} Nothing was migrated, created or repaired.`);
+  throw new Error(`OpenCrew supervision cutover refused startup: ${message} Nothing was migrated, created or repaired.`);
 }
 
 function redirectedEnvMatches(value, expected) {
@@ -483,8 +486,8 @@ async function prepareSupervisionCutoverRuntime(context) {
   }
   if (!manifest) return null;
   if (!isOpenCode2HostContext(context)) refuseSupervisionCutover('this host does not expose the required OpenCode 2 session API.');
-  if (process.env.SESSION_LINK_DATA_DIR !== undefined) {
-    refuseSupervisionCutover('SESSION_LINK_DATA_DIR is set; the supervision candidate uses only the redirected private qualification mailbox.');
+  if (readEnv('OPENCREW_DATA_DIR') !== undefined) {
+    refuseSupervisionCutover('OPENCREW_DATA_DIR is set; the supervision candidate uses only the redirected private qualification mailbox.');
   }
   const home = homedir();
   if (process.platform === 'win32') {
@@ -554,7 +557,7 @@ async function prepareSupervisionCutoverRuntime(context) {
       }
     }
     for (const suffix of ['-wal', '-shm', '-journal']) requirePlainFile(dbPath + suffix, 'the qualification mailbox sidecar', { optional: true }, refuseSupervisionCutover);
-    for (const name of ['session-link.log', 'session-link.log.1']) requirePlainFile(join(dataDir, name), 'the qualification mailbox log', { optional: true }, refuseSupervisionCutover);
+    for (const name of [...LOG_NAMES, ...LEGACY_LOG_NAMES]) requirePlainFile(join(dataDir, name), 'the qualification mailbox log', { optional: true }, refuseSupervisionCutover);
   };
   let db;
   try {
@@ -574,7 +577,7 @@ async function prepareSupervisionCutoverRuntime(context) {
 // canonical SPKI pinned by the installer-published permit, and without a
 // verified operator-signed grant the attached supervisor stays inert.
 function refuseSupervisionRelease(message, options) {
-  throw new Error(`Session Crew supervision release refused startup: ${message} No mailbox data was changed.`, options);
+  throw new Error(`OpenCrew supervision release refused startup: ${message} No mailbox data was changed.`, options);
 }
 
 // An environment variable is acceptable only when it is unset (the canonical
@@ -621,8 +624,8 @@ async function prepareProductionSupervisionRuntime(context) {
     refuseSupervisionRelease(`this package does not carry the production permit reader (${e?.message ?? e}).`);
   }
   if (!isOpenCode2HostContext(context)) refuseSupervisionRelease('this host does not expose the required OpenCode 2 session API.');
-  if (process.env.SESSION_LINK_DATA_DIR !== undefined) {
-    refuseSupervisionRelease('SESSION_LINK_DATA_DIR is set; the production runtime uses only the canonical default mailbox of the current home.');
+  if (readEnv('OPENCREW_DATA_DIR') !== undefined) {
+    refuseSupervisionRelease('OPENCREW_DATA_DIR is set; the production runtime uses only the canonical default mailbox of the current home.');
   }
   const home = homedir();
   if (process.platform === 'win32') {
@@ -707,7 +710,7 @@ async function prepareProductionSupervisionRuntime(context) {
       }
     }
     for (const suffix of ['-wal', '-shm', '-journal']) requirePlainFile(dbPath + suffix, 'the mailbox sidecar', { optional: true }, refuseSupervisionRelease);
-    for (const name of ['session-link.log', 'session-link.log.1']) requirePlainFile(join(dataDir, name), 'the mailbox log', { optional: true }, refuseSupervisionRelease);
+    for (const name of [...LOG_NAMES, ...LEGACY_LOG_NAMES]) requirePlainFile(join(dataDir, name), 'the mailbox log', { optional: true }, refuseSupervisionRelease);
   };
   let db;
   try {
@@ -743,7 +746,7 @@ async function prepareProductionSupervisionRuntime(context) {
 async function setup(context, attachSupervision, attachProductionSupervision, attachPlaybooks) {
   if (attachPlaybooks !== undefined) {
     if (typeof attachPlaybooks !== 'function' || attachSupervision || attachProductionSupervision ||
-        !process.env.SESSION_LINK_DATA_DIR || !isPlaybookStageDirectory(DATA_DIR)) {
+        !readEnv('OPENCREW_DATA_DIR') || !isPlaybookStageDirectory(DATA_DIR)) {
       throw new Error('Playbook qualification requires a dedicated private stage. No mailbox was opened.');
     }
     const profile = readReleaseProfile();
@@ -752,7 +755,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     }
     verifyManifestFiles(profile);
   }
-  if (attachSupervision && (!process.env.SESSION_LINK_DATA_DIR || !isSupervisorStageDirectory(DATA_DIR))) {
+  if (attachSupervision && (!readEnv('OPENCREW_DATA_DIR') || !isSupervisorStageDirectory(DATA_DIR))) {
     throw new Error('Supervision builds require a dedicated stage mailbox. No mailbox was opened.');
   }
   // The activation runtime validates its exact preconditions (canonical
@@ -774,9 +777,16 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   if (attachProductionSupervision && !production) {
     throw new Error('Production supervision can only be attached by the verified supervision-release runtime. No mailbox was opened.');
   }
-  if (!guarded && !runStageMailboxAllowed(DATA_DIR)) throw new Error('Session Crew 0.4 development builds require a separate synthetic test mailbox. No mailbox was opened.');
+  if (!guarded && !runStageMailboxAllowed(DATA_DIR)) throw new Error('OpenCrew 0.4 development builds require a separate synthetic test mailbox. No mailbox was opened.');
   if (!isOpenCode2HostContext(context)) {
     log("setup() called on a host without session.hook; staying inert");
+    try { guarded?.db.close(); } catch {}
+    return async () => {};
+  }
+  // A pre-rename copy loaded in the same host would register a second set of
+  // tools and a second poller on the same mailbox. Stay inert instead.
+  if (globalThis[LEGACY_POLLERS_GLOBAL] instanceof Map) {
+    log(`setup() found the older ${LEGACY_PLUGIN_ID} plugin loaded in this host; OpenCrew stays inert. Remove the old plugin entry (docs/opencrew-rename-upgrade.md).`);
     try { guarded?.db.close(); } catch {}
     return async () => {};
   }
@@ -966,7 +976,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     }
     const parts = [
       `Sessions available to message${result.q ? ` matching "${result.q}"` : ""} (id | title | agent | project | updated):\n${lines.join("\n")}`,
-      "Use session_link_converse (live conversation with clarifications), session_link_ask (single blocking question), session_link_send (async mail), or session_link_broadcast (fan-out to several sessions) with the session id. Subagent child sessions are hidden (pass {all:true} to include them).",
+      "Use opencrew_converse (live conversation with clarifications), opencrew_ask (single blocking question), opencrew_send (async mail), or opencrew_broadcast (fan-out to several sessions) with the session id. Subagent child sessions are hidden (pass {all:true} to include them).",
       `Scope: ${result.crossProject ? "all projects" : "this project"}${result.archived ? ", archived only" : ""}.`,
     ];
     if (result.capped) parts.push(`Read stopped after ${result.pages} native pages; this page is bounded, not exhaustive.`);
@@ -981,7 +991,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     if (!to || !text) return { content: "Error: 'to' (session id) and 'text' are required." };
     if (to === call.sessionID) return { content: "Error: cannot send mail to yourself (this session)." };
     const target = await getSessionInfo(to);
-    if (!target) return { content: `Error: session ${to} not found. Use session_link_list to see valid ids.` };
+    if (!target) return { content: `Error: session ${to} not found. Use opencrew_list to see valid ids.` };
     if (isArchived(target)) return { content: 'Error: recipient is archived; no wake was requested.' };
     const mine = await getSessionInfo(call.sessionID);
     const replyTo = input?.reply_to ? String(input.reply_to).trim() : null;
@@ -1036,7 +1046,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     if (to === call.sessionID) return { content: "Error: cannot ask yourself (this session)." };
     const timeoutMs = Math.min(ASK_MAX_TIMEOUT_MS, Math.max(10_000, Number(input?.timeout_sec ?? 0) * 1000 || ASK_DEFAULT_TIMEOUT_MS));
     const target = await getSessionInfo(to);
-    if (!target) return { content: `Error: session ${to} not found. Use session_link_list to see valid ids.` };
+    if (!target) return { content: `Error: session ${to} not found. Use opencrew_list to see valid ids.` };
     if (isArchived(target)) return { content: 'Error: recipient is archived; no wake was requested.' };
     const mine = await getSessionInfo(call.sessionID);
 
@@ -1075,7 +1085,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       await sleep(Math.min(500, Math.max(0, deadline - nowMs())));
     }
     return {
-      content: `ask ${row.id}: no correlated reply from ${to} before timeout. The question reached its inbox. Read a late reply with session_link_ask({"request_id":"${row.id}"}); it will not resend. Prefer dispatch for longer work.`,
+      content: `ask ${row.id}: no correlated reply from ${to} before timeout. The question reached its inbox. Read a late reply with opencrew_ask({"request_id":"${row.id}"}); it will not resend. Prefer dispatch for longer work.`,
     };
   }
 
@@ -1096,7 +1106,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     const fresh = turns.slice(lastOwn + 1);
     const earlier = turns.length - fresh.length;
     const lines = [
-      `[session-link] Conversation ${conv.id} — new turn from ${from}`,
+      `[opencrew] Conversation ${conv.id} — new turn from ${from}`,
       "",
       ...(earlier ? [`(${earlier} earlier turn(s) of this conversation are already in your history.)`, ""] : []),
       ...fresh.map((t) => `${t.sender_session === conv.to_session ? "YOU" : "SENDER"}: ${t.text}`),
@@ -1104,8 +1114,8 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       "You are in a live conversation with the sender (it is blocked waiting for you).",
       PEER_NOTE,
       "",
-      `- To ask a clarifying question before answering, call session_link_reply with {"text": "<your question>", "conversation_id": "${conv.id}"}, then end your turn.`,
-      `- To give your final answer, call session_link_final with {"text": "<your answer>", "conversation_id": "${conv.id}"}.`,
+      `- To ask a clarifying question before answering, call opencrew_reply with {"text": "<your question>", "conversation_id": "${conv.id}"}, then end your turn.`,
+      `- To give your final answer, call opencrew_final with {"text": "<your answer>", "conversation_id": "${conv.id}"}.`,
       "An ordinary assistant message is not a recorded answer. Use the exact conversation ID.",
     ];
     return lines.join("\n");
@@ -1163,7 +1173,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       if (conv.state === 'final') return closed();
     }
     const target = await getSessionInfo(to);
-    if (!target) return { content: `Error: session ${to} not found. Use session_link_list to see valid ids.` };
+    if (!target) return { content: `Error: session ${to} not found. Use opencrew_list to see valid ids.` };
     if (isArchived(target)) return { content: 'Error: recipient is archived; no wake was requested.' };
     if (convId) {
       conv = db.prepare(`SELECT * FROM conversations WHERE id=?`).get(convId);
@@ -1182,7 +1192,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     const targetTurns0 = Number(db.prepare(`SELECT COUNT(*) n FROM turns WHERE conversation_id=? AND sender_session=?`).get(conv.id, to)?.n ?? 0);
     const delivery = await deliverConversationTurn(conv);
     if (delivery !== "delivered") {
-      return { content: `Conversation ${conv.id}: the turn could not be delivered to ${to} yet (mail status=${delivery}). It is queued and retried automatically with backoff; continue later with session_link_converse and conversation_id "${conv.id}".` };
+      return { content: `Conversation ${conv.id}: the turn could not be delivered to ${to} yet (mail status=${delivery}). It is queued and retried automatically with backoff; continue later with opencrew_converse and conversation_id "${conv.id}".` };
     }
 
     const deadline = nowMs() + timeoutMs;
@@ -1196,12 +1206,12 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       const targetTurns = Number(db.prepare(`SELECT COUNT(*) n FROM turns WHERE conversation_id=? AND sender_session=?`).get(conv.id, to)?.n ?? 0);
       if (targetTurns > targetTurns0) {
         const q = db.prepare(`SELECT text FROM turns WHERE conversation_id=? AND sender_session=? ORDER BY seq DESC LIMIT 1`).get(conv.id, to);
-        return { content: `Clarification question from session ${to} [conversation ${conv.id}]. Answer it by calling session_link_converse again with {"to": "${to}", "conversation_id": "${conv.id}", "text": "<your answer>"}:\n\n${q.text}` };
+        return { content: `Clarification question from session ${to} [conversation ${conv.id}]. Answer it by calling opencrew_converse again with {"to": "${to}", "conversation_id": "${conv.id}", "text": "<your answer>"}:\n\n${q.text}` };
       }
       await sleep(Math.min(500, Math.max(0, deadline - nowMs())));
     }
     db.prepare(`UPDATE conversations SET state='timeout', updated_at=? WHERE id=? AND state='waiting'`).run(nowMs(), conv.id);
-    return { content: `Conversation ${conv.id}: timed out after ${Math.round(timeoutMs / 1000)}s waiting for session ${to}. Continue later with session_link_converse and conversation_id "${conv.id}".` };
+    return { content: `Conversation ${conv.id}: timed out after ${Math.round(timeoutMs / 1000)}s waiting for session ${to}. Continue later with opencrew_converse and conversation_id "${conv.id}".` };
   }
 
   function resolveActiveConv(call, input) {
@@ -1216,7 +1226,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     const text = boundedBody(input?.text);
     if (!text) return { content: "Error: 'text' is required." };
     const conv = resolveActiveConv(call, input);
-    if (!conv) return { content: "Error: no active conversation is waiting for this session. session_link_reply only answers a session_link_converse request you received." };
+    if (!conv) return { content: "Error: no active conversation is waiting for this session. opencrew_reply only answers a opencrew_converse request you received." };
     appendTurn(db, conv.id, call.sessionID, text);
     return { content: `Clarification recorded for ${oneLine(conv.from_title, 200) || conv.from_session} (conversation ${conv.id}). It does not start a new sender turn.` };
   }
@@ -1225,7 +1235,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     const text = boundedBody(input?.text);
     if (!text) return { content: "Error: 'text' is required." };
     const conv = resolveActiveConv(call, input);
-    if (!conv) return { content: "Error: no active conversation is waiting for this session. session_link_final only answers a session_link_converse request you received." };
+    if (!conv) return { content: "Error: no active conversation is waiting for this session. opencrew_final only answers a opencrew_converse request you received." };
     appendTurn(db, conv.id, call.sessionID, text);
     db.prepare(`UPDATE conversations SET state='final', updated_at=? WHERE id=?`).run(nowMs(), conv.id);
     return { content: `Final answer delivered (conversation ${conv.id}).` };
@@ -1274,14 +1284,14 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     }
     let bodyChars = 0;
     const fullOrReference = (r, body) => {
-      if (bodyChars + body.length > MAX_BROADCAST_BODY_CHARS) return `Full peer text saved. Read with session_link_converse, to=${r.to} and conversation_id=${r.conversation_id}, without text.`;
+      if (bodyChars + body.length > MAX_BROADCAST_BODY_CHARS) return `Full peer text saved. Read with opencrew_converse, to=${r.to} and conversation_id=${r.conversation_id}, without text.`;
       bodyChars += body.length;
       return body;
     };
     const lines = results.map((r) => {
       if (r.status === "answered") return `${r.to} (${r.title || "untitled"}): ANSWERED [${r.conversation_id}]\n${fullOrReference(r, r.answer)}`;
       if (r.status === "clarification") return `${r.to} (${r.title || "untitled"}): ASKED FOR CLARIFICATION [${r.conversation_id}]\n${fullOrReference(r, r.clarification)}`;
-      if (r.status === "delivered") return `${r.to} (${r.title || "untitled"}): no answer before timeout [${r.conversation_id}] — continue later with session_link_converse`;
+      if (r.status === "delivered") return `${r.to} (${r.title || "untitled"}): no answer before timeout [${r.conversation_id}] — continue later with opencrew_converse`;
       return `${r.to}: ${r.status}`;
     });
     return { content: `Broadcast results (${results.length} target(s)):\n\n${lines.join("\n\n")}` };
@@ -1290,7 +1300,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   // ---- hire layer (workers: hire / roster / assign / fire / stop) ----
 
   async function toolHire(input, call) {
-    const fields = requireInput(input, ['name', 'role', 'mission', 'agent', 'model', 'effort', 'variant', 'parent', 'directory'], 'session_link_hire');
+    const fields = requireInput(input, ['name', 'role', 'mission', 'agent', 'model', 'effort', 'variant', 'parent', 'directory'], 'opencrew_hire');
     const caller = managerOf(call);
     const label = (key, max, fallback = '') => {
       const value = fields[key];
@@ -1326,13 +1336,13 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
         caller: mine, manager: parentInfo, directory: fields.directory, title: `worker: ${name}`, agent, model, verifiedPermissions,
         record(id, actual) {
           const text = [
-            '[session-link] Initial worker mission',
+            '[opencrew] Initial worker mission',
             `Name: ${name}`, `Role: ${role || '(unspecified)'}`,
             `Manager: session ${parent} (${oneLine(parentInfo.title, 200) || 'untitled'})`,
             `Working directory: ${JSON.stringify(actual.directory)}`,
             ...(actual.outputDirectory ? [`Requested output folder: ${JSON.stringify(actual.outputDirectory)} (the working directory stays unchanged).`] : []),
             '', 'Your first instructions:', quoteBody(mission), '',
-            `Message the manager with session_link_send (to: ${parent}) only for a result, a blocker or a question it must answer. Each message wakes the manager, so send no acknowledgements or progress updates. For tracked work use session_link_report with the exact attempt ID and put results in the report text.`,
+            `Message the manager with opencrew_send (to: ${parent}) only for a result, a blocker or a question it must answer. Each message wakes the manager, so send no acknowledgements or progress updates. For tracked work use opencrew_report with the exact attempt ID and put results in the report text.`,
           ].join('\n');
           const candidate = { id: newMailId(), created_at: nowMs(), from_session: caller, from_agent: call.agent ?? mine.agent,
             from_title: mine.title ?? '', from_dir: mine.location?.directory ?? '', to_session: id, to_title: `worker: ${name}`, text, kind: 'hire_mission' };
@@ -1400,7 +1410,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   async function toolSetModel(input, call) {
     try {
       const manager = managerOf(call);
-      const options = requireInput(input, ["worker", "model", "effort", "variant"], "session_link_set_model");
+      const options = requireInput(input, ["worker", "model", "effort", "variant"], "opencrew_set_model");
       const key = readWorkerKey(options);
       requireOwnedWorker(db, manager, key);
       const result = await changeManagedWorkerModel({
@@ -1446,7 +1456,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
         if (cycle) {
           const path = cycle.join(" -> ");
           log(`[${instanceTag}] deadlock avoided for ${call.sessionID}: ${path}`);
-          return { content: `Error: deadlock avoided — a blocking call to ${cycle[1]} would wait on a session that is itself blocked waiting on you (${path}). Do not use a blocking call back to a session that is waiting on you: if you are answering a conversation request, use session_link_reply (clarification) or session_link_final (answer); otherwise use session_link_send (non-blocking).` };
+          return { content: `Error: deadlock avoided — a blocking call to ${cycle[1]} would wait on a session that is itself blocked waiting on you (${path}). Do not use a blocking call back to a session that is waiting on you: if you are answering a conversation request, use opencrew_reply (clarification) or opencrew_final (answer); otherwise use opencrew_send (non-blocking).` };
         }
         const ttl = timeoutOf(input) + 30_000;
         for (const t of targets) ids.push(registerWait(db, call.sessionID, t, ttl));
@@ -1470,7 +1480,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
 
   const toolDefs = [
     {
-      name: "session_link_list",
+      name: "opencrew_list",
       description: "List sessions you can message, newest first, in your project by default.",
       input: {
         type: "object",
@@ -1480,19 +1490,19 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
           archived: { type: "boolean", description: "List archived sessions only (default: exclude archived)" },
           q: { type: "string", description: "Literal, case-insensitive title search" },
           limit: { type: "number", description: "Page size, 1 to 100 (default 50)" },
-          cursor: { type: "string", description: "Opaque next cursor from a previous session_link_list response" },
+          cursor: { type: "string", description: "Opaque next cursor from a previous opencrew_list response" },
         },
         additionalProperties: false,
       },
       execute: toolList,
     },
     {
-      name: "session_link_send",
+      name: "opencrew_send",
       description: "Send async mail to another session. It wakes the recipient, so don't send acknowledgements. Admission does not confirm reading.",
       input: {
         type: "object",
         properties: {
-          to: { type: "string", description: "Target session id (from session_link_list)" },
+          to: { type: "string", description: "Target session id (from opencrew_list)" },
           text: { type: "string", description: "Message body" },
           reply_to: { type: "string", description: "Mail id this is a reply to (optional)" },
         },
@@ -1502,12 +1512,12 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       execute: toolSend,
     },
     {
-      name: "session_link_ask",
+      name: "opencrew_ask",
       description: "Ask a short question and wait for the correlated reply. Pass only request_id to read an earlier ask without resending.",
       input: {
         type: "object",
         properties: {
-          to: { type: "string", description: "Target session id (from session_link_list)" },
+          to: { type: "string", description: "Target session id (from opencrew_list)" },
           text: { type: "string", description: "Question" },
           request_id: { type: "string", description: "Read an earlier ask receipt; omit all other fields" },
           timeout_sec: { type: "number", description: "Max seconds to wait (default 300, max 600)" },
@@ -1517,12 +1527,12 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       execute: guardedAsk,
     },
     {
-      name: "session_link_converse",
+      name: "opencrew_converse",
       description: "Start or continue a live conversation with clarifications. With to and conversation_id but no text, read the latest peer turn.",
       input: {
         type: "object",
         properties: {
-          to: { type: "string", description: "Target session id (from session_link_list)" },
+          to: { type: "string", description: "Target session id (from opencrew_list)" },
           text: { type: "string", description: "Your message or clarification answer. Omit only to read an existing conversation." },
           conversation_id: { type: "string", description: "Existing conversation id (when continuing)" },
           timeout_sec: { type: "number", description: "Max seconds to wait per turn (default 300, max 600)" },
@@ -1533,8 +1543,8 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       execute: guardedConverse,
     },
     {
-      name: "session_link_reply",
-      description: "While answering a session_link_converse request you received: send a clarifying question back to the blocked sender instead of a final answer. End your turn right after calling it.",
+      name: "opencrew_reply",
+      description: "While answering a opencrew_converse request you received: send a clarifying question back to the blocked sender instead of a final answer. End your turn right after calling it.",
       input: {
         type: "object",
         properties: { text: { type: "string", description: "Your clarifying question" }, conversation_id: { type: "string", description: "Conversation id from the request envelope (use it when several conversations may be waiting on you)" } },
@@ -1544,8 +1554,8 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       execute: toolReply,
     },
     {
-      name: "session_link_final",
-      description: "While answering a session_link_converse request you received: deliver your final answer to the blocked sender. End your turn right after calling it.",
+      name: "opencrew_final",
+      description: "While answering a opencrew_converse request you received: deliver your final answer to the blocked sender. End your turn right after calling it.",
       input: {
         type: "object",
         properties: { text: { type: "string", description: "Your final answer" }, conversation_id: { type: "string", description: "Conversation id from the request envelope (use it when several conversations may be waiting on you)" } },
@@ -1555,12 +1565,12 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       execute: toolFinal,
     },
     {
-      name: "session_link_broadcast",
-      description: "Ask several sessions the same question and wait for their answers. A clarification comes back with a conversation_id for session_link_converse.",
+      name: "opencrew_broadcast",
+      description: "Ask several sessions the same question and wait for their answers. A clarification comes back with a conversation_id for opencrew_converse.",
       input: {
         type: "object",
         properties: {
-          to: { type: "array", items: { type: "string" }, description: "Target session ids (from session_link_list)" },
+          to: { type: "array", items: { type: "string" }, description: "Target session ids (from opencrew_list)" },
           text: { type: "string", description: "Question for all targets" },
           timeout_sec: { type: "number", description: "Max seconds to wait (default 300, max 600)" },
         },
@@ -1570,7 +1580,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       execute: guardedBroadcast,
     },
     {
-      name: "session_link_hire",
+      name: "opencrew_hire",
       description: "Hire a persistent top-level worker session in the manager's project. The mission starts its first turn. Prefer a native subagent for one-off work.",
       input: {
         type: "object",
@@ -1591,7 +1601,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       execute: toolHire,
     },
     {
-      name: "session_link_workers",
+      name: "opencrew_workers",
       description: "Roster of your workers in this project, with state running, idle, archived or unknown.",
       input: {
         type: "object",
@@ -1601,14 +1611,14 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
           all: { type: "boolean", description: "Include retired/fired workers" },
           q: { type: "string", description: "Literal search over name, role, title, id and manager" },
           limit: { type: "number", description: "Page size, 1 to 100 (default 25)" },
-          cursor: { type: "string", description: "Opaque next cursor from a previous session_link_workers response" },
+          cursor: { type: "string", description: "Opaque next cursor from a previous opencrew_workers response" },
         },
         additionalProperties: false,
       },
       execute: toolWorkers,
     },
     {
-      name: "session_link_set_model",
+      name: "opencrew_set_model",
       description: "Change an active worker's model or effort for its next model requests, without waking it.",
       input: {
         type: "object",
@@ -1627,7 +1637,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
     ...requests.tools,
     ...crewRuns.tools,
     {
-      name: "session_link_fire",
+      name: "opencrew_fire",
       description: "Retire a worker from your roster. The session and transcript are kept.",
       input: {
         type: "object",
@@ -1641,7 +1651,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
       execute: toolFire,
     },
     {
-      name: "session_link_stop_worker",
+      name: "opencrew_stop_worker",
       description: "Request an interrupt of a running worker you own and report its state before and after. Does not kill external processes.",
       input: {
         type: "object",
@@ -1670,7 +1680,7 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
             } catch (e) {
               log(`[${instanceTag}] tool ${def.name} error: ${e?.message ?? e}\n${e?.stack ?? ""}`);
               if (e instanceof ManagerControlError) return { content: `Error: ${e.message}` };
-              return { content: `session-link error in ${def.name}: ${e?.message ?? e}` };
+              return { content: `opencrew error in ${def.name}: ${e?.message ?? e}` };
             }
           },
         });
@@ -1698,10 +1708,10 @@ async function setup(context, attachSupervision, attachProductionSupervision, at
   }
   if (!attachPlaybooks && context.rpc?.register) {
     const readRunNotes = supervisor?.readNotes ?? (production
-      ? () => [canSupervise ? 'Supervisor unavailable in this project. See the Session Crew log.' : 'Automatic reviews are off. Manual runs are available.']
+      ? () => [canSupervise ? 'Supervisor unavailable in this project. See the OpenCrew log.' : 'Automatic reviews are off. Manual runs are available.']
       : undefined);
     try { disposePanel = await registerCrewPanel({ context, db, getSessionInfo, latestAssignment: assignments.latestAssignment, getModelScope: modelScope, readRuns: crewRuns.readRuns, readRunNotes }); }
-    catch (e) { log(`[${instanceTag}] Session Crew panel registration failed: ${e?.message ?? e}`); }
+    catch (e) { log(`[${instanceTag}] OpenCrew panel registration failed: ${e?.message ?? e}`); }
   }
   log(`[${instanceTag}] setup complete (tools registered: ${toolDefs.length + playbookTools.length}; delivery policy: ${DELIVERY_POLICY_VERSION}; worker model controls: v1)`);
 

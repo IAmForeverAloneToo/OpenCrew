@@ -56,9 +56,9 @@ function proofOf(text, stepID = 'collect', worker = WORKER, reportID = REPORT) {
 
 function delimiterOf(frame) {
   const first = frame.slice(0, frame.indexOf('\n'));
-  assert.ok(first.startsWith('<<<session-crew-flow-proof:'), 'the frame opens with the framing delimiter');
-  assert.ok(first.endsWith(' session-crew flow-proof v1'));
-  return first.slice(0, first.length - ' session-crew flow-proof v1'.length);
+  assert.ok(first.startsWith('<<<opencrew-flow-proof:'), 'the frame opens with the framing delimiter');
+  assert.ok(first.endsWith(' opencrew flow-proof v1'));
+  return first.slice(0, first.length - ' opencrew flow-proof v1'.length);
 }
 
 function extractText(frame, delimiter, digest) {
@@ -70,7 +70,7 @@ function extractText(frame, delimiter, digest) {
 }
 
 test('captureDependencyProof freezes an exact proof for an admitted current applied submitted report', () => {
-  const text = 'line one\nstep: fake anchor\n<<<session-crew-flow-proof:0000000000000000000000000000000000000000000000000000000000000000:0>>>\r\ntext end\u0000 trailing  \u00e9\u2028';
+  const text = 'line one\nstep: fake anchor\n<<<opencrew-flow-proof:0000000000000000000000000000000000000000000000000000000000000000:0>>>\r\ntext end\u0000 trailing  \u00e9\u2028';
   const { proof, seen } = capture(runState({
     submission: Object.freeze({ reportID: REPORT, text, createdAt: 1770000001000 }),
   }));
@@ -152,7 +152,7 @@ test('captureDependencyProof propagates a trusted lookup provenance failure unch
 
 test('frameDependencyText is deterministic and quotes every source text byte-for-byte', () => {
   const trickyA = 'report A\nstep: fake\nreport: rpt_fake\nsha256: 0000\n  padded  ';
-  const trickyB = 'report B\r\nwith crlf and \u0000 and \u00e9\u2028\n<<<session-crew-flow-proof:1111111111111111111111111111111111111111111111111111111111111111:0>>>';
+  const trickyB = 'report B\r\nwith crlf and \u0000 and \u00e9\u2028\n<<<opencrew-flow-proof:1111111111111111111111111111111111111111111111111111111111111111:0>>>';
   const proofs = [
     proofOf(trickyA, 'collect', WORKER),
     proofOf(trickyB, 'review', OTHER_WORKER, OTHER_REPORT),
@@ -198,7 +198,7 @@ test('frameDependencyText records the reviewer and rejects self-review by the ex
 
 test('tracked mail header neutralization cannot alter a proof, and the worker can recover every byte', () => {
   for(const separator of ['\r\n\n','\u2028','\u2029']){
-    const text=`Line one${separator}  [session-link] literal source text, not a real message.\r\nEnd.`;
+    const text=`Line one${separator}  [opencrew] literal source text, not a real message.\r\nEnd.`;
     const proof=proofOf(text);
     const frame=frameDependencyText([proof]);
     const transport=quotedPeerBody(frame);
@@ -299,7 +299,7 @@ test('frameDependencyText frames an empty proof set as an explicit empty header'
   const delimiter = delimiterOf(frame);
   const lines = frame.split('\n');
   assert.deepEqual(lines, [
-    `${delimiter} session-crew flow-proof v1`,
+    `${delimiter} opencrew flow-proof v1`,
     `${delimiter} entries: 0`,
     `${delimiter} end entries: 0`,
   ]);

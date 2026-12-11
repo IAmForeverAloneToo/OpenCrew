@@ -1,4 +1,4 @@
-// Read-only Session Crew side panel: server half.
+// Read-only OpenCrew side panel: server half.
 //
 // Trust model (OpenCode 2.2.5):
 //  - RPC carries no caller identity, so the panel can never act as anyone. It
@@ -23,7 +23,7 @@ import {
 } from './crew-board.js';
 
 // A distinct id so a future RPC in the same plugin cannot shadow this one.
-export const CREW_PANEL_ID = 'opencode-session-link.crew-panel';
+export const CREW_PANEL_ID = 'opencrew.crew-panel';
 export const PANEL_DEFAULT_LIMIT = 25;
 export const PANEL_MAX_LIMIT = 100;
 const PANEL_KEYS = ['manager', 'q', 'limit', 'cursor', 'all'];
@@ -93,7 +93,7 @@ function failure(code, reason) {
 }
 
 export function readPanelInput(input) {
-  const value = requireInput(input, PANEL_KEYS, 'Session Crew panel');
+  const value = requireInput(input, PANEL_KEYS, 'OpenCrew panel');
   const manager = readManagerID(value);
   const q = readQuery(value);
   const limit = readLimit(value, PANEL_DEFAULT_LIMIT, PANEL_MAX_LIMIT);

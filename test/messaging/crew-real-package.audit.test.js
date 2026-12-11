@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
-import { applyRelease, preflightRelease, rollbackRelease } from '../../scripts/session-crew-install.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
+import { applyRelease, preflightRelease, rollbackRelease } from '../../scripts/opencrew-install.mjs';
 import { buildV1ReleaseFixture } from './fixtures/crew-v1-package.mjs';
 
 async function fixture(t, { development = false } = {}) {
@@ -23,9 +23,9 @@ async function fixture(t, { development = false } = {}) {
   const old = join(liveDir, 'index.js');
   writeFileSync(old, 'synthetic old entry');
   put(baselinePath, { schemaVersion: 0, mailboxSchemaVersion: 0, files: [{ path: 'index.js', sha: hash(old) }] });
-  const { manifest } = development ? buildSessionCrew(packageDir) : await buildV1ReleaseFixture(root, packageDir);
-  const manifestSha256 = hash(join(packageDir, 'session-crew-manifest.json'));
-  const checks = [...readFileSync(new URL('../../scripts/verify-session-crew-release.mjs', import.meta.url), 'utf8').matchAll(/^\s*check\('([^']+)'/gm)].map(x => x[1]);
+  const { manifest } = development ? buildOpenCrew(packageDir) : await buildV1ReleaseFixture(root, packageDir);
+  const manifestSha256 = hash(join(packageDir, 'opencrew-manifest.json'));
+  const checks = [...readFileSync(new URL('../../scripts/verify-opencrew-release.mjs', import.meta.url), 'utf8').matchAll(/^\s*check\('([^']+)'/gm)].map(x => x[1]);
   // A synthetic receipt exercises local hash/shape guards, not native execution.
   put(proofPath, { installed: false, complete: true, hostVersion: '2.2.5', pid: 1234,
     packageVersion: manifest.version, manifestSha256, cleanupErrors: [], checks, rendererRouteChecked: true, modelSelectionChecked: true });
@@ -46,12 +46,12 @@ test('upgrade and rollback consume the real qualified v1 manifest format', async
   assert.equal(readFileSync(old, 'utf8'), 'synthetic old entry');
   const { backupDir } = applyRelease(options);
   for (const file of manifest.files) assert.equal(hash(join(liveDir, file.path)), file.sha256);
-  assert.equal(hash(join(liveDir, 'session-crew-manifest.json')), manifestSha256);
+  assert.equal(hash(join(liveDir, 'opencrew-manifest.json')), manifestSha256);
   const installedSkill = readFileSync(skillPath);
   writeFileSync(skillPath, 'external skill edited after upgrade');
   assert.throws(() => rollbackRelease({ backupDir }), /skill.*(changed|drift)|drift.*skill/i);
   assert.equal(readFileSync(skillPath, 'utf8'), 'external skill edited after upgrade');
-  assert.equal(hash(join(liveDir, 'session-crew-manifest.json')), manifestSha256);
+  assert.equal(hash(join(liveDir, 'opencrew-manifest.json')), manifestSha256);
   writeFileSync(skillPath, installedSkill);
   rollbackRelease({ backupDir });
   assert.equal(readFileSync(old, 'utf8'), 'synthetic old entry');
@@ -65,7 +65,7 @@ test('rollback checks the entire backup before restoring any file', async t => {
   writeFileSync(join(backupDir, 'skill', 'SKILL.md'), 'changed backup skill');
   assert.throws(() => rollbackRelease({ backupDir }), /backup file failed hash verification before restore/i);
   assert.equal(hash(old), manifest.files.find(f => f.path === 'index.js').sha256);
-  assert.equal(hash(join(liveDir, 'session-crew-manifest.json')), manifestSha256);
+  assert.equal(hash(join(liveDir, 'opencrew-manifest.json')), manifestSha256);
 });
 
 test('an interrupted upgrade restores even if some tracked files never swapped', async t => {
@@ -75,7 +75,7 @@ test('an interrupted upgrade restores even if some tracked files never swapped',
   rmSync(receiptPath);
   writeFileSync(old, 'synthetic old entry');
   writeFileSync(skillPath, 'synthetic old standalone skill');
-  rmSync(join(liveDir, 'session-crew-manifest.json'));
+  rmSync(join(liveDir, 'opencrew-manifest.json'));
   const result = rollbackRelease({ backupDir });
   assert.equal(result.receipt.status, 'restored_interrupted');
   assert.equal(readFileSync(old, 'utf8'), 'synthetic old entry');

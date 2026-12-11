@@ -37,7 +37,7 @@ export function draftSupervisionGrant({ db, assignmentAdapter, runMode, release,
     if (mode.mode !== 'active') return null;
     const authorPlan = readSupervisionAuthorPlan({ db, assignmentAdapter, manager: nativeManager.id, runID, forEnrollment: true });
     if (!authorPlan) return null;
-    const bytes = canonicalGrantPayload({ version: 1, purpose: 'session-crew/fixed-review-v1', grantID: randomUUID(),
+    const bytes = canonicalGrantPayload({ version: 1, purpose: 'opencrew/fixed-review-v1', grantID: randomUUID(),
       packageSha256: release.packageSha256, mailboxIdentity: release.mailboxIdentity, epoch: mode.epoch,
       runID, manager: nativeManager.id, projectID: nativeManager.projectID, directory: nativeManager.location.directory,
       authorDigest: authorPlan.authorDigest, issuedAt: now, expiresAt: now + durationMs });

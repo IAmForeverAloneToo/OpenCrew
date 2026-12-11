@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { parseFreshWindowsInstallArgs, runFreshWindowsInstaller } from '../../scripts/session-crew-install-fresh-windows.mjs';
+import { parseFreshWindowsInstallArgs, runFreshWindowsInstaller } from '../../scripts/opencrew-install-fresh-windows.mjs';
 
 const release=resolve('synthetic-crew-qualified-package');
 const home=resolve('synthetic-crew-home');

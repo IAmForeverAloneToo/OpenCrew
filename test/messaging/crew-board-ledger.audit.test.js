@@ -30,7 +30,7 @@ test('the work board does not launder referenced attempt or outbox metadata acro
       return { ok: true, status: 'admitted' };
     },
   });
-  const assign = assignments.tools.find(x => x.name === 'session_link_assign');
+  const assign = assignments.tools.find(x => x.name === 'opencrew_assign');
   await assign.execute({ worker: ownWorker, text: 'own synthetic task' }, { sessionID: self, id: 'call_own' });
   await assign.execute({ worker: foreignWorker, text: 'other synthetic task' }, { sessionID: other, id: 'call_other' });
   const find = db.prepare('SELECT id,current_attempt_id FROM assignments WHERE manager_session=?');

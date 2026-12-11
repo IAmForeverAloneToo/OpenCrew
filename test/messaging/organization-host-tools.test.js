@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 import { createOrganizationGoalTool, createOrganizationQueueTool, makeOrganizationScope } from '../../src/messaging/organization/host-tools.js';
 
 test('host caller is separate from the delegate target, and action fields cannot select a role', async () => {
@@ -15,7 +15,7 @@ test('host caller is separate from the delegate target, and action fields cannot
     return key === 'read' ? null : {ok:true};
   }]));
   const tool = createOrganizationGoalTool(controller);
-  assert.equal(tool.name,'session_link_goal');
+  assert.equal(tool.name,'opencrew_goal');
   assert.equal(tool.input.additionalProperties,false);
   const call = {sessionID:'ses_issuer'};
   const delegate = {action:'delegate',goal_id:'goal_synthetic',manager:'ses_recipient'};
@@ -77,7 +77,7 @@ test('queue tool snapshots exact action and host identity, not a claimed actor o
   const tool=createOrganizationQueueTool(controller);
   const trusted={sessionID:'ses_queue_manager'};
   const own={action:'claim',goal_id:'goal_fixture',job_id:'job_fixture',worker:'ses_queue_worker'};
-  assert.equal(tool.name,'session_link_queue');
+  assert.equal(tool.name,'opencrew_queue');
   assert.deepEqual(await tool.execute(own,trusted),{content:'null'});
   const {action,...input}=own;
   assert.deepEqual(calls,[{action,input,actor:trusted.sessionID}]);
@@ -120,10 +120,10 @@ test('organization fixture build requires the explicit keyless playbook profile 
     {organizationAlertsStage:'true',organizationStage:true,playbookStage:true},
     {organizationStage:true,playbookStage:true,organizationScheduleStage:true},
     {organizationScheduleStage:'true'}]){
-    assert.throws(()=>buildSessionCrew(out,options),/private keyless playbook stage|private playbook stage|explicit private organization (?:alerts and budget )?stage/);
+    assert.throws(()=>buildOpenCrew(out,options),/private keyless playbook stage|private playbook stage|explicit private organization (?:alerts and budget )?stage/);
     assert(!existsSync(out));
   }
-  const {manifest}=buildSessionCrew(join(root,'default-stage'),{playbookStage:true});
+  const {manifest}=buildOpenCrew(join(root,'default-stage'),{playbookStage:true});
   assert(!manifest.files.some(entry=>entry.path.startsWith('dist/organization/')));
   assert.equal(manifest.files.length,32);
 });
@@ -131,29 +131,29 @@ test('organization fixture build requires the explicit keyless playbook profile 
 test('only the opt-in private package carries organization goals and refuses the non-fixture home', {skip:process.platform!=='win32'}, t => {
   const root = mkdtempSync(join(process.env.LOCALAPPDATA,'Temp','opencode','crew-org-package-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
-  const plain = buildSessionCrew(join(root,'default-stage'),{playbookStage:true});
-  const special = buildSessionCrew(join(root,'organization-stage'),{playbookStage:true,organizationStage:true});
+  const plain = buildOpenCrew(join(root,'default-stage'),{playbookStage:true});
+  const special = buildOpenCrew(join(root,'organization-stage'),{playbookStage:true,organizationStage:true});
   const existing = new Map(plain.manifest.files.map(file=>[file.path,file.sha256]));
   assert.deepEqual(special.manifest.files.filter(file=>!existing.has(file.path)).map(file=>file.path).sort(),[
     'dist/organization/budget.js','dist/organization/goals.js','dist/organization/host-tools.js','dist/organization/queue.js','dist/organization/stage-host.js',
   ]);
   assert.deepEqual(special.manifest.files.filter(file=>existing.has(file.path)&&existing.get(file.path)!==file.sha256).map(file=>file.path),['index.js']);
   assert.equal(special.manifest.profile,'playbook-stage');
-  const budgeted=buildSessionCrew(join(root,'budget-stage'),{playbookStage:true,organizationStage:true,organizationBudgetStage:true});
+  const budgeted=buildOpenCrew(join(root,'budget-stage'),{playbookStage:true,organizationStage:true,organizationBudgetStage:true});
   const plainOrganization=new Map(special.manifest.files.map(file=>[file.path,file.sha256]));
   assert.deepEqual(budgeted.manifest.files.map(file=>file.path),[...plainOrganization.keys()]);
   assert.deepEqual(budgeted.manifest.files.filter(file=>plainOrganization.get(file.path)!==file.sha256).map(file=>file.path),['index.js']);
   assert.match(readFileSync(join(budgeted.directory,'index.js'),'utf8'),/qualifyBudget: true/);
   assert.doesNotMatch(readFileSync(join(special.directory,'index.js'),'utf8'),/qualifyBudget: true/);
-  const alerts=buildSessionCrew(join(root,'alerts-stage'),{playbookStage:true,organizationStage:true,organizationAlertsStage:true});
+  const alerts=buildOpenCrew(join(root,'alerts-stage'),{playbookStage:true,organizationStage:true,organizationAlertsStage:true});
   assert.deepEqual(alerts.manifest.files.filter(file=>!plainOrganization.has(file.path)).map(file=>file.path).sort(),[
     'dist/organization/alerts-stage.js','dist/organization/alerts.js',
   ]);
   assert.deepEqual(alerts.manifest.files.filter(file=>plainOrganization.has(file.path)&&plainOrganization.get(file.path)!==file.sha256).map(file=>file.path),['index.js']);
   assert.match(readFileSync(join(alerts.directory,'index.js'),'utf8'),/attachOrganizationAlertsStage/);
   const options={playbookStage:true,organizationStage:true,organizationAlertsStage:true,organizationBudgetStage:true};
-  const combined=buildSessionCrew(join(root,'alert-budget-stage'),options);
-  const scheduled=buildSessionCrew(join(root,'scheduled-stage'),{...options,organizationScheduleStage:true});
+  const combined=buildOpenCrew(join(root,'alert-budget-stage'),options);
+  const scheduled=buildOpenCrew(join(root,'scheduled-stage'),{...options,organizationScheduleStage:true});
   const noSchedule=new Map(combined.manifest.files.map(file=>[file.path,file.sha256]));
   assert.deepEqual(scheduled.manifest.files.filter(file=>!noSchedule.has(file.path)).map(file=>file.path).sort(),[
     'dist/organization/schedules-stage.js','dist/organization/schedules.js',

@@ -1,4 +1,4 @@
-// Pure flow-dependency proofs for Session Crew playbook steps (checkpoint 6).
+// Pure flow-dependency proofs for OpenCrew playbook steps (checkpoint 6).
 //
 // This module is a disjoint proof lane, not a controller. It owns no storage,
 // registers no tools, and performs no IO: no database, path, provider, live
@@ -319,7 +319,7 @@ export function frameDependencyText(proofs, options = {}) {
   const seed = sha256Text(seedSource);
   let delimiter = null;
   for (let attempt = 0; attempt < DELIMITER_ITERATIONS; attempt += 1) {
-    const candidate = `<<<session-crew-flow-proof:${seed}:${attempt}>>>`;
+    const candidate = `<<<opencrew-flow-proof:${seed}:${attempt}>>>`;
     if (!verified.some(p => p.text.includes(candidate))) {
       delimiter = candidate;
       break;
@@ -333,7 +333,7 @@ export function frameDependencyText(proofs, options = {}) {
   }
 
   const lines = [];
-  lines.push(`${delimiter} session-crew flow-proof v1`);
+  lines.push(`${delimiter} opencrew flow-proof v1`);
   lines.push(`${delimiter} entries: ${verified.length}`);
   if (reviewer !== undefined) lines.push(`${delimiter} reviewer: ${reviewer}`);
   for (const [index, proof] of verified.entries()) {

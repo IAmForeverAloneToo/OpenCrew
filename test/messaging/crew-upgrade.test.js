@@ -10,12 +10,12 @@ test('development bootstrap refuses the default mailbox and staged path aliases 
   const base = join(process.env.LOCALAPPDATA, 'Temp', 'opencode');
   const root = mkdtempSync(join(base, 'crew-stage-safe-'));
   t.after(() => rmSync(root, { recursive: true }));
-  const override = process.env.SESSION_LINK_DATA_DIR;
+  const override = process.env.OPENCREW_DATA_DIR;
   let setup, runStageMailboxAllowed;
   try {
-    delete process.env.SESSION_LINK_DATA_DIR;
+    delete process.env.OPENCREW_DATA_DIR;
     ({ setup, runStageMailboxAllowed } = await import('../../src/messaging/server.js?dev-default-guard'));
-  } finally { if (override !== undefined) process.env.SESSION_LINK_DATA_DIR = override; }
+  } finally { if (override !== undefined) process.env.OPENCREW_DATA_DIR = override; }
   await assert.rejects(setup({ session: { hook() { assert.fail('cannot initialize default stage'); } } }), /No mailbox was opened/);
   assert.equal(runStageMailboxAllowed(base), false);
   assert.equal(runStageMailboxAllowed('relative-stage'), false);
@@ -32,7 +32,7 @@ test('development bootstrap refuses the default mailbox and staged path aliases 
 test('initializing the packaged server adds tracking without changing retained legacy rows', async t => {
   const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-upgrade-'));
   const db = new DatabaseSync(join(root, 'mailbox.db'));
-  const oldEnv = process.env.SESSION_LINK_DATA_DIR;
+  const oldEnv = process.env.OPENCREW_DATA_DIR;
   let dispose;
   t.after(async () => { await dispose?.(); db.close(); rmSync(root, { recursive: true }); });
   db.exec(`
@@ -63,10 +63,10 @@ test('initializing the packaged server adds tracking without changing retained l
     .run('cnv_fixture_old',1,child,'synthetic preserved old turn',old);
   const before = () => ['workers','mail','conversations','turns'].map(table => db.prepare(`SELECT * FROM ${table}`).all());
   const prior = before();
-  process.env.SESSION_LINK_DATA_DIR = root;
+  process.env.OPENCREW_DATA_DIR = root;
   let setup;
   try { ({ setup } = await import('../../src/messaging/server.js?upgrade-fixture')); }
-  finally { if (oldEnv === undefined) delete process.env.SESSION_LINK_DATA_DIR; else process.env.SESSION_LINK_DATA_DIR = oldEnv; }
+  finally { if (oldEnv === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = oldEnv; }
   const tools = new Set();
   dispose = await setup({
     location: { directory: root }, session: { hook() {} },
@@ -75,8 +75,8 @@ test('initializing the packaged server adds tracking without changing retained l
   assert.deepEqual(before(),prior);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
   assert.equal(tools.size,22);
-  assert(tools.has('session_link_assignments'));
-  assert(tools.has('session_link_run_start'));
+  assert(tools.has('opencrew_assignments'));
+  assert(tools.has('opencrew_run_start'));
   assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('assignments','assignment_attempts','assignment_closures','assignment_outbox','request_dispatches','request_items','request_parts')").get().n,7);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('crew_runs','crew_run_steps','crew_run_claims')").get().n,3);
 });
@@ -84,14 +84,14 @@ test('initializing the packaged server adds tracking without changing retained l
 test('a newer mailbox schema refuses to register tools without rewriting data or the schema version', async t => {
   const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-newer-schema-'));
   const db = new DatabaseSync(join(root, 'mailbox.db'));
-  const oldEnv = process.env.SESSION_LINK_DATA_DIR;
+  const oldEnv = process.env.OPENCREW_DATA_DIR;
   let dispose;
   t.after(async () => { await dispose?.(); db.close(); rmSync(root, { recursive: true }); });
   db.exec("PRAGMA user_version=3; CREATE TABLE sentinel(text TEXT); INSERT INTO sentinel VALUES ('retain');");
-  process.env.SESSION_LINK_DATA_DIR = root;
+  process.env.OPENCREW_DATA_DIR = root;
   let setup;
   try { ({ setup } = await import('../../src/messaging/server.js?newer-schema-fixture')); }
-  finally { if (oldEnv === undefined) delete process.env.SESSION_LINK_DATA_DIR; else process.env.SESSION_LINK_DATA_DIR = oldEnv; }
+  finally { if (oldEnv === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = oldEnv; }
   let registrations = 0;
   dispose = await setup({ location: { directory: root }, session: { hook() {} }, tool: { transform() { registrations++; } } });
   assert.equal(registrations, 0);
@@ -112,16 +112,16 @@ test('schema 2 preserves legacy work and an old backup does not cover post-upgra
   }, tool: { transform(edit) { edit({ add(tool) { tools.set(tool.name, tool); } }); } } };
   const data = join(root, 'mailbox');
   const withData = async (load, directory = data) => {
-    const prior = process.env.SESSION_LINK_DATA_DIR;
-    try { process.env.SESSION_LINK_DATA_DIR = directory; return await load(); }
-    finally { if (prior === undefined) delete process.env.SESSION_LINK_DATA_DIR; else process.env.SESSION_LINK_DATA_DIR = prior; }
+    const prior = process.env.OPENCREW_DATA_DIR;
+    try { process.env.OPENCREW_DATA_DIR = directory; return await load(); }
+    finally { if (prior === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = prior; }
   };
   const old = await withData(() => import(pathToFileURL(join(legacy.directory, 'index.js')).href));
   dispose = await old.setup(context);
   db = new DatabaseSync(join(data, 'mailbox.db'));
   db.prepare("INSERT INTO workers (session_id,name,manager,hired_at,status) VALUES (?,?,?,1,'active')")
     .run('ses_worker', 'synthetic', 'ses_manager');
-  await tools.get('session_link_assign').execute({ worker: 'ses_worker', text: 'Synthetic v1 assignment.' }, { sessionID: 'ses_manager', id: 'call_v1' });
+  await tools.get('opencrew_assign').execute({ worker: 'ses_worker', text: 'Synthetic v1 assignment.' }, { sessionID: 'ses_manager', id: 'call_v1' });
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
   const tables = ['assignments', 'assignment_attempts', 'assignment_outbox', 'mail', 'workers'];
   const snapshot = () => tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
@@ -136,9 +136,9 @@ test('schema 2 preserves legacy work and an old backup does not cover post-upgra
   dispose = await current.setup(context);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
   assert.deepEqual(snapshot(), prior);
-  assert(tools.has('session_link_run_start'));
+  assert(tools.has('opencrew_run_start'));
   assert.equal(db.prepare('SELECT count(*) n FROM crew_runs').get().n, 0);
-  const paused = await tools.get('session_link_run_start').execute({
+  const paused = await tools.get('opencrew_run_start').execute({
     brief: 'A legacy mailbox does not opt into runs by migrating.',
     idempotency_key: 'migration-defaults-paused',
     workers: [1, 2, 3].map(i => ({ worker: `ses_migration_fixture_${i}`, output: `output-${i}.txt` })),
@@ -146,7 +146,7 @@ test('schema 2 preserves legacy work and an old backup does not cover post-upgra
   assert.match(paused.content, /paused/i);
   assert.equal(db.prepare('SELECT count(*) n FROM crew_runs').get().n, 0);
 
-  await tools.get('session_link_assign').execute({ worker: 'ses_worker', text: 'Synthetic write after migration.' }, { sessionID: 'ses_manager', id: 'call_v2' });
+  await tools.get('opencrew_assign').execute({ worker: 'ses_worker', text: 'Synthetic write after migration.' }, { sessionID: 'ses_manager', id: 'call_v2' });
   const newer = snapshot();
   assert.equal(newer[0].length, 2);
   assert.equal(newer[2].filter(row => row.status === 'admitted').length, 2);
@@ -163,7 +163,7 @@ test('schema 2 preserves legacy work and an old backup does not cover post-upgra
   copyFileSync(beforeFile, join(restored, 'mailbox.db'), constants.COPYFILE_EXCL);
   const olderCopy = await withData(() => import(pathToFileURL(join(legacy.directory, 'dist', 'index.js')).href + '?verify-restore-copy'), restored);
   dispose = await olderCopy.setup({ ...context, location: { directory: restored } });
-  assert(tools.has('session_link_assign'), 'the old code can reopen a v1 snapshot');
+  assert(tools.has('opencrew_assign'), 'the old code can reopen a v1 snapshot');
   restoredDb = new DatabaseSync(join(restored, 'mailbox.db'), { readOnly: true });
   assert.deepEqual(tables.map(table => restoredDb.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()), prior);
   assert.deepEqual(snapshot(), newer, 'the actual upgraded fixture was not replaced');

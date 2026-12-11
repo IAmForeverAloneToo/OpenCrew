@@ -4,10 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { manager, queueHarness, secondWorker, worker } from './session-crew-organization-queue-fixture.mjs';
+import { manager, queueHarness, secondWorker, worker } from './opencrew-organization-queue-fixture.mjs';
 import { makeRunMode } from '../src/messaging/run-mode.js';
 
-const helper=new URL('./session-crew-organization-queue-fixture.mjs',import.meta.url).href;
+const helper=new URL('./opencrew-organization-queue-fixture.mjs',import.meta.url).href;
 const tables=['assignments','assignment_attempts','assignment_outbox','mail'];
 const snapshot=db=>tables.map(table=>db.prepare(`SELECT * FROM main.${table} ORDER BY rowid`).all());
 

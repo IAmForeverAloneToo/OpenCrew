@@ -4,6 +4,7 @@
 import { lstatSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
+import { LEGACY_LOG_NAMES, LOG_NAMES } from './legacy-names.js';
 
 export function runStageMailboxAllowed(directory) {
   // Schema 2 has no approved live upgrade. Reject the default mailbox even
@@ -22,7 +23,7 @@ export function runStageMailboxAllowed(directory) {
       if (!node) return true; // Remaining path components do not exist.
       if (!node.isDirectory() || node.isSymbolicLink()) return false;
     }
-    for (const name of ['mailbox.db', 'mailbox.db-wal', 'mailbox.db-shm', 'mailbox.db-journal', 'session-link.log', 'session-link.log.1']) {
+    for (const name of ['mailbox.db', 'mailbox.db-wal', 'mailbox.db-shm', 'mailbox.db-journal', ...LOG_NAMES, ...LEGACY_LOG_NAMES]) {
       const file = lstatSync(join(current, name), { throwIfNoEntry: false });
       if (file && (!file.isFile() || file.isSymbolicLink() || file.nlink !== 1)) return false;
     }

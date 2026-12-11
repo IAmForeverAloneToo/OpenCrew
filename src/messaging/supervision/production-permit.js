@@ -1,5 +1,5 @@
 // Production supervision permit (supervision-release.json v2) for the
-// Session Crew 0.5.0 supervision-release runtime.
+// OpenCrew 0.5.0 supervision-release runtime.
 //
 // The permit is published next to the adopted mailbox by the separately
 // approved installer, after (never instead of) the original 0.4 activation
@@ -15,9 +15,9 @@
 //   { "version": 2,
 //     "planId": "<installer plan identifier, UUID v4>",
 //     "baselineManifestSha256": "<sha256 of the installed 0.4
-//                                 session-crew-manifest.json bytes>",
+//                                 opencrew-manifest.json bytes>",
 //     "packageSha256": "<sha256 of this production
-//                       session-crew-manifest.json bytes>",
+//                       opencrew-manifest.json bytes>",
 //     "mailboxIdentity": { "dev": "<decimal>", "ino": "<decimal>" },
 //     "activationPermitSha256": "<sha256 of the whole original
 //                                 activation.json file bytes>",
@@ -194,7 +194,7 @@ export function canonicalProductionSupervisionPermit(input) {
  *   home, never an alternative data env).
  * @param {string} options.packageSha256 SHA-256 (lowercase hex) the permit
  *   must pin: the SHA-256 of the running production package's
- *   session-crew-manifest.json bytes. A permit naming any other package is
+ *   opencrew-manifest.json bytes. A permit naming any other package is
  *   refused.
  * @returns {Readonly<{version:number,planId:string,baselineManifestSha256:string,
  *   packageSha256:string,mailboxIdentity:Readonly<{dev:string,ino:string}>,

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { canonicalGrantPayload, parseSignedGrant, publicKeyFingerprint } from '../../src/messaging/supervision/grant.js';
 
-const script = fileURLToPath(new URL('../../scripts/session-crew-sign-grant.mjs', import.meta.url));
+const script = fileURLToPath(new URL('../../scripts/opencrew-sign-grant.mjs', import.meta.url));
 
 function stage(t) {
   const base = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : join(tmpdir(), 'opencode');
@@ -28,7 +28,7 @@ function makePayload(directory, overrides = {}) {
   const issuedAt = Date.now() - 60_000;
   return {
     version: 1,
-    purpose: 'session-crew/fixed-review-v1',
+    purpose: 'opencrew/fixed-review-v1',
     grantID: randomUUID(),
     packageSha256: '1f'.repeat(32),
     mailboxIdentity: { dev: '2049', ino: '12345678901234567' },
@@ -273,7 +273,7 @@ test('the signer cannot silently sign a different valid draft swapped in at open
   const input = writePayload(dir, first), key = writePrivateKey(dir, operatorKeyPair()), out = join(dir, 'grant.json');
   const changed = join(dir, 'replacement.json');
   fs.writeFileSync(changed, canonicalGrantPayload(second));
-  const scriptURL = new URL('../../scripts/session-crew-sign-grant.mjs', import.meta.url).href;
+  const scriptURL = new URL('../../scripts/opencrew-sign-grant.mjs', import.meta.url).href;
   const program = `
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';

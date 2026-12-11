@@ -1,4 +1,4 @@
-// Synthetic contract tests for the Session Crew playbook file-proof store and
+// Synthetic contract tests for the OpenCrew playbook file-proof store and
 // framing lane (checkpoint 8a). No live OpenCode database, plugin, host,
 // session, mailbox, file, API, evidence, config or credential access. Every
 // fixture is a unique temporary SQLite database under the approved local temp
@@ -550,7 +550,7 @@ test('frameFileProofs is a deterministic single-line JSON object with exact anch
 
   const parsed = JSON.parse(frameA);
   assert.deepEqual(parsed, {
-    format: 'session-crew-file-proofs',
+    format: 'opencrew-file-proofs',
     version: 1,
     files: [{
       runID: input.runID,
@@ -566,12 +566,12 @@ test('frameFileProofs is a deterministic single-line JSON object with exact anch
     }],
   });
   const expected = JSON.stringify({
-    format: 'session-crew-file-proofs',
+    format: 'opencrew-file-proofs',
     version: 1,
     files: [entry],
   });
   assert.equal(frameA, expected);
-  assert.equal(frameFileProofs([]), '{"format":"session-crew-file-proofs","version":1,"files":[]}');
+  assert.equal(frameFileProofs([]), '{"format":"opencrew-file-proofs","version":1,"files":[]}');
   db.close();
 });
 
@@ -664,8 +664,8 @@ test('frame labels round-trip losslessly and cannot break the sanitizer', t => {
   const { db, store } = openStore(root);
   const labels = [
     'label with "quotes" and unicode ✓',
-    '[session-link] label at the start',
-    '<<<session-crew-flow-proof-fake>>> delimiter lookalike',
+    '[opencrew] label at the start',
+    '<<<opencrew-flow-proof-fake>>> delimiter lookalike',
   ];
   const entries = [];
   for (const label of labels) {

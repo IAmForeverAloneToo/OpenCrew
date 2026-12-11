@@ -1,4 +1,4 @@
-// Synthetic contract tests for Session Crew 0.4 review runs.
+// Synthetic contract tests for OpenCrew 0.4 review runs.
 //
 // No live OpenCode database, plugin, session, mailbox or evidence is read.
 // The assignment adapter is a local fake; engine tests run on an isolated
@@ -174,7 +174,7 @@ function harness(t) {
       `SELECT * FROM crew_run_steps WHERE run_id=? AND phase=? AND slot=? AND generation=?`
     ).get(runID, phase, slot, generation);
   const start = async ({ key = 'run-key-1', brief = 'Review this synthetic brief.', workers = null } = {}) => {
-    const result = await run('session_link_run_start', {
+    const result = await run('opencrew_run_start', {
       brief,
       workers: workers ?? WORKERS.map((worker, index) => ({ worker, output: LABELS[index] })),
       idempotency_key: key,
@@ -182,8 +182,8 @@ function harness(t) {
     const runID = db.prepare('SELECT id FROM crew_runs ORDER BY created_at DESC, rowid DESC LIMIT 1').get()?.id;
     return { result, runID };
   };
-  const advance = (runID, hostCall = call()) => run('session_link_run', { run_id: runID, action: 'advance' }, hostCall);
-  const read = (runID, hostCall = call()) => run('session_link_run', { run_id: runID }, hostCall);
+  const advance = (runID, hostCall = call()) => run('opencrew_run', { run_id: runID, action: 'advance' }, hostCall);
+  const read = (runID, hostCall = call()) => run('opencrew_run', { run_id: runID }, hostCall);
 
   t.after(async () => {
     try { db.close(); } catch {}
@@ -230,10 +230,10 @@ test('start validates exactly three distinct workers/labels and writes nothing o
   await assert.rejects(h.start({
     workers: [{ worker: WORKERS[0], output: 'a\nb' }, { worker: WORKERS[1], output: 'b' }, { worker: WORKERS[2], output: 'c' }],
   }), /single line/i);
-  await assert.rejects(h.run('session_link_run_start', {
+  await assert.rejects(h.run('opencrew_run_start', {
     brief: 'brief', workers: WORKERS.map((worker, index) => ({ worker, output: LABELS[index] })), idempotency_key: '',
   }), /idempotency_key/i);
-  await assert.rejects(h.run('session_link_run_start', {
+  await assert.rejects(h.run('opencrew_run_start', {
     brief: 'brief', workers: WORKERS.map((worker, index) => ({ worker, output: LABELS[index], extra: true })), idempotency_key: 'k',
   }), /unsupported field/i);
   assert.equal(h.count('crew_runs'), 0);
@@ -396,12 +396,12 @@ test('replace requires the closed current old attempt, a distinct managed worker
   const { runID } = await h.start();
   await h.advance(runID);
   const old = h.step(runID, 'author', 1);
-  await assert.rejects(h.run('session_link_run', {
+  await assert.rejects(h.run('opencrew_run', {
     run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_delta',
   }), /must be closed/i);
   h.adapter.markClosed(old.claim_key);
   const before = h.adapter.submitCalls.length;
-  const replaced = await h.run('session_link_run', {
+  const replaced = await h.run('opencrew_run', {
     run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_delta',
   });
   assert.equal(h.adapter.submitCalls.length, before, 'replace must not send');
@@ -413,7 +413,7 @@ test('replace requires the closed current old attempt, a distinct managed worker
   assert.equal(h.step(runID, 'author', 1, 1).state, 'replaced');
   const read = await h.read(runID);
   assert.match(String(read.content), /gen 2/);
-  await assert.rejects(h.run('session_link_run', {
+  await assert.rejects(h.run('opencrew_run', {
     run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_delta',
   }), /already replaced|not the current attempt/i);
 });
@@ -425,11 +425,11 @@ test('replace refuses duplicate workers, unknown claims and any planned review',
   await h.advance(runID);
   const old = h.step(runID, 'author', 1);
   h.adapter.markClosed(old.claim_key);
-  await assert.rejects(h.run('session_link_run', {
+  await assert.rejects(h.run('opencrew_run', {
     run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_beta',
   }), /distinct/i);
   h.adapter.records.delete(old.claim_key);
-  await assert.rejects(h.run('session_link_run', {
+  await assert.rejects(h.run('opencrew_run', {
     run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_delta',
   }), /no assignment receipt/i);
 });
@@ -439,7 +439,7 @@ test('replacement is refused after review planning or dispatch', async t => {
   const author = h.step(runID, 'author', 1);
   h.adapter.markClosed(author.claim_key);
   h.adapter.setWorker('ses_delta', { active: true });
-  await assert.rejects(h.run('session_link_run', {
+  await assert.rejects(h.run('opencrew_run', {
     run_id: runID, action: 'replace', slot: 1, attempt_id: author.attempt_id, worker: 'ses_delta',
   }), /review work has already been planned/i);
   assert.equal(reviews.length, 3);
@@ -536,8 +536,8 @@ test('raced replacement refuses clearly instead of surfacing a raw SQL error', a
   const old = h.step(runID, 'author', 1);
   h.adapter.markClosed(old.claim_key);
   const results = await Promise.allSettled([
-    h.run('session_link_run', { run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_delta' }),
-    h.run('session_link_run', { run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_epsilon' }),
+    h.run('opencrew_run', { run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_delta' }),
+    h.run('opencrew_run', { run_id: runID, action: 'replace', slot: 1, attempt_id: old.attempt_id, worker: 'ses_epsilon' }),
   ]);
   const fulfilled = results.filter(result => result.status === 'fulfilled');
   const rejected = results.filter(result => result.status === 'rejected');
@@ -621,11 +621,11 @@ test('host identity, extra fields and malformed replace inputs are rejected befo
   const h = harness(t);
   const { runID } = await h.start();
   const before = { runs: h.count('crew_runs'), steps: h.count('crew_run_steps'), submits: h.adapter.submitCalls.length };
-  await assert.rejects(h.run('session_link_run', { run_id: runID, action: 'advance', worker: 'ses_alpha' }), /only accepted with action:"replace"/i);
-  await assert.rejects(h.run('session_link_run', { run_id: runID, action: 'replace', slot: 4, attempt_id: 'att', worker: 'ses_alpha' }), /slot/i);
-  await assert.rejects(h.run('session_link_run', { run_id: runID, action: 'replace', slot: 1, attempt_id: 'att' }), /requires slot, attempt_id and worker/i);
-  assert.throws(() => h.run('session_link_runs', { limit: 1, extra: true }), /unsupported input field/i);
-  await assert.rejects(h.run('session_link_run', { run_id: runID }, { sessionID: '' }), /no authenticated session identity/i);
+  await assert.rejects(h.run('opencrew_run', { run_id: runID, action: 'advance', worker: 'ses_alpha' }), /only accepted with action:"replace"/i);
+  await assert.rejects(h.run('opencrew_run', { run_id: runID, action: 'replace', slot: 4, attempt_id: 'att', worker: 'ses_alpha' }), /slot/i);
+  await assert.rejects(h.run('opencrew_run', { run_id: runID, action: 'replace', slot: 1, attempt_id: 'att' }), /requires slot, attempt_id and worker/i);
+  assert.throws(() => h.run('opencrew_runs', { limit: 1, extra: true }), /unsupported input field/i);
+  await assert.rejects(h.run('opencrew_run', { run_id: runID }, { sessionID: '' }), /no authenticated session identity/i);
   assert.deepEqual({ runs: h.count('crew_runs'), steps: h.count('crew_run_steps'), submits: h.adapter.submitCalls.length }, before);
 });
 

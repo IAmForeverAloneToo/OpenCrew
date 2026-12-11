@@ -5,7 +5,9 @@ export function oneLine(value, max = 500) {
 }
 
 export function quotedPeerBody(text) {
-  return text.replace(/^(\s*)\[session-link\]/gm, '$1[quoted session-link]');
+  // Also neutralise the pre-rename [session-link] header, which older
+  // transcripts still contain.
+  return text.replace(/^(\s*)\[(opencrew|session-link)\]/gm, '$1[quoted $2]');
 }
 
 export function isArchived(info) {

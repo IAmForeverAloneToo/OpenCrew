@@ -1,4 +1,4 @@
-// Synthetic contract tests for the Session Crew private optional operator
+// Synthetic contract tests for the OpenCrew private optional operator
 // decision witness (checkpoint 8b.2, source-only witness lane). No live
 // OpenCode database, plugin, host, session, mailbox, evidence system, config
 // or credential access, and no real operator keys: every Ed25519 key pair is
@@ -62,13 +62,13 @@ function makeStageAttach(resultRef, calls) {
   let tools;
   const build = () => Object.freeze([
     Object.freeze({
-      name: 'session_link_playbook_list',
+      name: 'opencrew_playbook_list',
       description: 'test list tool',
       input: Object.freeze({}),
       execute: Object.freeze(async () => ({ content: '[]' })),
     }),
     Object.freeze({
-      name: 'session_link_playbook_run',
+      name: 'opencrew_playbook_run',
       description: 'test run tool',
       input: Object.freeze({}),
       execute: Object.freeze(async input => {
@@ -115,10 +115,10 @@ async function makeWitness(t, options = {}) {
   if (options.manifest !== false) {
     const files = [...entries].map(([file, bytes]) => ({ path: file, sha256: sha256(bytes), bytes: bytes.length }))
       .filter(entry => !(options.dropWitnessEntry && entry.path === 'dist/playbooks/decision-witness-stage.js'));
-    const manifest = { displayName: 'Session Crew', pluginID: 'opencode-session-link', version: '0.4.0-dev',
+    const manifest = { displayName: 'OpenCrew', pluginID: 'opencrew', version: '0.4.0-dev',
       schemaVersion: 1, mailboxSchemaVersion: 2, profile: options.profile ?? 'playbook-stage', files };
     const bytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    fs.writeFileSync(path.join(pkgDir, 'session-crew-manifest.json'), bytes);
+    fs.writeFileSync(path.join(pkgDir, 'opencrew-manifest.json'), bytes);
     manifestSha256 = sha256(bytes);
   }
   // Redirect the private stage home exactly the way the native stage fence
@@ -166,7 +166,7 @@ function writeReceipt(stage, runID, bytes) {
 }
 
 async function runToolOf(tools) {
-  return tools.find(tool => tool.name === 'session_link_playbook_run');
+  return tools.find(tool => tool.name === 'opencrew_playbook_run');
 }
 
 async function decide(tools, input) {
@@ -258,7 +258,7 @@ test('attach wraps only the existing run tool and preserves every other descript
   assert.equal(tools.length, baseTools.length);
   assert.equal(tools[0], baseTools[0]);
   assert.notEqual(tools[1], baseTools[1]);
-  assert.equal(tools[1].name, 'session_link_playbook_run');
+  assert.equal(tools[1].name, 'opencrew_playbook_run');
   assert.equal(tools[1].description, baseTools[1].description);
   assert.equal(tools[1].input, baseTools[1].input);
   assert.notEqual(tools[1].execute, baseTools[1].execute);
@@ -344,7 +344,7 @@ test('a later coherent manifest cannot rebind an already attached verifier', { s
   const runID = makeRunID();
   const candidate = makeCandidate(runID);
   const tools = withWitness(stage,makeStageAttach(ready(runID,candidate),[]),operator.publicKey)({db:stage.db});
-  const manifestFile = path.join(stage.pkgDir,'session-crew-manifest.json');
+  const manifestFile = path.join(stage.pkgDir,'opencrew-manifest.json');
   const manifest = JSON.parse(read(manifestFile));
   // Same qualified code inventory, different manifest bytes. A loaded process
   // may only verify receipts for the digest it actually bound at attach.

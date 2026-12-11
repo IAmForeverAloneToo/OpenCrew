@@ -1,4 +1,4 @@
-// Session Crew graph decision receipt: an optional, source-only verification
+// OpenCrew graph decision receipt: an optional, source-only verification
 // seam for checkpoint 8b, separate from the accepted supervision grant in
 // ../supervision/grant.js (no runtime import crosses that boundary). This
 // module only verifies: it never signs, performs no IO, holds no database or
@@ -34,6 +34,8 @@ const PAYLOAD_FIELDS = ['version', 'purpose', 'decisionID', 'runID', 'packageSha
 const EXPECTED_FIELDS = ['runID', 'packageSha256', 'mailboxIdentity', 'candidateSha256'];
 const OPTION_FIELDS = ['publicKey', 'expected', 'now'];
 
+// Frozen signing domain from before the OpenCrew rename: existing receipts are
+// signed over it, so it must not change.
 export const DECISION_PURPOSE = 'session-crew/graph-decision-v1';
 export const MAX_DECISION_RECEIPT_BYTES = 2048;
 const ED25519_SPKI_BYTES = 44;

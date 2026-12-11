@@ -1,4 +1,4 @@
-// Session Crew 0.4 durable review runs.
+// OpenCrew 0.4 durable review runs.
 //
 // This module owns run state only. It never reads external systems, never
 // approves work, and never treats an inbox receipt as completion. Author text
@@ -110,11 +110,11 @@ function decodeCursor(cursor, manager) {
   try {
     parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
   } catch {
-    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous session_link_runs response.');
+    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous opencrew_runs response.');
   }
   if (!parsed || parsed.v !== 1 || parsed.manager !== manager ||
     !Number.isInteger(parsed.createdAt) || typeof parsed.id !== 'string' || !parsed.id) {
-    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous session_link_runs response.');
+    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous opencrew_runs response.');
   }
   return { createdAt: parsed.createdAt, id: parsed.id };
 }
@@ -147,7 +147,7 @@ function readSnapshot(db, work) {
 function readCursorValue(input) {
   if (input?.cursor === undefined) return '';
   if (typeof input.cursor !== 'string' || !input.cursor.trim()) {
-    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous session_link_runs response.');
+    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous opencrew_runs response.');
   }
   return input.cursor;
 }
@@ -594,7 +594,7 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
 
   async function start(input, call) {
     const manager = managerOf(call);
-    const options = requireInput(input, RUN_START_KEYS, 'session_link_run_start');
+    const options = requireInput(input, RUN_START_KEYS, 'opencrew_run_start');
     const brief = readText(options.brief, 'brief', MAX_BRIEF_CHARS);
     const key = readKey(options.idempotency_key);
     if (!Array.isArray(options.workers) || options.workers.length !== SLOTS.length) {
@@ -1205,7 +1205,7 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
 
   async function run(input, call) {
     const manager = managerOf(call);
-    const options = requireInput(input, RUN_KEYS, 'session_link_run');
+    const options = requireInput(input, RUN_KEYS, 'opencrew_run');
     const runID = readRunID(options.run_id);
     const action = options.action;
     if (action === undefined) {
@@ -1235,7 +1235,7 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
 
   function runs(input, call) {
     const manager = managerOf(call);
-    return { content: renderRuns(readRuns({ manager, ...requireInput(input, RUNS_KEYS, 'session_link_runs') })) };
+    return { content: renderRuns(readRuns({ manager, ...requireInput(input, RUNS_KEYS, 'opencrew_runs') })) };
   }
 
   function readRuns({ manager, limit, cursor } = {}) {
@@ -1317,7 +1317,7 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
 
   const tools = [
     {
-      name: 'session_link_run_start',
+      name: 'opencrew_run_start',
       description: 'Prepare a fixed three-author text review run without sending any message. Brief is bounded to 10,000 characters; workers must be three distinct full session IDs managed by this session.',
       input: {
         type: 'object',
@@ -1344,7 +1344,7 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
       execute: start,
     },
     {
-      name: 'session_link_run',
+      name: 'opencrew_run',
       description: 'Read one run, explicitly advance its next durable phase, or replace one closed author attempt before review work is planned. Read and advance never create a human decision.',
       input: {
         type: 'object',
@@ -1361,13 +1361,13 @@ export function makeCrewRuns({ db, assignmentAdapter, runMode, initialize = true
       execute: run,
     },
     {
-      name: 'session_link_runs',
+      name: 'opencrew_runs',
       description: 'List run metadata visible to the authenticated manager. Bounded keyset page, no brief or body text, never dispatches.',
       input: {
         type: 'object',
         properties: {
           limit: { type: 'integer', description: `Page size, 1 to ${LIST_MAX_LIMIT}` },
-          cursor: { type: 'string', description: 'Opaque cursor from a previous session_link_runs response' },
+          cursor: { type: 'string', description: 'Opaque cursor from a previous opencrew_runs response' },
         },
         additionalProperties: false,
       },

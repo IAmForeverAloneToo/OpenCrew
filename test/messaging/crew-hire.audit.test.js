@@ -9,13 +9,13 @@ test('initial mission is durable across an ambiguous native receipt and retries 
   const directory = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-hire-audit-'));
   let db, dispose;
   t.after(async () => { db?.close(); await dispose?.(); rmSync(directory, { recursive: true }); });
-  const previous = process.env.SESSION_LINK_DATA_DIR;
-  process.env.SESSION_LINK_DATA_DIR = directory;
+  const previous = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = directory;
   let setup;
   try { ({ setup } = await import('../../src/messaging/server.js?hire_audit')); }
   finally {
-    if (previous === undefined) delete process.env.SESSION_LINK_DATA_DIR;
-    else process.env.SESSION_LINK_DATA_DIR = previous;
+    if (previous === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = previous;
   }
   const tools = new Map(), admissions = new Map(), calls = [];
   const manager = 'ses_testManager', other = 'ses_testOther';
@@ -48,7 +48,7 @@ test('initial mission is durable across an ambiguous native receipt and retries 
   });
   db = new DatabaseSync(join(directory, 'mailbox.db'));
   let seq = 0;
-  const invoke = (input, sessionID = manager) => tools.get('session_link_hire').execute(input, {
+  const invoke = (input, sessionID = manager) => tools.get('opencrew_hire').execute(input, {
     agent, sessionID, id: `call_${++seq}`, messageID: 'msg_fixture',
   });
   const mission = { name: 'fixture', mission: 'Synthetic assigned instruction' };

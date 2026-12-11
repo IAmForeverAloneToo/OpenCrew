@@ -3,7 +3,7 @@ import { backup, DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { assertMailboxPreserved, fingerprintMailbox } from '../../scripts/session-crew-mailbox-fingerprint.mjs';
+import { assertMailboxPreserved, fingerprintMailbox } from '../../scripts/opencrew-mailbox-fingerprint.mjs';
 
 test('offline comparison preserves every old schema object and exact typed rows, including 64-bit and raw TEXT', async t => {
   const root = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-mailbox-fingerprint-'));

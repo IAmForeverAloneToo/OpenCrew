@@ -11,7 +11,7 @@ let seq = 0;
 
 async function fixture(t) {
   const directory = mkdtempSync(join(process.env.LOCALAPPDATA, 'Temp', 'opencode', 'crew-transport-audit-'));
-  const previous = process.env.SESSION_LINK_DATA_DIR;
+  const previous = process.env.OPENCREW_DATA_DIR;
   const map = new Map();
   const admitted = [];
   const info = id => ({ id, title: id, location: { directory }, projectID: 'test', time: id === archived ? { archived: 1 } : {} });
@@ -19,11 +19,11 @@ async function fixture(t) {
   t.after(async () => { db?.close(); await dispose?.(); rmSync(directory, { recursive: true }); });
   let setup;
   try {
-    process.env.SESSION_LINK_DATA_DIR = directory;
+    process.env.OPENCREW_DATA_DIR = directory;
     ({ setup } = await import(`../../src/messaging/server.js?transport_audit=${++seq}`));
   } finally {
-    if (previous === undefined) delete process.env.SESSION_LINK_DATA_DIR;
-    else process.env.SESSION_LINK_DATA_DIR = previous;
+    if (previous === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = previous;
   }
   dispose = await setup({
     location: { directory },
@@ -36,7 +36,7 @@ async function fixture(t) {
   });
   db = new DatabaseSync(join(directory, 'mailbox.db'));
   let call = 0;
-  const invoke = (name, input, sessionID = manager) => map.get(`session_link_${name}`).execute(input, {
+  const invoke = (name, input, sessionID = manager) => map.get(`opencrew_${name}`).execute(input, {
     sessionID, agent: 'test', messageID: 'msg_test', id: `call_${++call}`,
   });
   return { invoke, db, admitted };

@@ -12,13 +12,13 @@ async function harness(t, label) {
   const base = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : join(tmpdir(), 'opencode');
   mkdirSync(base, { recursive: true });
   const directory = mkdtempSync(join(base, `${label}-`));
-  const previous = process.env.SESSION_LINK_DATA_DIR;
-  process.env.SESSION_LINK_DATA_DIR = directory;
+  const previous = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = directory;
   let setup;
   try { ({ setup } = await import(`../../src/messaging/server.js?${label}`)); }
   finally {
-    if (previous === undefined) delete process.env.SESSION_LINK_DATA_DIR;
-    else process.env.SESSION_LINK_DATA_DIR = previous;
+    if (previous === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = previous;
   }
   const tools = new Map(), delivered = [];
   const location = { directory };
@@ -56,13 +56,13 @@ test('a conversation turn carries only the turns since the recipient last spoke'
     if (input.metadata.kind !== 'converse') return;
     const id = /Conversation (\S+)/.exec(input.text)[1];
     turn += 1;
-    setTimeout(() => h.run(turn === 1 ? 'session_link_reply' : 'session_link_final',
+    setTimeout(() => h.run(turn === 1 ? 'opencrew_reply' : 'opencrew_final',
       { text: turn === 1 ? 'PEER_CLARIFYING_QUESTION' : 'PEER_FINAL_ANSWER', conversation_id: id }, 'ses_peer'), 20);
   });
-  const first = await h.run('session_link_converse', { to: 'ses_peer', text: 'FIRST_REQUEST_BODY', timeout_sec: 10 });
+  const first = await h.run('opencrew_converse', { to: 'ses_peer', text: 'FIRST_REQUEST_BODY', timeout_sec: 10 });
   assert.match(first.content, /PEER_CLARIFYING_QUESTION/);
   const id = /conversation (conv_\S+?)\]/.exec(first.content)?.[1] ?? /"conversation_id": "([^"]+)"/.exec(first.content)[1];
-  const second = await h.run('session_link_converse', { to: 'ses_peer', conversation_id: id, text: 'SECOND_REQUEST_BODY', timeout_sec: 10 });
+  const second = await h.run('opencrew_converse', { to: 'ses_peer', conversation_id: id, text: 'SECOND_REQUEST_BODY', timeout_sec: 10 });
   assert.match(second.content, /PEER_FINAL_ANSWER/);
 
   const turns = h.delivered.filter(input => input.metadata.kind === 'converse').map(input => input.text);
@@ -74,39 +74,39 @@ test('a conversation turn carries only the turns since the recipient last spoke'
   assert.match(turns[1], /2 earlier turn\(s\)/);
   for (const text of turns) {
     assert.equal(text.match(PEER_NOTE).length, 1, 'the provenance note appears once');
-    assert(!text.includes('session_link_send'), 'a conversation is answered with reply or final, not send');
+    assert(!text.includes('opencrew_send'), 'a conversation is answered with reply or final, not send');
   }
 });
 
 test('plain mail invites a reply only when one is needed; tracked envelopes name their own tool', async t => {
   const h = await harness(t, 'envelope-kinds');
-  await h.run('session_link_send', { to: 'ses_peer', text: 'PLAIN_UPDATE' });
+  await h.run('opencrew_send', { to: 'ses_peer', text: 'PLAIN_UPDATE' });
   const plain = h.delivered.at(-1).text;
-  assert.match(plain, /If a reply is needed, call session_link_send/);
+  assert.match(plain, /If a reply is needed, call opencrew_send/);
   assert.match(plain, /Do not reply only to acknowledge or thank/);
 
-  const hired = await h.run('session_link_hire', { name: 'parser', mission: 'Write the parser.' });
+  const hired = await h.run('opencrew_hire', { name: 'parser', mission: 'Write the parser.' });
   assert.match(hired.content, /Hired standalone worker/);
   const mission = h.delivered.at(-1).text;
   assert.match(mission, /send no acknowledgements or progress updates/);
   assert(!/If a reply is needed|To reply, call/.test(mission));
 
-  const assigned = await h.run('session_link_assign', { worker: 'parser', text: 'Add tests.' });
+  const assigned = await h.run('opencrew_assign', { worker: 'parser', text: 'Add tests.' });
   const attempt = /attempt (att_\S+)/.exec(assigned.content)[1];
   const task = h.delivered.at(-1).text;
   assert.match(task, /Put your results in the submitted report text/);
   assert(!/If a reply is needed|To reply, call/.test(task));
 
-  await h.run('session_link_report', { attempt_id: attempt, state: 'picked_up' }, 'ses_worker1');
-  await h.run('session_link_report', { attempt_id: attempt, state: 'submitted', text: 'REPORT_BODY' }, 'ses_worker1');
+  await h.run('opencrew_report', { attempt_id: attempt, state: 'picked_up' }, 'ses_worker1');
+  await h.run('opencrew_report', { attempt_id: attempt, state: 'submitted', text: 'REPORT_BODY' }, 'ses_worker1');
   const report = h.delivered.at(-1);
   assert.equal(report.sessionID, 'ses_manager');
   assert.match(report.text, /REPORT_BODY/);
   assert(!/If a reply is needed|To reply, call/.test(report.text));
   for (const text of [plain, mission, task, report.text]) assert.equal(text.match(PEER_NOTE).length, 1);
 
-  await h.run('session_link_dispatch', { to: ['ses_peer'], text: 'DISPATCH_BODY' });
+  await h.run('opencrew_dispatch', { to: ['ses_peer'], text: 'DISPATCH_BODY' });
   const request = h.delivered.at(-1).text;
   assert.equal(request.match(PEER_NOTE).length, 1, 'the request envelope is not wrapped in a second note');
-  assert(!request.includes('session_link_send'), 'requests are answered with session_link_answer');
+  assert(!request.includes('opencrew_send'), 'requests are answered with opencrew_answer');
 });

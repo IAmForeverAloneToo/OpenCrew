@@ -53,7 +53,7 @@ export function readSupervisionAuthorPlan({ db, assignmentAdapter, manager, runI
         stepID: step.id, assignmentID: step.assignment_id, attemptID: step.attempt_id }));
     }
     if (new Set(slots.map(s => s.assignmentID)).size !== 3 || new Set(slots.map(s => s.attemptID)).size !== 3) return null;
-    const authorDigest = createHash('sha256').update(JSON.stringify(['session-crew/author-plan-v1', manager, runID, run.payload_hash, slots])).digest('hex');
+    const authorDigest = createHash('sha256').update(JSON.stringify(['opencrew/author-plan-v1', manager, runID, run.payload_hash, slots])).digest('hex');
     return Object.freeze({ authorDigest, slots: Object.freeze(slots) });
   };
 

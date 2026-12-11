@@ -1,6 +1,6 @@
-// Independent black-box qualification tests for the Session Crew 0.4
-// activation installer: scripts/session-crew-activation-engine.mjs and the
-// opt-in activation build of scripts/build-session-crew.mjs.
+// Independent black-box qualification tests for the OpenCrew 0.4
+// activation installer: scripts/opencrew-activation-engine.mjs and the
+// opt-in activation build of scripts/build-opencrew.mjs.
 //
 // This file owns only these tests. The engine and the activation builder are
 // separate owners under parallel construction; when either side of the frozen
@@ -23,13 +23,13 @@ import fs from 'node:fs';
 import { dirname, join } from 'node:path';import { fileURLToPath, pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 import { makeCrewRuns } from '../../src/messaging/crew-runs.js';
 import { makeRunMode } from '../../src/messaging/run-mode.js';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const ENGINE_PATH = join(REPO_ROOT, 'scripts', 'session-crew-activation-engine.mjs');
+const ENGINE_PATH = join(REPO_ROOT, 'scripts', 'opencrew-activation-engine.mjs');
 const TEMP_BASE = join(process.env.LOCALAPPDATA ?? process.env.TEMP, 'Temp', 'opencode');
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -193,9 +193,9 @@ let engineGap = null;
 try {
   const module = await import(pathToFileURL(ENGINE_PATH).href);
   if (typeof module.createActivationInstaller === 'function') engine = module;
-  else engineGap = 'scripts/session-crew-activation-engine.mjs does not export createActivationInstaller';
+  else engineGap = 'scripts/opencrew-activation-engine.mjs does not export createActivationInstaller';
 } catch (error) {
-  engineGap = `scripts/session-crew-activation-engine.mjs is not importable yet (${String(error?.code ?? error?.message ?? error)})`;
+  engineGap = `scripts/opencrew-activation-engine.mjs is not importable yet (${String(error?.code ?? error?.message ?? error)})`;
 }
 
 const probeRoot = tempRoot('probe');
@@ -203,11 +203,11 @@ let activation = null;
 let builderGap = null;
 try {
   const directory = join(probeRoot, 'activation');
-  const built = buildSessionCrew(directory, { activation: true });
+  const built = buildOpenCrew(directory, { activation: true });
   const manifest = built.manifest;
   if (manifest.version !== '0.4.0' || manifest.profile !== 'activation-release' ||
       manifest.schemaVersion !== 1 || manifest.mailboxSchemaVersion !== 2) {
-    builderGap = 'buildSessionCrew(dest,{activation:true}) does not produce the frozen activation package '
+    builderGap = 'buildOpenCrew(dest,{activation:true}) does not produce the frozen activation package '
       + `(expected version 0.4.0, profile activation-release, schemaVersion 1, mailboxSchemaVersion 2; `
       + `got version ${String(manifest.version)}, profile ${String(manifest.profile)}, `
       + `schemaVersion ${String(manifest.schemaVersion)}, mailboxSchemaVersion ${String(manifest.mailboxSchemaVersion)})`;
@@ -215,15 +215,15 @@ try {
     activation = {
       directory,
       manifest,
-      manifestSha256: sha256OfFile(join(directory, 'session-crew-manifest.json')),
+      manifestSha256: sha256OfFile(join(directory, 'opencrew-manifest.json')),
       // The live tree hash map, including the manifest file itself, which the
       // builder does not self-list.
       liveFiles: new Map([...manifest.files.map(entry => [entry.path, entry.sha256]),
-        ['session-crew-manifest.json', sha256OfFile(join(directory, 'session-crew-manifest.json'))]]),
+        ['opencrew-manifest.json', sha256OfFile(join(directory, 'opencrew-manifest.json'))]]),
     };
   }
 } catch (error) {
-  builderGap = `buildSessionCrew(dest,{activation:true}) failed: ${String(error?.message ?? error)}`;
+  builderGap = `buildOpenCrew(dest,{activation:true}) failed: ${String(error?.message ?? error)}`;
 }
 
 // Returns true when the test body must stop because a frozen-contract owner
@@ -270,14 +270,14 @@ function seededMailbox() {
       },
       tool: { transform(edit) { edit({ add() {} }); } },
     };
-    const priorEnv = process.env.SESSION_LINK_DATA_DIR;
+    const priorEnv = process.env.OPENCREW_DATA_DIR;
     let plugin;
     try {
-      process.env.SESSION_LINK_DATA_DIR = dataDir;
+      process.env.OPENCREW_DATA_DIR = dataDir;
       plugin = await import(pathToFileURL(join(pkg.directory, 'index.js')).href + '?crew-activation-seed');
     } finally {
-      if (priorEnv === undefined) delete process.env.SESSION_LINK_DATA_DIR;
-      else process.env.SESSION_LINK_DATA_DIR = priorEnv;
+      if (priorEnv === undefined) delete process.env.OPENCREW_DATA_DIR;
+      else process.env.OPENCREW_DATA_DIR = priorEnv;
     }
     const dispose = await plugin.setup(context);
     const db = new DatabaseSync(dbPath);
@@ -366,15 +366,15 @@ after(() => {
 // ----------------------------------------------------------------- fake HOME
 
 // A fresh fake HOME layout: the exact 0.3.1 package as the known installation
-// under .config/opencode/plugins/opencode-session-link, a schema-1 mailbox
-// under .local/share/opencode/session-link/mailbox.db, unrelated user config,
+// under .config/opencode/plugins/opencrew, a schema-1 mailbox
+// under .local/share/opencode/opencrew/mailbox.db, unrelated user config,
 // skill and native store files that activation must never touch, and the
-// engine's durable work path .config/opencode/.session-crew-activation.
+// engine's durable work path .config/opencode/.opencrew-activation.
 async function makeHome(t, label, options = {}) {
   const root = tempRoot(label);
   const home = join(root, 'home');
-  const pluginDir = join(home, '.config', 'opencode', 'plugins', 'opencode-session-link');
-  const dataDir = join(home, '.local', 'share', 'opencode', 'session-link');
+  const pluginDir = join(home, '.config', 'opencode', 'plugins', 'opencrew');
+  const dataDir = join(home, '.local', 'share', 'opencode', 'opencrew');
   fs.mkdirSync(dataDir, { recursive: true });
   fs.cpSync((await v031()).directory, pluginDir, { recursive: true });
   if (options.baselineExtra) {
@@ -382,7 +382,7 @@ async function makeHome(t, label, options = {}) {
   }
   fs.copyFileSync(await seededMailbox(), join(dataDir, 'mailbox.db'));
   writeFile(join(home, '.config', 'opencode', 'opencode.json'), '// synthetic user config sentinel\n');
-  writeFile(join(home, '.config', 'opencode', 'skills', 'session-link-manager', 'SKILL.md'), '# synthetic user skill sentinel\n');
+  writeFile(join(home, '.config', 'opencode', 'skills', 'opencrew-manager', 'SKILL.md'), '# synthetic user skill sentinel\n');
   writeFile(join(home, '.local', 'share', 'opencode', 'native-store.db'), 'synthetic native store sentinel bytes');
   t.after(() => removeTempTree(root));
   return {
@@ -392,7 +392,7 @@ async function makeHome(t, label, options = {}) {
     dataDir,
     mailboxPath: join(dataDir, 'mailbox.db'),
     permitPath: join(dataDir, 'activation.json'),
-    workDir: join(home, '.config', 'opencode', '.session-crew-activation'),
+    workDir: join(home, '.config', 'opencode', '.opencrew-activation'),
   };
 }
 
@@ -472,7 +472,7 @@ function assertProgressive(records) {
 // The runtime permit: exactly {version:1, planId, packageSha256,
 // mailboxIdentity:{dev,ino}} with decimal-string bigint stats and the current
 // package manifest SHA, published as a plain file in the canonical
-// session-link data directory.
+// OpenCrew data directory.
 function assertPermit(ctx) {
   assert.equal(fs.lstatSync(ctx.permitPath).isFile(), true, 'the activation permit must be a plain file');
   const permit = JSON.parse(fs.readFileSync(ctx.permitPath, 'utf8'));
@@ -538,13 +538,13 @@ function findRetainedMailboxBackup(ctx, v1Rows) {
 
 // Activation may change only its three canonical roots inside home: the plugin
 // directory (plus retained siblings), the durable work directory, and the
-// session-link data directory. User config, skills and the native store must
+// OpenCrew data directory. User config, skills and the native store must
 // survive byte-identical.
 function assertHomeConfined(ctx, beforeTree) {
   const afterTree = treeMap(ctx.home);
   const allowed = rel => rel === '.config/opencode/plugins' || rel.startsWith('.config/opencode/plugins/')
-    || rel === '.config/opencode/.session-crew-activation' || rel.startsWith('.config/opencode/.session-crew-activation/')
-    || rel === '.local/share/opencode/session-link' || rel.startsWith('.local/share/opencode/session-link/');
+    || rel === '.config/opencode/.opencrew-activation' || rel.startsWith('.config/opencode/.opencrew-activation/')
+    || rel === '.local/share/opencode/opencrew' || rel.startsWith('.local/share/opencode/opencrew/');
   for (const rel of new Set([...beforeTree.keys(), ...afterTree.keys()])) {
     if (beforeTree.get(rel) === afterTree.get(rel)) continue;
     assert.ok(allowed(rel), `activation changed a path outside its canonical roots: ${rel}`);
@@ -613,7 +613,7 @@ function assertFullActivation(ctx, before, original = before) {
 function assertRefusalChangedNothing(ctx, before) {
   const after = snapshot(ctx);
   const strip = tree => new Map([...tree].filter(([rel]) =>
-    rel !== '.config/opencode/.session-crew-activation' && !rel.startsWith('.config/opencode/.session-crew-activation/')));
+    rel !== '.config/opencode/.opencrew-activation' && !rel.startsWith('.config/opencode/.opencrew-activation/')));
   assert.deepEqual(strip(after.tree), strip(before.tree),
     'a refused apply must not change anything outside the activation work directory');
   assert.deepEqual(after.rows, before.rows, 'a refused apply must not touch any mailbox row');
@@ -677,14 +677,14 @@ test('the activation build produces the exact frozen activation package', t => {
   assert.equal(manifest.mailboxSchemaVersion, 2);
   assert.ok(manifest.files.every(entry => /^[a-f0-9]{64}$/.test(entry.sha256) && Number.isInteger(entry.bytes)),
     'every packaged file must carry a sha256 and byte size');
-  const plainBuild = buildSessionCrew(join(probeRoot, 'plain-dev'));
+  const plainBuild = buildOpenCrew(join(probeRoot, 'plain-dev'));
   assert.equal(plainBuild.manifest.profile, 'release', 'the normal dev package must remain stage-fenced, not activation');
   assert.notEqual(plainBuild.manifest.profile, 'activation-release');
 });
 
 test('the activation build refuses the coreOnly combination', t => {
   if (!contractReady(t)) return;
-  assert.throws(() => buildSessionCrew(join(probeRoot, 'activation-core'), { activation: true, coreOnly: true }),
+  assert.throws(() => buildOpenCrew(join(probeRoot, 'activation-core'), { activation: true, coreOnly: true }),
     /core|activation/i,
     'activation:true is incompatible with coreOnly and must be refused');
 });
@@ -1116,7 +1116,7 @@ test('post-permit recovery pauses and preserves new generic and run work without
         submit: async () => ({}),
         lookup: async () => null,
       },
-    }).tools.find(tool => tool.name === 'session_link_run_start');
+    }).tools.find(tool => tool.name === 'opencrew_run_start');
     await start.execute({
       brief: 'Synthetic post-permit run brief.',
       idempotency_key: 'activation-post-work',

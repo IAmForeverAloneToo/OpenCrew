@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { createMigrationTestService } from '../../scripts/session-crew-migration-service.mjs';
+import { createMigrationTestService } from '../../scripts/opencrew-migration-service.mjs';
 import { buildV031ReleaseFixture } from './fixtures/crew-v031-package.mjs';
 
 test('private service validates the real package and refuses unsafe fixture files before spawn', { skip: process.platform !== 'win32' }, async t => {

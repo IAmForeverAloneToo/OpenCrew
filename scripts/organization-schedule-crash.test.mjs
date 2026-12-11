@@ -8,9 +8,9 @@ import test from 'node:test';
 import { makeRunMode } from '../src/messaging/run-mode.js';
 import { getOrganizationScheduledClaim } from '../src/messaging/organization/queue.js';
 import { createOrganizationSchedules } from '../src/messaging/organization/schedules.js';
-import { manager,queueHarness,scope,worker } from './session-crew-organization-queue-fixture.mjs';
+import { manager,queueHarness,scope,worker } from './opencrew-organization-queue-fixture.mjs';
 
-const fixtureModule = new URL('./session-crew-organization-queue-fixture.mjs',import.meta.url).href;
+const fixtureModule = new URL('./opencrew-organization-queue-fixture.mjs',import.meta.url).href;
 const schedulerModule = new URL('../src/messaging/organization/schedules.js',import.meta.url).href;
 const queueModule = new URL('../src/messaging/organization/queue.js',import.meta.url).href;
 const modeModule = new URL('../src/messaging/run-mode.js',import.meta.url).href;

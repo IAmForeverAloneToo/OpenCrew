@@ -1,6 +1,6 @@
-// Release profile discovery for the Session Crew runtime.
+// Release profile discovery for the OpenCrew runtime.
 //
-// A built plugin package carries session-crew-manifest.json next to its dist/
+// A built plugin package carries opencrew-manifest.json next to its dist/
 // directory. The runtime uses that manifest to answer one question before any
 // log or database side effect: is this exact code tree the activation package
 // (profile "activation-release", version 0.4.0, manifest schema 1, mailbox
@@ -16,7 +16,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const MANIFEST_NAME = 'session-crew-manifest.json';
+export const MANIFEST_NAME = 'opencrew-manifest.json';
 export const ACTIVATION_PROFILE = 'activation-release';
 export const ACTIVATION_VERSION = '0.4.0';
 export const ACTIVATION_MANIFEST_SCHEMA_VERSION = 1;
@@ -99,7 +99,7 @@ export function readReleaseProfile(distDirectory = DIST_DIRECTORY) {
   if (keys.some(key => !expected.includes(key)) || expected.some(key => !(key in manifest))) {
     fail('RELEASE_MANIFEST_SHAPE', `The release manifest ${manifestPath} must have exactly the fields ${expected.join(', ')}.`);
   }
-  if (manifest.pluginID !== 'opencode-session-link') {
+  if (manifest.pluginID !== 'opencrew') {
     fail('RELEASE_MANIFEST_IDENTITY', `The release manifest ${manifestPath} names plugin ${JSON.stringify(manifest.pluginID)}.`);
   }
   if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(manifest.version)) {

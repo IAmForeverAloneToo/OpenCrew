@@ -1,4 +1,4 @@
-// Contract tests: Session Crew supervisor grant — canonical payload bytes,
+// Contract tests: OpenCrew supervisor grant — canonical payload bytes,
 // trust-pin fingerprinting and strict signed-grant parsing. Ephemeral
 // synthetic Ed25519 keypairs only; the runtime module never signs, so test
 // fixtures are signed locally. No files, hosts, installs or live paths.
@@ -8,7 +8,7 @@ import test from 'node:test';
 import { GRANT_NAME, MAX_GRANT_BYTES, canonicalGrantPayload, parseSignedGrant, publicKeyFingerprint }
   from '../../src/messaging/supervision/grant.js';
 
-const PURPOSE = 'session-crew/fixed-review-v1';
+const PURPOSE = 'opencrew/fixed-review-v1';
 const ISSUED_AT = 1_700_000_000_000;
 
 const validPayload = () => ({
@@ -44,7 +44,7 @@ test('exports the grant file name and byte bound', () => {
 test('canonicalGrantPayload returns exact canonical field-order UTF-8 bytes', () => {
   const bytes = canonicalGrantPayload(validPayload());
   assert.ok(Buffer.isBuffer(bytes));
-  assert.equal(bytes.toString('utf8'), '{"version":1,"purpose":"session-crew/fixed-review-v1",'
+  assert.equal(bytes.toString('utf8'), '{"version":1,"purpose":"opencrew/fixed-review-v1",'
     + '"grantID":"123e4567-e89b-42d3-a456-426614174000","packageSha256":"' + 'ab'.repeat(32) + '",'
     + '"mailboxIdentity":{"dev":"48879","ino":"1298743"},'
     + '"epoch":"223e4567-e89b-42d3-a456-426614174111","runID":"run_fixed-review-1",'
@@ -73,7 +73,7 @@ test('canonicalGrantPayload normalizes input given in non-canonical key order', 
 const mutations = [
   ['version 2', p => { p.version = 2; }],
   ['version as string', p => { p.version = '1'; }],
-  ['unknown purpose', p => { p.purpose = 'session-crew/fixed-review-v2'; }],
+  ['unknown purpose', p => { p.purpose = 'opencrew/fixed-review-v2'; }],
   ['empty purpose', p => { p.purpose = ''; }],
   ['grantID uppercase', p => { p.grantID = '123E4567-E89B-42D3-A456-426614174000'; }],
   ['grantID not v4', p => { p.grantID = '123e4567-e89b-12d3-a456-426614174000'; }],

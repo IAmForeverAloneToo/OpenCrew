@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
-import { readCrewPanelViaRenderer } from '../../scripts/session-crew-native-gui-route.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
+import { readCrewPanelViaRenderer } from '../../scripts/opencrew-native-gui-route.mjs';
 import { readStageOptIn, STAGE_OPT_IN_FILE } from '../../src/messaging/supervision/host.js';
 
 function stage(t) {
@@ -43,30 +43,30 @@ test('opt-in is exact to the session, directory, project and physical mailbox, a
 });
 
 test('the wrapped stage package is not installed by ordinary builds and refuses an inappropriate DB before setup', async t => {
-  const dir = stage(t), built = buildSessionCrew(join(dir, 'wrapped'), { supervisionStage: true });
-  const release = buildSessionCrew(join(dir, 'regular'), { activation: true });
+  const dir = stage(t), built = buildOpenCrew(join(dir, 'wrapped'), { supervisionStage: true });
+  const release = buildOpenCrew(join(dir, 'regular'), { activation: true });
   assert.equal(built.manifest.profile, 'supervision-stage');
   assert(built.manifest.files.some(f => f.path === 'dist/supervision/host.js'));
   assert(!release.manifest.files.some(f => f.path.startsWith('dist/supervision/')));
-  assert.throws(() => buildSessionCrew(join(dir, 'not-allowed'), { supervisionStage: true, activation: true }), /incompatible/);
-  const before = process.env.SESSION_LINK_DATA_DIR;
-  process.env.SESSION_LINK_DATA_DIR = join(dir, 'inappropriate-mailbox');
+  assert.throws(() => buildOpenCrew(join(dir, 'not-allowed'), { supervisionStage: true, activation: true }), /incompatible/);
+  const before = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = join(dir, 'inappropriate-mailbox');
   try {
     const plugin = (await import(pathToFileURL(join(built.directory, 'index.js')).href)).default;
     await assert.rejects(plugin.setup({}), /No mailbox was opened/);
-    assert(!fs.existsSync(process.env.SESSION_LINK_DATA_DIR));
+    assert(!fs.existsSync(process.env.OPENCREW_DATA_DIR));
   } finally {
-    if (before === undefined) delete process.env.SESSION_LINK_DATA_DIR; else process.env.SESSION_LINK_DATA_DIR = before;
+    if (before === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = before;
   }
 });
 
 test('the hosted renderer test waits for true asynchronous replies and shows only the selected run view', async t => {
   const dir = stage(t);
-  const { directory } = buildSessionCrew(join(dir, 'gui'), { supervisionStage: true });
+  const { directory } = buildOpenCrew(join(dir, 'gui'), { supervisionStage: true });
   const code = fs.readFileSync(join(directory, 'gui-experimental.cjs'), 'utf8');
   const manager = 'ses_operator_bound';
   const text = 'Supervisor history: Ready for your decision. No approval was recorded.';
-  const dom = await readCrewPanelViaRenderer({ code, pluginID: 'opencode-session-link', session: { id: manager, location: { directory: dir } },
+  const dom = await readCrewPanelViaRenderer({ code, pluginID: 'opencrew', session: { id: manager, location: { directory: dir } },
     view: 'runs', expectedMethod: 'crewRunPage', targetInput: { manager, limit: 10 }, async request(input, options, method) {
       assert.equal(input.manager, manager);
       assert.equal(options.location.directory, dir);

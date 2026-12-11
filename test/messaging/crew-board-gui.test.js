@@ -1,4 +1,4 @@
-// Focused GUI tests for the Session Crew 0.4 run and assignment panel
+// Focused GUI tests for the OpenCrew 0.4 run and assignment panel
 // (src/messaging/gui-experimental.cjs).
 //
 // Everything runs against a stub window SDK and a stub document. No live
@@ -12,12 +12,12 @@ import test from 'node:test';
 import { readGuiDefinition } from '../gui-definition-fixture.mjs';
 import { DEFINITION as SERVER_DEFINITION } from '../../src/messaging/crew-panel.js';
 
-const PANEL_ID = 'opencode-session-link.crew-panel';
+const PANEL_ID = 'opencrew.crew-panel';
 const MANAGER = 'ses_boardManager01';
 const guiCode = readFileSync(new URL('../../src/messaging/gui-experimental.cjs', import.meta.url), 'utf8');
 
 // The frozen Phase 2 wire contract agreed with the server owner
-// (docs/session-crew-run-panel.md, "Phase 2 wire contract").
+// (docs/opencrew-run-panel.md, "Phase 2 wire contract").
 const EXPECTED_DEFINITION = {
   id: PANEL_ID,
   methods: {
@@ -204,7 +204,7 @@ test('setup registers the panel, command and menu item and opens only on demand'
     assert.equal(m.layoutCalls[0][0], `${PANEL_ID}:main`);
     const menu = m.added.find(entry => entry.registry === 'menu-item').item;
     assert.equal(menu.menu, 'session.panel');
-    assert.equal(menu.title, 'Session Crew');
+    assert.equal(menu.title, 'OpenCrew');
   } finally { m.restore(); }
 });
 

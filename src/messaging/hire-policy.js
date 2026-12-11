@@ -6,14 +6,14 @@ const SESSION = /^ses_[\w-]{1,124}$/;
 export function readHireGrants(options) {
   const grants = options?.hireDelegations;
   if (grants === undefined) return [];
-  if (!Array.isArray(grants) || grants.length > 64) throw new Error('Invalid Session Crew hireDelegations configuration.');
+  if (!Array.isArray(grants) || grants.length > 64) throw new Error('Invalid OpenCrew hireDelegations configuration.');
   return Object.freeze(grants.map(rule => {
     if (!rule || typeof rule !== 'object' || Array.isArray(rule) || Object.keys(rule).length !== 3 ||
         typeof rule.caller !== 'string' || !SESSION.test(rule.caller) ||
         typeof rule.manager !== 'string' || !SESSION.test(rule.manager) ||
         typeof rule.projectID !== 'string' || !rule.projectID || rule.projectID !== rule.projectID.trim() ||
         !Object.hasOwn(rule, 'caller') || !Object.hasOwn(rule, 'manager') || !Object.hasOwn(rule, 'projectID')) {
-      throw new Error('Each Session Crew hire delegation needs exact caller, manager and projectID values.');
+      throw new Error('Each OpenCrew hire delegation needs exact caller, manager and projectID values.');
     }
     return Object.freeze({ caller: rule.caller, manager: rule.manager, projectID: rule.projectID });
   }));

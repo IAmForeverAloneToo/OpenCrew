@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test, { after } from 'node:test';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 import { ACTIVATION_PERMIT_NAME } from '../../src/messaging/activation-permit.js';
 import {
   SUPERVISION_BASELINE_MANIFEST_SHA256, SUPERVISION_RELEASE_NAME, isSupervisionQualificationHome, readSupervisionCutoverPermit,
@@ -66,7 +66,7 @@ function setQualificationEnv(t, home) {
   });
 }
 
-const dataDirOf = home => join(home, '.local', 'share', 'opencode', 'session-link');
+const dataDirOf = home => join(home, '.local', 'share', 'opencode', 'opencrew');
 const mailboxOf = home => join(dataDirOf(home), 'mailbox.db');
 
 // Recursive file snapshot: relative path -> content hash (or 'dir').
@@ -136,8 +136,8 @@ function candidateBuild() {
   if (!candidatePackage) {
     mkdirSync(TEMP_BASE, { recursive: true });
     candidatePackageBase = mkdtempSync(join(TEMP_BASE, 'supervision-cutover-package-'));
-    const built = buildSessionCrew(join(candidatePackageBase, 'supervision-cutover-pkg'), { supervisionCutover: true });
-    candidatePackage = { ...built, manifestSha256: sha256(readFileSync(join(built.directory, 'session-crew-manifest.json'))) };
+    const built = buildOpenCrew(join(candidatePackageBase, 'supervision-cutover-pkg'), { supervisionCutover: true });
+    candidatePackage = { ...built, manifestSha256: sha256(readFileSync(join(built.directory, 'opencrew-manifest.json'))) };
   }
   return candidatePackage;
 }
@@ -206,8 +206,8 @@ function restoreEnv(saved) {
 
 test('the supervision cutover build is exactly 0.5.0-rc.1 with profile, manifest schema 2 and mailbox 2', t => {
   const base = fixture(t, 'supervision-cutover-build-');
-  const a = buildSessionCrew(join(base, 'a'), { supervisionCutover: true });
-  const b = buildSessionCrew(join(base, 'b'), { supervisionCutover: true });
+  const a = buildOpenCrew(join(base, 'a'), { supervisionCutover: true });
+  const b = buildOpenCrew(join(base, 'b'), { supervisionCutover: true });
   assert.equal(a.manifest.version, SUPERVISION_CUTOVER_VERSION);
   assert.equal(a.manifest.profile, SUPERVISION_CUTOVER_PROFILE);
   assert.equal(a.manifest.schemaVersion, 2);
@@ -217,13 +217,13 @@ test('the supervision cutover build is exactly 0.5.0-rc.1 with profile, manifest
   assert.match(readme, /0\.5\.0-rc\.1 private cutover candidate/);
   assert.doesNotMatch(readme, /0\.4 development qualification only/);
   assert.deepEqual(a.manifest, b.manifest);
-  assert.equal(sha256(readFileSync(join(a.directory, 'session-crew-manifest.json'))), sha256(readFileSync(join(b.directory, 'session-crew-manifest.json'))));
+  assert.equal(sha256(readFileSync(join(a.directory, 'opencrew-manifest.json'))), sha256(readFileSync(join(b.directory, 'opencrew-manifest.json'))));
   const paths = a.manifest.files.map(f => f.path);
   assert(paths.includes('dist/supervision-release-guard.js'));
   assert(paths.includes('dist/release-profile.js'));
   assert(paths.includes('dist/activation-permit.js'));
   assert(paths.includes('gui-experimental.cjs'));
-  assert(paths.includes('skills/session-link-manager/SKILL.md'));
+  assert(paths.includes('skills/opencrew-manager/SKILL.md'));
   // No stage supervisor code ships in the candidate.
   assert(!paths.some(p => p.startsWith('dist/supervision/')));
   assert(!readFileSync(join(a.directory, 'index.js'), 'utf8').includes('attachStageSupervision'));
@@ -233,19 +233,19 @@ test('the supervision cutover build is exactly 0.5.0-rc.1 with profile, manifest
     ['coreOnly', { coreOnly: true }],
     ['supervisionStage', { supervisionStage: true }],
   ]) {
-    assert.throws(() => buildSessionCrew(join(base, `x${label}`), { supervisionCutover: true, ...combo }), /exclusive/, label);
+    assert.throws(() => buildOpenCrew(join(base, `x${label}`), { supervisionCutover: true, ...combo }), /exclusive/, label);
   }
-  assert.throws(() => buildSessionCrew(join(base, 'y'), { supervisionCutover: 'yes' }), TypeError);
+  assert.throws(() => buildOpenCrew(join(base, 'y'), { supervisionCutover: 'yes' }), TypeError);
   // Activation, stage and dev profiles are unchanged by the new lane.
-  assert.equal(buildSessionCrew(join(base, 'act'), { activation: true }).manifest.profile, 'activation-release');
-  assert.equal(buildSessionCrew(join(base, 'stage'), { supervisionStage: true }).manifest.profile, 'supervision-stage');
-  assert.equal(buildSessionCrew(join(base, 'dev')).manifest.profile, 'release');
+  assert.equal(buildOpenCrew(join(base, 'act'), { activation: true }).manifest.profile, 'activation-release');
+  assert.equal(buildOpenCrew(join(base, 'stage'), { supervisionStage: true }).manifest.profile, 'supervision-stage');
+  assert.equal(buildOpenCrew(join(base, 'dev')).manifest.profile, 'release');
   assert.equal(readSupervisionCutoverProfile(), null);
 });
 
 test('the CLI builds the supervision cutover candidate only with an explicit --supervision-cutover flag', t => {
   const base = fixture(t, 'supervision-cutover-cli-');
-  const out = execFileSync(process.execPath, [join(REPO, 'scripts', 'build-session-crew.mjs'), join(base, 'pkg'), '--supervision-cutover'], { encoding: 'utf8' });
+  const out = execFileSync(process.execPath, [join(REPO, 'scripts', 'build-opencrew.mjs'), join(base, 'pkg'), '--supervision-cutover'], { encoding: 'utf8' });
   const built = JSON.parse(out);
   assert.equal(built.manifest.version, SUPERVISION_CUTOVER_VERSION);
   assert.equal(built.manifest.profile, SUPERVISION_CUTOVER_PROFILE);
@@ -253,7 +253,7 @@ test('the CLI builds the supervision cutover candidate only with an explicit --s
   assert.equal(built.manifest.mailboxSchemaVersion, 2);
   let failed;
   try {
-    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-session-crew.mjs'), join(base, 'both'), '--activation', '--supervision-cutover']);
+    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-opencrew.mjs'), join(base, 'both'), '--activation', '--supervision-cutover']);
     failed = null;
   } catch (error) { failed = error; }
   assert(failed, 'combined flags must fail');
@@ -399,15 +399,15 @@ test('the candidate runtime starts on the paused redirected private qualificatio
   try { original.prepare('INSERT INTO waits (waiter,target,started_at,expires_at) VALUES (?,?,?,?)').run('ses_fixture_waiter', 'ses_fixture_target', 1, 2); }
   finally { original.close(); }
   setQualificationEnv(t, home);
-  const logPath = join(dataDirOf(home), 'session-link.log');
+  const logPath = join(dataDirOf(home), 'opencrew.log');
   const logBefore = readFileSync(logPath, 'utf8');
   const runtime = await importCandidateRuntime(pkg);
   const { context, names } = hostContext(join(home, 'project'));
   const dispose = await runtime.setup(context);
   try {
     assert.equal(names.size, 22);
-    assert(names.has('session_link_send'));
-    assert(names.has('session_link_run_start'));
+    assert(names.has('opencrew_send'));
+    assert(names.has('opencrew_run_start'));
     // Log side effects are allowed only after verification passed.
     assert.match(readFileSync(logPath, 'utf8').slice(logBefore.length), /setup complete/);
   } finally {
@@ -537,13 +537,13 @@ test('unredirected environment variables are refused before any write', async t 
   writeActivationPermit(env);
   writeSupervisionMarker(env, pkg.manifestSha256);
   setQualificationEnv(t, env);
-  const prior = process.env.SESSION_LINK_DATA_DIR;
-  process.env.SESSION_LINK_DATA_DIR = dataDirOf(env);
+  const prior = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dataDirOf(env);
   try {
     const envRuntime = await importCandidateRuntime(pkg);
     await assert.rejects(() => envRuntime.setup(hostContext(env).context), /supervision cutover refused startup/);
   } finally {
-    if (prior === undefined) delete process.env.SESSION_LINK_DATA_DIR; else process.env.SESSION_LINK_DATA_DIR = prior;
+    if (prior === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = prior;
   }
 });
 

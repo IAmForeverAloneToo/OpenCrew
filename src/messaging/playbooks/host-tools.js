@@ -239,10 +239,10 @@ export function createPlaybookFileTool(options) {
   if (typeof controller.uploadFile !== 'function' || typeof controller.readFile !== 'function') {
     throw new TypeError('createPlaybookFileTool requires both graph file methods.');
   }
-  return toolDescriptor('session_link_playbook_file',
+  return toolDescriptor('opencrew_playbook_file',
     'Attach exact file bytes to one admitted file-output graph attempt. Put is worker-only and never submits a report. Read is manager-only for the exact current attempt. A path is not accepted.',
     FILE_INPUT, async (input, call) => {
-      const wire = strictOptions(input, FILE_KEYS, 'session_link_playbook_file');
+      const wire = strictOptions(input, FILE_KEYS, 'opencrew_playbook_file');
       if (wire.action !== 'put' && wire.action !== 'read') {
         throw new ManagerControlError('File action must be "put" or "read".');
       }
@@ -284,22 +284,22 @@ export function createPlaybookTools(options) {
   }
 
   async function save(input, call) {
-    const wire = strictOptions(input, SAVE_KEYS, 'session_link_playbook_save');
+    const wire = strictOptions(input, SAVE_KEYS, 'opencrew_playbook_save');
     return jsonContent(await library.save(wire, call));
   }
 
   async function read(input, call) {
-    const wire = strictOptions(input, READ_KEYS, 'session_link_playbook_read');
+    const wire = strictOptions(input, READ_KEYS, 'opencrew_playbook_read');
     return jsonContent(await library.read(wire, call));
   }
 
   async function list(input, call) {
-    const wire = strictOptions(input, LIST_KEYS, 'session_link_playbook_list');
+    const wire = strictOptions(input, LIST_KEYS, 'opencrew_playbook_list');
     return jsonContent(await library.list(wire, call));
   }
 
   async function run(input, call) {
-    const wire = strictOptions(input, RUN_KEYS, 'session_link_playbook_run');
+    const wire = strictOptions(input, RUN_KEYS, 'opencrew_playbook_run');
     const action = wire.action;
     const baseKeys = typeof action === 'string' ? RUN_ACTION_KEYS.get(action) : undefined;
     if (!baseKeys) throw new ManagerControlError('"action" must be "prepare", "read", "advance", "replace" or "decision".');
@@ -315,12 +315,12 @@ export function createPlaybookTools(options) {
     for (const key of RUN_KEYS) {
       if (key === 'action' || !Object.hasOwn(wire, key)) continue;
       if (!keys.includes(key)) {
-        throw new ManagerControlError(`session_link_playbook_run action "${action}" does not accept "${key}".`);
+        throw new ManagerControlError(`opencrew_playbook_run action "${action}" does not accept "${key}".`);
       }
     }
     for (const key of keys) {
       if (!Object.hasOwn(wire, key) || wire[key] === undefined) {
-        throw new ManagerControlError(`session_link_playbook_run action "${action}" requires "${key}".`);
+        throw new ManagerControlError(`opencrew_playbook_run action "${action}" requires "${key}".`);
       }
     }
     // Forward the cut-only input (never the action discriminator) and the
@@ -335,25 +335,25 @@ export function createPlaybookTools(options) {
 
   return Object.freeze([
     toolDescriptor(
-      'session_link_playbook_save',
+      'opencrew_playbook_save',
       'Save one immutable team or workflow definition revision for this exact manager and project. Stored playbook data carries no human grants or authority; existing revisions are never rewritten.',
       SAVE_INPUT,
       save,
     ),
     toolDescriptor(
-      'session_link_playbook_read',
+      'opencrew_playbook_read',
       'Read one stored playbook definition revision for this exact manager and project. Omit revision for the latest. Read-only.',
       READ_INPUT,
       read,
     ),
     toolDescriptor(
-      'session_link_playbook_list',
+      'opencrew_playbook_list',
       'List the latest revision of each stored playbook definition of one kind for this exact manager and project. Bounded read-only page.',
       LIST_INPUT,
       list,
     ),
     toolDescriptor(
-      'session_link_playbook_run',
+      'opencrew_playbook_run',
       'Prepare, read, advance or replace a step in a pinned playbook run. Prepare records the pinned plan without sending; read is read-only; advance releases at most one eligible step. Replace records a new worker for an exact closed graph attempt. Decision only checks readiness and identifies exact outputs; it never records approval.',
       RUN_INPUT,
       run,

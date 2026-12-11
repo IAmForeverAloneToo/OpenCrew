@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test, { after } from 'node:test';
-import { buildSessionCrew } from '../../scripts/build-session-crew.mjs';
+import { buildOpenCrew } from '../../scripts/build-opencrew.mjs';
 import { ACTIVATION_PERMIT_NAME, readActivationPermit } from '../../src/messaging/activation-permit.js';
 import { ACTIVATION_PROFILE, ACTIVATION_VERSION, readActivationProfile, readReleaseProfile, verifyManifestFiles } from '../../src/messaging/release-profile.js';
 
@@ -40,7 +40,7 @@ function setHome(t, home) {
   });
 }
 
-const dataDirOf = home => join(home, '.local', 'share', 'opencode', 'session-link');
+const dataDirOf = home => join(home, '.local', 'share', 'opencode', 'opencrew');
 const mailboxOf = home => join(dataDirOf(home), 'mailbox.db');
 
 // Recursive file snapshot: relative path -> content hash (or 'dir').
@@ -89,8 +89,8 @@ async function activationBuild() {
   if (!activationPackage) {
     mkdirSync(tempBase(), { recursive: true });
     activationPackageBase = mkdtempSync(join(tempBase(), 'activation-package-'));
-    const built = buildSessionCrew(join(activationPackageBase, 'activation-pkg'), { activation: true });
-    activationPackage = { ...built, manifestSha256: sha256(readFileSync(join(built.directory, 'session-crew-manifest.json'))) };
+    const built = buildOpenCrew(join(activationPackageBase, 'activation-pkg'), { activation: true });
+    activationPackage = { ...built, manifestSha256: sha256(readFileSync(join(built.directory, 'opencrew-manifest.json'))) };
   }
   return activationPackage;
 }
@@ -139,8 +139,8 @@ function openMailbox(home) {
 
 test('the activation build is exactly 0.4.0 activation-release with schema1 manifest and mailbox2', t => {
   const base = fixture(t, 'activation-build-');
-  const a = buildSessionCrew(join(base, 'a'), { activation: true });
-  const b = buildSessionCrew(join(base, 'b'), { activation: true });
+  const a = buildOpenCrew(join(base, 'a'), { activation: true });
+  const b = buildOpenCrew(join(base, 'b'), { activation: true });
   assert.equal(a.manifest.version, '0.4.0');
   assert.equal(a.manifest.profile, ACTIVATION_PROFILE);
   assert.equal(a.manifest.schemaVersion, 1);
@@ -151,19 +151,19 @@ test('the activation build is exactly 0.4.0 activation-release with schema1 mani
   assert(paths.includes('dist/activation-permit.js'));
   assert(paths.includes('dist/release-profile.js'));
   assert(paths.includes('gui-experimental.cjs'));
-  assert(paths.includes('skills/session-link-manager/SKILL.md'));
-  assert.equal(sha256(readFileSync(join(a.directory, 'session-crew-manifest.json'))), sha256(readFileSync(join(b.directory, 'session-crew-manifest.json'))));
+  assert(paths.includes('skills/opencrew-manager/SKILL.md'));
+  assert.equal(sha256(readFileSync(join(a.directory, 'opencrew-manifest.json'))), sha256(readFileSync(join(b.directory, 'opencrew-manifest.json'))));
 
-  assert.throws(() => buildSessionCrew(join(base, 'c'), { activation: true, coreOnly: true }), /cannot be built core-only/);
+  assert.throws(() => buildOpenCrew(join(base, 'c'), { activation: true, coreOnly: true }), /cannot be built core-only/);
   assert(!existsSync(join(base, 'c')));
 });
 
 test('dev and core builds keep their versions and the development stage fence', t => {
   const base = fixture(t, 'activation-devbuild-');
-  const dev = buildSessionCrew(join(base, 'dev'));
+  const dev = buildOpenCrew(join(base, 'dev'));
   assert.equal(dev.manifest.version, '0.4.0-dev');
   assert.equal(dev.manifest.profile, 'release');
-  const core = buildSessionCrew(join(base, 'core'), { coreOnly: true });
+  const core = buildOpenCrew(join(base, 'core'), { coreOnly: true });
   assert.equal(core.manifest.version, '0.4.0-dev');
   assert.equal(core.manifest.profile, 'core-qualification');
   // The development source tree is not an activation code tree.
@@ -173,7 +173,7 @@ test('dev and core builds keep their versions and the development stage fence', 
 
 test('the CLI builds the activation package only with an explicit --activation flag', t => {
   const base = fixture(t, 'activation-cli-');
-  const out = execFileSync(process.execPath, [join(REPO, 'scripts', 'build-session-crew.mjs'), join(base, 'pkg'), '--activation'], { encoding: 'utf8' });
+  const out = execFileSync(process.execPath, [join(REPO, 'scripts', 'build-opencrew.mjs'), join(base, 'pkg'), '--activation'], { encoding: 'utf8' });
   const built = JSON.parse(out);
   assert.equal(built.manifest.version, '0.4.0');
   assert.equal(built.manifest.profile, ACTIVATION_PROFILE);
@@ -181,7 +181,7 @@ test('the CLI builds the activation package only with an explicit --activation f
   assert.equal(built.manifest.mailboxSchemaVersion, 2);
   let failed;
   try {
-    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-session-crew.mjs'), join(base, 'both'), '--core-only', '--activation']);
+    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-opencrew.mjs'), join(base, 'both'), '--core-only', '--activation']);
     failed = null;
   } catch (error) { failed = error; }
   assert(failed, 'combined flags must fail');
@@ -274,11 +274,11 @@ test('the release profile pins the activation values and verifies package bytes'
   const source = 'export const x = 1;\n';
   writeFileSync(join(pkg, 'dist', 'index.js'), source);
   const manifest = {
-    displayName: 'Session Crew', pluginID: 'opencode-session-link', version: '0.4.0', schemaVersion: 1, mailboxSchemaVersion: 2,
+    displayName: 'OpenCrew', pluginID: 'opencrew', version: '0.4.0', schemaVersion: 1, mailboxSchemaVersion: 2,
     profile: 'activation-release',
     files: [{ path: 'dist/index.js', sha256: sha256(Buffer.from(source)), bytes: Buffer.byteLength(source) }],
   };
-  const putManifest = () => writeFileSync(join(pkg, 'session-crew-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  const putManifest = () => writeFileSync(join(pkg, 'opencrew-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   putManifest();
   const profile = readActivationProfile(join(pkg, 'dist'));
   assert.equal(profile.version, ACTIVATION_VERSION);
@@ -317,15 +317,15 @@ test('the activation runtime starts on a paused and an active canonical default 
     }
     writePermit(home, pkg.manifestSha256);
     setHome(t, home);
-    const logPath = join(dataDirOf(home), 'session-link.log');
+    const logPath = join(dataDirOf(home), 'opencrew.log');
     const logBefore = readFileSync(logPath, 'utf8');
     const runtime = await importActivationRuntime(pkg);
     const { context, names } = hostContext(join(base, 'project'));
     const dispose = await runtime.setup(context);
     try {
       assert.equal(names.size, 22);
-      assert(names.has('session_link_send'));
-      assert(names.has('session_link_run_start'));
+      assert(names.has('opencrew_send'));
+      assert(names.has('opencrew_run_start'));
       // Log side effects are allowed only after verification passed.
       assert.match(readFileSync(logPath, 'utf8').slice(logBefore.length), /setup complete/);
     } finally {
@@ -482,13 +482,13 @@ test('an alternative data env is refused even when it points at the canonical ma
   const { home } = caseHome(t, 'env-override');
   writePermit(home, pkg.manifestSha256);
   setHome(t, home);
-  const prior = process.env.SESSION_LINK_DATA_DIR;
-  process.env.SESSION_LINK_DATA_DIR = dataDirOf(home);
+  const prior = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dataDirOf(home);
   try {
     const runtime = await importActivationRuntime(pkg);
     await assert.rejects(() => runtime.setup(hostContext(home).context), /activation refused startup/);
   } finally {
-    if (prior === undefined) delete process.env.SESSION_LINK_DATA_DIR; else process.env.SESSION_LINK_DATA_DIR = prior;
+    if (prior === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = prior;
   }
 });
 

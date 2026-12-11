@@ -6,9 +6,9 @@ This repository builds the plugin. The repository itself is **not** a plugin dir
 
 ## What it does
 
-OpenCrew provides persistent worker sessions, manager-only worker controls, tracked assignments, async reply collection, and a read-only Desktop panel. Its plugin ID and tools keep the original `opencode-session-link` and `session_link_*` names for compatibility with existing installs, and some docs still use the earlier working name, Session Crew.
+OpenCrew provides persistent worker sessions, manager-only worker controls, tracked assignments, async reply collection, and a read-only Desktop panel. The plugin ID is `opencrew` and its tools use `opencrew_*` names. Installs made under the earlier `opencode-session-link` name can upgrade in place: see [upgrading from opencode-session-link](docs/opencrew-rename-upgrade.md).
 
-Build a release with `node scripts/build-session-crew.mjs <new-output-directory>`. See [package and skill installation](docs/session-crew-package.md) and the [coordination contract](docs/session-crew-protocol.md). The standalone `skills/session-link-manager` directory is usable without other skills.
+Build a release with `node scripts/build-opencrew.mjs <new-output-directory>`. See [package and skill installation](docs/opencrew-package.md) and the [coordination contract](docs/opencrew-protocol.md). The standalone `skills/opencrew-manager` directory is usable without other skills.
 
 ## Keeping token costs down
 

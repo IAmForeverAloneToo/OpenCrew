@@ -1,4 +1,4 @@
-// Manager ownership and truthful scoped discovery for Session Link.
+// Manager ownership and truthful scoped discovery for OpenCrew.
 //
 // Everything in this module is either a pure input/normalisation helper or a
 // read surface over the injected mailbox and public 2.2.5 session API. It does
@@ -164,11 +164,11 @@ export function decodeRosterCursor(cursor) {
   try {
     parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
   } catch {
-    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous session_link_workers response.');
+    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous opencrew_workers response.');
   }
   if (!parsed || parsed.v !== 1 || !Number.isFinite(parsed.h) ||
     typeof parsed.s !== 'string' || !parsed.s) {
-    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous session_link_workers response.');
+    throw new ManagerControlError('invalid cursor. Pass the cursor value from a previous opencrew_workers response.');
   }
   return { hiredAt: parsed.h, sessionID: parsed.s };
 }
@@ -182,13 +182,13 @@ export function decodeRosterCursor(cursor) {
 // read are labelled unknown, never idle. Own rows are not hidden merely because
 // their project cannot be checked.
 export async function readWorkerRoster({ db, manager, input, getSessionInfo, match }) {
-  const options = requireInput(input, ROSTER_KEYS, 'session_link_workers');
+  const options = requireInput(input, ROSTER_KEYS, 'opencrew_workers');
   const mine = readBoolean(options, 'mine', true);
   const crossProject = readBoolean(options, 'cross_project', false);
   const includeRetired = readBoolean(options, 'all', false);
   const q = readQuery(options);
   const limit = readLimit(options, ROSTER_DEFAULT_LIMIT, ROSTER_MAX_LIMIT);
-  let anchor = decodeRosterCursor(readCursor(options, 'session_link_workers'));
+  let anchor = decodeRosterCursor(readCursor(options, 'opencrew_workers'));
 
   let callerInfo = null;
   try { callerInfo = await getSessionInfo(manager); } catch { /* unknown project, still own rows */ }
@@ -273,7 +273,7 @@ export async function readWorkerRoster({ db, manager, input, getSessionInfo, mat
 // ---- fire (retire only) ----
 
 export function fireOwnedWorker({ db, manager, input }) {
-  const options = requireInput(input, FIRE_KEYS, 'session_link_fire');
+  const options = requireInput(input, FIRE_KEYS, 'opencrew_fire');
   if (options.delete_session !== undefined) {
     if (typeof options.delete_session !== 'boolean') {
       throw new ManagerControlError('"delete_session" must be a boolean.');
@@ -295,7 +295,7 @@ export function fireOwnedWorker({ db, manager, input }) {
 // ---- stop (interruption request, never a cancellation claim) ----
 
 export async function stopOwnedWorker({ db, manager, input, session }) {
-  const options = requireInput(input, STOP_KEYS, 'session_link_stop_worker');
+  const options = requireInput(input, STOP_KEYS, 'opencrew_stop_worker');
   const worker = requireOwnedWorker(db, manager, readWorkerKey(options));
   const label = `worker "${worker.name}" (${worker.session_id})`;
 
@@ -405,13 +405,13 @@ function validateDiscoveryPage(response, filters) {
 // run after each page; a filtered-empty page with a next cursor is reported as
 // "more pages exist", never as "nothing found".
 export async function discoverSessions({ session, manager, callerInfo, input, approvedChildren = new Set() }) {
-  const options = requireInput(input, DISCOVERY_KEYS, 'session_link_list');
+  const options = requireInput(input, DISCOVERY_KEYS, 'opencrew_list');
   const includeChildren = readBoolean(options, 'all', false);
   const crossProject = readBoolean(options, 'cross_project', false);
   const archived = readBoolean(options, 'archived', false);
   const q = readQuery(options);
   const limit = readLimit(options, DISCOVERY_DEFAULT_LIMIT, DISCOVERY_MAX_LIMIT);
-  const cursor = readCursor(options, 'session_link_list');
+  const cursor = readCursor(options, 'opencrew_list');
 
   const filters = { order: 'desc', archived };
   // Roots only unless an active legacy hire is a native child. The ledger is a

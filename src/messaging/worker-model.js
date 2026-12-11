@@ -106,7 +106,7 @@ export async function getWorkerModelScope(scopes, context, directory) {
   }
   const scope = scopes.get(key);
   if (!scope?.model || typeof scope.model.list !== 'function') {
-    throw new Error('The target project’s Session Link model catalogue is unavailable. Open the project and retry.');
+    throw new Error('The target project’s OpenCrew model catalogue is unavailable. Open the project and retry.');
   }
   return scope;
 }

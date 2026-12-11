@@ -99,7 +99,7 @@ async function fixture(t) {
   const runAdapter = { checkWorkers: a.runAdapter.checkWorkers, submit: a.runAdapter.submit, lookup: a.runAdapter.lookup };
   const engine = makeCrewRuns({ db, assignmentAdapter: runAdapter, runMode, supervision: { isVerifiedMailbox } });
   const invoke = (name, input, id = manager) => {
-    const tool = [...engine.tools, ...a.tools].find(x => x.name === `session_link_${name}`);
+    const tool = [...engine.tools, ...a.tools].find(x => x.name === `opencrew_${name}`);
     return tool.execute(input, { sessionID: id, agent: 'test', messageID: 'msg_production', id: `call_${++seq}` });
   };
   runMode.set('active');
@@ -394,8 +394,8 @@ test('a partial, reshaped or trigger-bound supervisor catalog is refused, not re
       run_id TEXT NOT NULL, manager_session TEXT NOT NULL, action TEXT NOT NULL, token TEXT NOT NULL, epoch TEXT NOT NULL,
       status TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(run_id, action));
     CREATE TABLE crew_supervision_notices (
-      run_id TEXT NOT NULL, manager_session TEXT NOT NULL, incident_key TEXT NOT NULL, state TEXT NOT NULL, code TEXT NOT NULL,
-      details TEXT NOT NULL, observed_at INTEGER NOT NULL, extra TEXT, PRIMARY KEY(run_id, incident_key));`);
+      run_id TEXT NOT NULL, manager_session TEXT NOT NULL, stall_key TEXT NOT NULL, state TEXT NOT NULL, code TEXT NOT NULL,
+      details TEXT NOT NULL, observed_at INTEGER NOT NULL, extra TEXT, PRIMARY KEY(run_id, stall_key));`);
   assert.throws(() => inspectSupervisorCatalog(reshaped.db), /does not have the exact supervisor (?:shape|definition)/);
 
   // Positive control: the exact DDL inside a caller-owned transaction.

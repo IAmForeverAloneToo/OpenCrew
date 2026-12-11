@@ -16,14 +16,14 @@ export async function buildV1ReleaseFixture(root, destination) {
   const isolated = join(root, 'source-v1');
   const files = git('ls-tree', '-r', '--name-only', release, '--', 'src/messaging').toString('utf8').split(/\r?\n/)
     .filter(name => /^src\/messaging\/[a-z0-9-]+\.(?:js|cjs)$/.test(name));
-  for (const rel of ['LICENSE', 'skills/session-link-manager/SKILL.md', 'docs/session-crew-package.md', 'scripts/build-session-crew.mjs', ...files]) {
+  for (const rel of ['LICENSE', 'skills/opencrew-manager/SKILL.md', 'docs/opencrew-package.md', 'scripts/build-opencrew.mjs', ...files]) {
     const file = join(isolated, rel);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, git('show', `${release}:${rel}`), { flag: 'wx' });
   }
-  const { buildSessionCrew } = await import(pathToFileURL(join(isolated, 'scripts/build-session-crew.mjs')).href);
-  const built = buildSessionCrew(destination);
-  const bytes = readFileSync(join(destination, 'session-crew-manifest.json'));
+  const { buildOpenCrew } = await import(pathToFileURL(join(isolated, 'scripts/build-opencrew.mjs')).href);
+  const built = buildOpenCrew(destination);
+  const bytes = readFileSync(join(destination, 'opencrew-manifest.json'));
   assert.equal(createHash('sha256').update(bytes).digest('hex'), expected);
   assert.equal(built.manifest.mailboxSchemaVersion, 1);
   return built;

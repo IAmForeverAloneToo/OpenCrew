@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { runHandoffInstaller } from '../../scripts/session-crew-install-handoff.mjs';
-import { HANDOFF_MANIFEST_SHA256 } from '../../scripts/session-crew-handoff-proof.mjs';
-import { PRODUCTION_HOST } from '../../scripts/session-crew-production-proof.mjs';
+import { runHandoffInstaller } from '../../scripts/opencrew-install-handoff.mjs';
+import { HANDOFF_MANIFEST_SHA256 } from '../../scripts/opencrew-handoff-proof.mjs';
+import { PRODUCTION_HOST } from '../../scripts/opencrew-production-proof.mjs';
 
 const home=path.resolve('synthetic-handoff-installer-test');
 const packageDirectory=path.join(home,'artifact'), proofPath=path.join(home,'handoff-release-qualification.json');

@@ -1,4 +1,4 @@
-// Synthetic child process for Session Crew run recovery tests.
+// Synthetic child process for OpenCrew run recovery tests.
 //
 // It only opens the SQLite path passed on the command line, writes fake
 // assignment receipts and send counters in that database, and exits. It never
@@ -207,7 +207,7 @@ async function main() {
   };
   const summary = { phase, pid: process.pid };
   if (phase === 'start') {
-    await call('session_link_run_start', {
+    await call('opencrew_run_start', {
       brief: brief ?? 'Synthetic brief',
       workers: [
         { worker: 'ses_author_1', output: 'author one output' },
@@ -219,9 +219,9 @@ async function main() {
     const page = runs.readRuns({ manager, limit: 10 });
     const run = page.runs.find(item => item.status !== 'ready_for_decision') ?? page.runs[0];
     summary.runID = run?.runID ?? null;
-    await call('session_link_run', { run_id: summary.runID, action: 'advance' });
+    await call('opencrew_run', { run_id: summary.runID, action: 'advance' });
   } else {
-    await call('session_link_run', { run_id: runIDArg, action: 'advance' });
+    await call('opencrew_run', { run_id: runIDArg, action: 'advance' });
     summary.runID = runIDArg;
   }
   const current = summary.runID ? runs.readRun({ manager, runID: summary.runID }) : null;
