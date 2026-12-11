@@ -114,7 +114,8 @@ test('an exact worker submission can free capacity without treating unknown cost
   assert.equal(db.prepare('SELECT count(*) AS n FROM main.crew_org_queue_claims').get().n,1);
 });
 
-test('private stage refuses converting a project between budget variants before writes',t=>{
+// The shared fixture scope uses a Windows project directory.
+test('private stage refuses converting a project between budget variants before writes',{skip:process.platform!=='win32'},t=>{
   for(const budgetOn of [false,true]){
     const db=new DatabaseSync(':memory:');t.after(()=>db.close());
     queueHarness(db,{seed:true,maxSlots:budgetOn?2:1,budgetPolicy:budgetOn?policy:null});

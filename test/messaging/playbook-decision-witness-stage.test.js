@@ -27,7 +27,7 @@ const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 // Captured before any fixture redirects the environment: fixture roots must
 // always live under the approved real temp root, never under a previous
 // fixture's redirected home (nesting would exceed Windows path limits).
-const REAL_TEMP_ROOT = path.join(process.env.LOCALAPPDATA, 'Temp', 'opencode');
+const REAL_TEMP_ROOT = path.join(process.env.LOCALAPPDATA ?? '', 'Temp', 'opencode');
 const read = file => fs.readFileSync(file);
 const REAL_CANDIDATE = path.join(sourceRoot, 'src', 'messaging', 'playbooks', 'decision-candidate.js');
 // The parallel pure lane's own digest function signs the synthetic receipts,

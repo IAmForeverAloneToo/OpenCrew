@@ -13,8 +13,7 @@ native tool calls.
 | `npm test` | Manager-only actions and before/after state, scoped discovery, packet correlation, tracked work revisions, retry, stale reports, report authority, reply pagination, the panel renderer and its read-only RPC contract |
 | `scripts/verify-opencrew-stage.mjs <artifact>/dist/index.js 18` | Actual built plugin tool registration, legacy mail routing, stable native message IDs and retry behavior on a controlled host |
 | `scripts/verify-opencrew-controls.mjs <gate> <artifact> --stage` | Actual desktop host: standalone hire, manager checks, scope and retirement without transcript deletion |
-| `scripts/verify-opencrew-release.mjs <gate> <artifact> --stage` | Actual desktop host: durable worker report and review protocol, exact multipart results, packaged GUI bundle and read-only RPC with a location boundary |
-| Repeat the native release script with `--installed` | The installed files, not just a staged copy, load on the paired host and exercise those same checks |
+| `npm test` (`test/messaging/install.test.js`) | `scripts/install.mjs` builds and installs a package into a fake home, edits the config, upgrades from `opencode-session-link`, and the installed package runs the hire, assign and report loop on its own default mailbox |
 
 Native scripts on this machine require the paired Windows OpenCode 2.2.5 CLI,
 explicitly marked temp fixture folders and available model credentials. The

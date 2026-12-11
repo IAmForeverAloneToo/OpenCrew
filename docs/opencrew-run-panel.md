@@ -58,9 +58,8 @@ Qualify crash/reopen separately with real child processes and SQLite receipts.
 A host plugin reload is not a full Desktop restart. Report the actual
 Electron window observation separately from the stand-in DOM checks.
 
-Run `scripts/verify-opencrew-runs.mjs` and
-`scripts/verify-opencrew-release.mjs` as separate native jobs with separate
-deadlines. Keep the manifest digest the same for both. An append-only
+Run `scripts/verify-opencrew-runs.mjs` as its own native job with its own
+deadline. An append-only
 `native-*.progress.jsonl` records fixture ownership and checks already observed
 if the host stops the job before cleanup. It is not a passing receipt. Only
 the final `native-*.json` with all checks, `complete: true`, and no cleanup
@@ -100,21 +99,8 @@ location-scoped RPC. It did not observe the actual 0.4 side panel window or
 restart the Desktop app. Separate child-process tests cover crash and reopen.
 The installed 0.3.1 plugin is not part of this result and was not upgraded.
 
-The later run-pause build also has a separate bundled service restart check:
-`scripts/verify-opencrew-isolated-service.mjs <gate> <package> <digest>`.
-It launches the paired 2.2.5 CLI with its own home, config, database and private
-loopback port. It loads the exact package without stage-source rewrites,
-matches the served GUI digest, flips the mode and checks that the exact saved
-pause survives a new service PID. It checks that the live config and service
-registration bytes are unchanged and stops only its own processes. Without
-`--desktop-window` it does not launch Electron.
-
-To exercise the actual window, add `--desktop-window` after approving the
-separate graphical launch. It uses a disposable profile and the same private
-service, not the running Desktop. Packaged OpenCode re-registers its existing
-protocol handler on launch. The test starts only synthetic sessions, sends no
-mail, and takes one screenshot on each side of restarting both the isolated
-app and its service.
+A later run-pause build was also checked in an isolated Desktop window and
+service restart. That check script was retired with the 0.4 release fixtures.
 
 The real window exposed a bug missed by the earlier staged run: the run list
 accepted the overall `prepared` status but rejected `prepared` steps, hiding
@@ -153,9 +139,9 @@ Do not restore a pre-upgrade snapshot over a mailbox that has taken new work.
 The staged run-pause mode preserves the current mailbox and blocks new run
 work without resending it. It does not revoke previously committed work. The
 rehearsal and pause tests do not qualify a live downgrade, migration or
-installer; production activation requires its own supported procedure.
-See [mailbox cutover and recovery](opencrew-mailbox-migration.md) for the
-separate isolated rehearsal of that procedure and the deployment boundary.
+installer. Install and upgrade use `scripts/install.mjs` (see
+[installing OpenCrew](install.md)); it reuses the mailbox in place and keeps a
+copy of it.
 
 ## Phase 2 wire contract
 

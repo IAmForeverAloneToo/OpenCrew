@@ -63,12 +63,9 @@ implementation with dedicated synthetic mailboxes. It covers concurrent
 supervisors, a process exit after claiming work, interruption during a host
 read, stale proofs, admission failures, and deduplication after reopen.
 
-`node scripts/verify-opencrew-supervisor.mjs` uses a private Windows
-OpenCode 2.2.5 background service and a separate, explicitly named supervision
-mailbox. It restarts the service, supplies fixed reports without calling a
-model, starts the prototype timer, and matches all 12 native inbox entries
-to one admission each. This first proof runs the supervisor in the fixture
-process, not the host plugin.
+A native Windows proof of this contract ran against the private 0.4 release
+fixtures. That script was retired with those fixtures; the source tests above
+remain the repeatable check.
 
 `node scripts/verify-opencrew-supervision-host.mjs` exercises the exact
 wrapped package in the private 2.2.5 host. It proves no opt-in and a wrong

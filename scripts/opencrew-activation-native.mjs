@@ -9,7 +9,8 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { ACTIVATION_HOST_VERSION } from './opencrew-activation-proof.mjs';
+// The OpenCode Desktop service version these native qualifications were written against.
+const ACTIVATION_HOST_VERSION = '2.2.5';
 
 const key = value => path.resolve(value).toLowerCase();
 const sha = body => createHash('sha256').update(body).digest('hex');

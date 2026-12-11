@@ -79,5 +79,5 @@ It must revoke the newer startup permit without restoring an older mailbox.
 For a 0.4 return, use the exact qualified 0.4 package or rebuild from its
 qualified source checkpoint (`74fd606d`). The activation and cutover build
 options on this checkout do not reproduce their historical release bytes.
-See `docs/opencrew-production-supervision.md` in the source repository
-for verification steps and what each receipt covers.
+The scripted installers for this release were retired. For a normal
+install, use `node scripts/install.mjs` from the source repository.

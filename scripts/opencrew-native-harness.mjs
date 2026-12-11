@@ -12,8 +12,10 @@ import { pathToFileURL } from 'node:url';
 import { defaultDataDir } from '../src/messaging/legacy-names.js';
 
 const home = process.env.USERPROFILE;
-const base = path.join(process.env.LOCALAPPDATA, 'Temp', 'opencode');
-const cli = path.join(process.env.APPDATA, 'ai.opencode.desktop', 'cli', '2.2.5-x64', 'opencode-cli.exe');
+// These Windows locations are only used on the paired Windows host; elsewhere
+// the pure helpers in this module stay importable for tests.
+const base = path.join(process.env.LOCALAPPDATA ?? '', 'Temp', 'opencode');
+const cli = path.join(process.env.APPDATA ?? '', 'ai.opencode.desktop', 'cli', '2.2.5-x64', 'opencode-cli.exe');
 // Set OPENCREW_MANAGER_MODEL to providerID/modelID#variant for your OpenCode setup.
 const [managerProvider, managerRest = ''] = (process.env.OPENCREW_MANAGER_MODEL ?? process.env.SESSION_CREW_MANAGER_MODEL ?? 'example-provider/example-model#low').split('/');
 const [managerID, managerVariant] = managerRest.split('#');

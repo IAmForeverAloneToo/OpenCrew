@@ -504,7 +504,8 @@ test('a qualification home without a mailbox is refused without creating anythin
   assert.deepEqual(readdirSync(home), ['AppData']);
 });
 
-test('unredirected environment variables are refused before any write', async t => {
+// LOCALAPPDATA and USERPROFILE redirection is checked on Windows only.
+test('unredirected environment variables are refused before any write', { skip: process.platform !== 'win32' }, async t => {
   const pkg = candidateBuild();
   await schema2TemplateHome(t);
 

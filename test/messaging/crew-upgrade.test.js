@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, constants, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { backup, DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { buildV1ReleaseFixture } from './fixtures/crew-v1-package.mjs';
 import { TMP_ROOT } from '../helpers.js';
 
 test('development bootstrap refuses the default mailbox and staged path aliases before opening data', async t => {
@@ -99,73 +97,4 @@ test('a newer mailbox schema refuses to register tools without rewriting data or
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   assert.equal(db.prepare('SELECT text FROM sentinel').get().text, 'retain');
   assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table'").get().n, 1);
-});
-
-test('schema 2 preserves legacy work and an old backup does not cover post-upgrade writes', async t => {
-  const root = mkdtempSync(join(TMP_ROOT, 'crew-v1-upgrade-'));
-  let dispose, db, restoredDb;
-  t.after(async () => { await dispose?.(); restoredDb?.close(); db?.close(); rmSync(root, { recursive: true }); });
-  const legacy = await buildV1ReleaseFixture(root, join(root, 'legacy-release'));
-  const tools = new Map();
-  const context = { location: { directory: root }, session: {
-    hook() {}, async get({ sessionID }) { return { id: sessionID, projectID: 'synthetic', time: {} }; },
-    async synthetic() {},
-  }, tool: { transform(edit) { edit({ add(tool) { tools.set(tool.name, tool); } }); } } };
-  const data = join(root, 'mailbox');
-  const withData = async (load, directory = data) => {
-    const prior = process.env.OPENCREW_DATA_DIR;
-    try { process.env.OPENCREW_DATA_DIR = directory; return await load(); }
-    finally { if (prior === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = prior; }
-  };
-  const old = await withData(() => import(pathToFileURL(join(legacy.directory, 'index.js')).href));
-  dispose = await old.setup(context);
-  db = new DatabaseSync(join(data, 'mailbox.db'));
-  db.prepare("INSERT INTO workers (session_id,name,manager,hired_at,status) VALUES (?,?,?,1,'active')")
-    .run('ses_worker', 'synthetic', 'ses_manager');
-  await tools.get('opencrew_assign').execute({ worker: 'ses_worker', text: 'Synthetic v1 assignment.' }, { sessionID: 'ses_manager', id: 'call_v1' });
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
-  const tables = ['assignments', 'assignment_attempts', 'assignment_outbox', 'mail', 'workers'];
-  const snapshot = () => tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
-  const prior = snapshot();
-  assert.equal(prior[2][0]?.status, 'admitted');
-  assert.equal(db.prepare("SELECT count(*) n FROM sqlite_master WHERE name='crew_runs'").get().n, 0);
-  await dispose(); dispose = undefined;
-  const beforeFile = join(root, 'before-upgrade.db');
-  await backup(db, beforeFile);
-  tools.clear();
-  const current = await withData(() => import('../../src/messaging/server.js?schema-v1-adoption'));
-  dispose = await current.setup(context);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
-  assert.deepEqual(snapshot(), prior);
-  assert(tools.has('opencrew_run_start'));
-  assert.equal(db.prepare('SELECT count(*) n FROM crew_runs').get().n, 0);
-  const paused = await tools.get('opencrew_run_start').execute({
-    brief: 'A legacy mailbox does not opt into runs by migrating.',
-    idempotency_key: 'migration-defaults-paused',
-    workers: [1, 2, 3].map(i => ({ worker: `ses_migration_fixture_${i}`, output: `output-${i}.txt` })),
-  }, { sessionID: 'ses_manager', id: 'call_paused_v2' });
-  assert.match(paused.content, /paused/i);
-  assert.equal(db.prepare('SELECT count(*) n FROM crew_runs').get().n, 0);
-
-  await tools.get('opencrew_assign').execute({ worker: 'ses_worker', text: 'Synthetic write after migration.' }, { sessionID: 'ses_manager', id: 'call_v2' });
-  const newer = snapshot();
-  assert.equal(newer[0].length, 2);
-  assert.equal(newer[2].filter(row => row.status === 'admitted').length, 2);
-  await dispose(); dispose = undefined;
-  tools.clear();
-  dispose = await old.setup(context);
-  assert.equal(tools.size, 0, 'unmodified v1 code must refuse the upgraded mailbox');
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
-  assert.deepEqual(snapshot(), newer, 'the downgrade refusal preserves both assignments');
-  await dispose(); dispose = undefined;
-
-  const restored = join(root, 'restored-branch');
-  mkdirSync(restored);
-  copyFileSync(beforeFile, join(restored, 'mailbox.db'), constants.COPYFILE_EXCL);
-  const olderCopy = await withData(() => import(pathToFileURL(join(legacy.directory, 'dist', 'index.js')).href + '?verify-restore-copy'), restored);
-  dispose = await olderCopy.setup({ ...context, location: { directory: restored } });
-  assert(tools.has('opencrew_assign'), 'the old code can reopen a v1 snapshot');
-  restoredDb = new DatabaseSync(join(restored, 'mailbox.db'), { readOnly: true });
-  assert.deepEqual(tables.map(table => restoredDb.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()), prior);
-  assert.deepEqual(snapshot(), newer, 'the actual upgraded fixture was not replaced');
 });

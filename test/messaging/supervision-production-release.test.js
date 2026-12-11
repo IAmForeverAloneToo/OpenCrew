@@ -635,7 +635,8 @@ test('the read-only runs panel reports a production attach failure without hidin
   } finally { await dispose(); }
 });
 
-test('noncanonical environments and data dirs are refused before any write', async t => {
+// APPDATA and LOCALAPPDATA are checked on Windows only.
+test('noncanonical environments and data dirs are refused before any write', { skip: process.platform !== 'win32' }, async t => {
   const pkg = releaseBuild();
   await schema2TemplateHome(t);
 
