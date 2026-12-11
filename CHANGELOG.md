@@ -16,6 +16,8 @@ First version published to npm.
   the call returns at once and the answer comes back once as a message.
 - The panel lists every live task of a worker. The card leads with the task that
   needs you, and the others are listed under it.
+- Panel buttons for goals, the work queue and budgets: add and update goals,
+  queue, cancel, pause and resume tasks, and set or remove budgets.
 
 ### Changed
 
