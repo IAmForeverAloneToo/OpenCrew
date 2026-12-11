@@ -6,13 +6,13 @@ This repository builds the plugin. The repository itself is **not** a plugin dir
 
 ## Install
 
-Close OpenCode, then run this in the repository folder:
+Close OpenCode, then run:
 
 ```powershell
-node scripts/install.mjs
+npx opencrew install
 ```
 
-It builds the plugin, installs it with the `opencrew-manager` skill into your OpenCode profile, adds it to `opencode.json`, and backs up anything it replaces. The same command upgrades an existing install, including one made under the earlier `opencode-session-link` name, and keeps your mailbox. See [installing OpenCrew](docs/install.md) for details, `status`, `uninstall` and turning review runs on.
+From a clone of this repository, `node scripts/install.mjs` does the same with the code in the clone. Either way it builds the plugin, installs it with the `opencrew-manager` skill into your OpenCode profile, adds it to `opencode.json`, and backs up anything it replaces. The same command upgrades an existing install, including one made under the earlier `opencode-session-link` name, and keeps your mailbox. See [installing OpenCrew](docs/install.md) for details, `status`, `uninstall` and turning review runs on.
 
 ## What it does
 

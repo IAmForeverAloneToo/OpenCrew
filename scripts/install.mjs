@@ -6,7 +6,10 @@
 //   node scripts/install.mjs uninstall [--force]
 //   node scripts/install.mjs runs status|pause|resume
 //
-// install builds the plugin from this checkout, puts it in
+// The npm package runs the same commands as `npx opencrew <command>`
+// (bin/opencrew.mjs).
+//
+// install builds the plugin from this checkout (or the npm package), puts it in
 // <config>/plugins/opencrew, copies the opencrew-manager skill, and adds or
 // updates the plugin entry in opencode.json or opencode.jsonc. An install made
 // under the earlier opencode-session-link name is upgraded in place: its
@@ -553,9 +556,14 @@ function printInstall(report) {
   return lines.join('\n');
 }
 
-async function main(argv) {
+export function packageVersion() {
+  return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+}
+
+export async function main(argv, { name = 'node scripts/install.mjs' } = {}) {
   const args = argv.filter(a => !a.startsWith('--'));
   const flags = new Set(argv.filter(a => a.startsWith('--')));
+  if (flags.has('--version') && !args.length) { console.log(packageVersion()); return; }
   for (const flag of flags) if (!['--dry-run', '--force', '--json'].includes(flag)) fail(`Unknown option ${flag}.`);
   const command = args[0] ?? 'install';
   const json = flags.has('--json');
@@ -571,7 +579,7 @@ async function main(argv) {
   } else if (command === 'runs' && args.length === 2) {
     out(await runs(args[1]));
   } else {
-    fail('Usage: node scripts/install.mjs [install [--dry-run] [--force] | status | uninstall [--force] | runs status|pause|resume] [--json]');
+    fail(`Usage: ${name} [install [--dry-run] [--force] | status | uninstall [--force] | runs status|pause|resume] [--json] | --version`);
   }
 }
 

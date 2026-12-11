@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to OpenCrew. Versions follow [semantic versioning](https://semver.org/);
+before 1.0 a minor version may change behavior.
+
+## 0.7.0 - 2026-12-11
+
+First version published to npm.
+
+### Added
+
+- `npx opencrew install` installs OpenCrew without cloning the repository. The
+  `opencrew` command also runs `status`, `uninstall`, `runs status|pause|resume`
+  and `--version`, exactly like `node scripts/install.mjs`.
+- `wait: false` on `opencrew_ask`, `opencrew_converse` and `opencrew_broadcast`:
+  the call returns at once and the answer comes back once as a message.
+- The panel lists every live task of a worker. The card leads with the task that
+  needs you, and the others are listed under it.
+
+### Changed
+
+- `opencrew_ask`, `opencrew_converse` and `opencrew_broadcast` wait 2 minutes by
+  default and at most 5 (was 5 and 10), and check for the answer less often the
+  longer they wait.
+- The build takes its version from `package.json`.
+
+### Fixed
+
+- Mail that OpenCode admitted while the mailbox could not record it (for example
+  a busy database) is recorded later instead of being delivered a second time.
+- A failed rollback in the review-run supervisor no longer hides the error that
+  caused it.
+
+### Removed
+
+- The frozen 0.4 activation and 0.5 supervision release lanes: their startup
+  checks, permits, build profiles (`--activation`, `--supervision-cutover`,
+  `--supervision-release`), tests and docs. A release built by the installer is
+  the only installed form.
+
+## 0.6.0 - 2026-12-11
+
+First public version, installed from a clone of the repository.
+
+- One-command install, upgrade and uninstall with `node scripts/install.mjs`,
+  including an in-place upgrade from `opencode-session-link`.
+- Live OpenCrew panel: refreshes on its own and can hire, assign, review, retry,
+  reassign, stop and fire.
+- Goals, a work queue with repeating schedules, and dollar budgets.
+- Stall watch: one reminder to a quiet worker, then one notice to its manager.
+- Review runs take 2 to 6 workers.
+- Renamed from `opencode-session-link` to OpenCrew.
+- Fewer wakes and less repeated context to cut token use.

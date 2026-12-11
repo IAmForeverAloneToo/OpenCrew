@@ -5,7 +5,7 @@
 // and driven through a full hire -> assign -> report loop.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -343,4 +343,33 @@ test('the command line installs into the given home and reports status as JSON',
   try { execFileSync(process.execPath, [script, 'nonsense'], { env, encoding: 'utf8', stdio: 'pipe' }); } catch (error) { failed = error; }
   assert.equal(failed?.status, 1);
   assert.match(String(failed.stderr), /Usage/);
+});
+
+test('the npm package alone installs through its opencrew command', t => {
+  // Copy exactly what npm publishes: package.json, README, LICENSE and the "files" list.
+  const meta = JSON.parse(read(join(REPO, 'package.json')));
+  assert.equal(meta.private, undefined, 'the package can be published');
+  assert.equal(meta.bin.opencrew, 'bin/opencrew.mjs');
+  const root = fakeHome(t, 'install-package');
+  const pkg = join(root, 'node_modules', 'opencrew');
+  for (const file of ['package.json', 'README.md', 'LICENSE', ...meta.files]) {
+    cpSync(join(REPO, file), join(pkg, file), { recursive: true });
+  }
+  assert(!existsSync(join(pkg, 'test')), 'tests are not published');
+  const home = join(root, 'home');
+  mkdirSync(home);
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  for (const key of ['XDG_CONFIG_HOME', 'OPENCREW_DATA_DIR', 'SESSION_LINK_DATA_DIR']) delete env[key];
+  const cli = join(pkg, 'bin', 'opencrew.mjs');
+  assert.equal(execFileSync(process.execPath, [cli, '--version'], { env, encoding: 'utf8' }).trim(), meta.version);
+  const report = JSON.parse(execFileSync(process.execPath, [cli, 'install', '--force', '--json'], { env, encoding: 'utf8' }));
+  assert.equal(report.version, meta.version);
+  const state = JSON.parse(execFileSync(process.execPath, [cli, 'status'], { env, encoding: 'utf8' }));
+  assert.equal(state.installed, true);
+  assert.equal(state.profile, 'release');
+  assert(existsSync(join(home, '.config', 'opencode', 'skills', 'opencrew-manager', 'SKILL.md')));
+  let failed = null;
+  try { execFileSync(process.execPath, [cli, 'nonsense'], { env, encoding: 'utf8', stdio: 'pipe' }); } catch (error) { failed = error; }
+  assert.equal(failed?.status, 1);
+  assert.match(String(failed.stderr), /Usage: opencrew /);
 });

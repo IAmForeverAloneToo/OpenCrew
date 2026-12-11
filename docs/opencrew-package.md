@@ -8,8 +8,8 @@ The plugin ID is `opencrew`; the tools use `opencrew_*`.
 ## Install
 
 This folder is a built plugin. Install, upgrade and remove it with
-`node scripts/install.mjs` from the OpenCrew source repository rather than by
-copying it by hand. The installer also copies the `opencrew-manager` skill,
+`npx opencrew install` (or `node scripts/install.mjs` in a clone of the
+OpenCrew repository) rather than by copying it by hand. The installer also copies the `opencrew-manager` skill,
 updates `opencode.json`, and keeps a backup of everything it replaces. See
 `docs/install.md` in the source repository.
 
@@ -17,8 +17,9 @@ Keep `opencrew-manifest.json` with the package files. OpenCrew checks every
 packaged file against it when OpenCode starts and refuses to run from a
 changed or half-copied folder. It then uses the default mailbox in
 `~/.local/share/opencode/opencrew` (or an existing `session-link` mailbox
-from an earlier install, or `OPENCREW_DATA_DIR`). OpenCrew does not delete
-mail, conversation turns, assignments or answers.
+from an earlier install, or `OPENCREW_DATA_DIR`). Delivered or failed mail,
+finished conversations and ask answers older than `retentionDays` (default
+30) are deleted; workers and assignments are kept.
 
 ## Open the panel and skill
 
@@ -40,7 +41,7 @@ sending messages. Use `opencrew_run` to read or explicitly advance it,
 and `opencrew_runs` to find past runs. A run with uncertain admission
 needs attention and is not replayed. Ready for decision is not acceptance.
 
-New run work starts paused. `node scripts/install.mjs runs resume` turns it
+New run work starts paused. `npx opencrew runs resume` turns it
 on and `runs pause` stops new run work, not assignments already committed.
 
 ## Boundaries

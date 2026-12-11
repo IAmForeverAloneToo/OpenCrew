@@ -1,13 +1,28 @@
 {
   "name": "opencrew",
-  "version": "0.6.0",
-  "private": true,
+  "version": "0.7.0",
   "type": "module",
   "description": "OpenCrew: persistent worker sessions, hiring and tracked assignments for OpenCode",
+  "keywords": ["opencode", "opencode-plugin", "agents", "multi-agent", "sessions"],
+  "homepage": "https://github.com/IAmForeverAloneToo/OpenCrew#readme",
+  "bugs": { "url": "https://github.com/IAmForeverAloneToo/OpenCrew/issues" },
+  "repository": { "type": "git", "url": "git+https://github.com/IAmForeverAloneToo/OpenCrew.git" },
+  "license": "MIT",
   "engines": { "node": ">=24.20.0" },
+  "bin": { "opencrew": "bin/opencrew.mjs" },
+  "exports": { "./package.json": "./package.json" },
+  "files": [
+    "bin/opencrew.mjs",
+    "scripts/install.mjs",
+    "scripts/build-opencrew.mjs",
+    "src/messaging",
+    "skills/opencrew-manager",
+    "docs/install.md",
+    "docs/opencrew-package.md",
+    "CHANGELOG.md"
+  ],
   "scripts": {
     "test": "node scripts/run-tests.mjs",
     "test:coverage": "node scripts/run-tests.mjs --experimental-test-coverage"
-  },
-  "license": "MIT"
+  }
 }

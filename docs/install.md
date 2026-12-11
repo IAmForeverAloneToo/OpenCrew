@@ -8,27 +8,32 @@ command upgrades an existing OpenCrew install or one made under the earlier
 
 - Node.js 24.20 or newer (`node --version`).
 - OpenCode Desktop or the OpenCode CLI, closed while you install.
-- A copy of this repository: `git clone`, or **Code > Download ZIP** on GitHub
-  and extract it anywhere.
 
 ## Install or upgrade
 
-Close OpenCode (Desktop, TUI and any `opencode serve`). Then, in the
-repository folder:
+Close OpenCode (Desktop, TUI and any `opencode serve`). Then run:
 
 ```powershell
-node scripts/install.mjs
+npx opencrew install
 ```
 
 To see what it would do first, without changing anything:
 
 ```powershell
-node scripts/install.mjs --dry-run
+npx opencrew install --dry-run
 ```
+
+`npx opencrew@0.7.0 install` installs that exact version. Every command in this
+guide also works from a clone of the repository as `node scripts/install.mjs`
+in place of `npx opencrew`, which installs the code in that clone.
+
+Do not add `opencrew` to the `plugins` list in `opencode.json` yourself. The
+npm package is the installer, not the plugin; the installer writes the right
+entry.
 
 The installer:
 
-1. Builds the plugin from this checkout and puts it in
+1. Builds the plugin from the package (or clone) and puts it in
    `~/.config/opencode/plugins/opencrew` (on Windows,
    `%USERPROFILE%\.config\opencode\plugins\opencrew`).
 2. Copies the `opencrew-manager` skill to
@@ -89,7 +94,7 @@ for the full list of renamed names.
 2. Ask it: "Call opencrew_workers." It should answer with an empty roster (or
    your existing workers).
 3. Open the **OpenCrew** panel from the side panel menu or command palette.
-4. `node scripts/install.mjs status` shows the installed version, the config
+4. `npx opencrew status` shows the installed version, the config
    entry and which mailbox is in use.
 
 If OpenCrew does not load, its log is `opencrew.log` in the mailbox folder.
@@ -101,9 +106,9 @@ start paused on a new mailbox. Hiring, assignments and messages are not
 affected. To turn runs on or off:
 
 ```powershell
-node scripts/install.mjs runs status
-node scripts/install.mjs runs resume
-node scripts/install.mjs runs pause
+npx opencrew runs status
+npx opencrew runs resume
+npx opencrew runs pause
 ```
 
 This works while OpenCode is running. OpenCode must have started once with
@@ -112,7 +117,7 @@ OpenCrew installed so that the mailbox exists.
 ## Uninstall
 
 ```powershell
-node scripts/install.mjs uninstall
+npx opencrew uninstall
 ```
 
 This removes the plugin entry from the config and moves the plugin and skill
