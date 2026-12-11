@@ -175,10 +175,33 @@ function classifySpec(spec, paths) {
   return null;
 }
 
+// An entry is a string, a legacy [spec, options] pair, or the OpenCode 2
+// object form { "package": spec, "options": {...} }.
 function entrySpecNode(item) {
   if (item.type === 'string') return item;
   if (item.type === 'array' && item.items[0]?.type === 'string') return item.items[0];
+  if (item.type === 'object') {
+    const spec = item.members.find(m => m.key === 'package')?.node;
+    if (spec?.type === 'string') return spec;
+  }
   return null;
+}
+
+function entryOptionsNode(item) {
+  if (item.type === 'array') return item.items[1] ?? null;
+  if (item.type === 'object') return item.members.find(m => m.key === 'options')?.node ?? null;
+  return null;
+}
+
+// The spec an entry of the plain config value names.
+function plainEntrySpec(entry) {
+  return typeof entry === 'string' ? entry : Array.isArray(entry) ? entry[0] : entry?.package;
+}
+
+// OpenCode 2 reads "plugins"; older configs (and older OpenCrew installers)
+// used "plugin". Both are looked at, "plugins" first.
+function plainPluginEntries(value) {
+  return [...(Array.isArray(value.plugins) ? value.plugins : []), ...(Array.isArray(value.plugin) ? value.plugin : [])];
 }
 
 // Splices that take the given items (and one separator each) out of a list.
@@ -213,50 +236,77 @@ function detectIndent(text) {
 }
 
 /**
- * Point the config's plugin list at the installed OpenCrew package. Keeps the
- * first existing OpenCrew or opencode-session-link entry (with its options)
- * and removes any other copies, so only one OpenCrew loads. With `remove`,
- * every such entry is taken out instead. Also renames session_link_* tool
- * names and the old skill name anywhere in the file. Returns the new text and
- * a list of what changed.
+ * Point the config's "plugins" list at the installed OpenCrew package. Keeps
+ * the first existing OpenCrew or opencode-session-link entry (with its
+ * options), preferring one already under "plugins", and removes any other
+ * copies, so only one OpenCrew loads. An entry under the old "plugin" key
+ * moves to "plugins" in the OpenCode 2 object form, options kept. With
+ * `remove`, every such entry under either key is taken out instead. Also
+ * renames session_link_* tool names and the old skill name anywhere in the
+ * file. Returns the new text and a list of what changed.
  */
 export function editConfig(text, paths, { remove = false } = {}) {
   const url = pathToFileURL(paths.pluginDir).href;
   const changes = [];
   const root = parseJsonc(text);
-  const pluginMember = root.members.find(m => m.key === 'plugin');
-  const splices = [];
-  if (pluginMember && pluginMember.node.type !== 'array') fail('The "plugin" setting in the opencode config is not a list.');
-  const items = pluginMember?.node.items ?? [];
-  const ours = items.map((item, index) => ({ item, index, spec: entrySpecNode(item) }))
+  const listOf = key => {
+    const member = root.members.find(m => m.key === key);
+    if (member && member.node.type !== 'array') fail(`The "${key}" setting in the opencode config is not a list.`);
+    return member?.node ?? null;
+  };
+  const oursIn = list => (list?.items ?? []).map((item, index) => ({ item, index, spec: entrySpecNode(item) }))
     .filter(e => e.spec && classifySpec(e.spec.value, paths));
+  const plural = n => `entr${n === 1 ? 'y' : 'ies'}`;
+  const current = listOf('plugins');
+  const legacy = listOf('plugin');
+  const oursNew = oursIn(current);
+  const oursOld = oursIn(legacy);
+  const splices = [];
+  const addToPlugins = entry => {
+    if (current?.items.length) splices.push({ start: current.items.at(-1).end, end: current.items.at(-1).end, text: `, ${entry}` });
+    else if (current) splices.push({ start: current.start, end: current.end, text: `[${entry}]` });
+    else {
+      const indent = detectIndent(text);
+      const member = `"plugins": [${entry}]`;
+      if (root.members.length) splices.push({ start: root.members[0].keyStart, end: root.members[0].keyStart, text: `${member},\n${indent}` });
+      else splices.push({ start: root.start, end: root.end, text: `{\n${indent}${member}\n}` });
+    }
+  };
   if (remove) {
-    if (ours.length) splices.push(...removeItems(pluginMember.node, new Set(ours.map(e => e.index))));
-    if (ours.length) changes.push(`removed ${ours.length} OpenCrew plugin entr${ours.length === 1 ? 'y' : 'ies'}`);
-  } else if (ours.length) {
-    const keep = ours[0];
-    if (keep.spec.value !== url) {
-      splices.push({ start: keep.spec.start, end: keep.spec.end, text: JSON.stringify(url) });
-      changes.push(classifySpec(keep.spec.value, paths) === 'legacy'
-        ? 'pointed the opencode-session-link plugin entry at OpenCrew (options kept)'
-        : 'updated the OpenCrew plugin entry path');
-    }
-    const extra = ours.slice(1);
-    if (extra.length) {
-      splices.push(...removeItems(pluginMember.node, new Set(extra.map(e => e.index))));
-      changes.push(`removed ${extra.length} duplicate OpenCrew plugin entr${extra.length === 1 ? 'y' : 'ies'}`);
-    }
-  } else if (pluginMember) {
-    const list = pluginMember.node;
-    if (list.items.length) splices.push({ start: list.items.at(-1).end, end: list.items.at(-1).end, text: `, ${JSON.stringify(url)}` });
-    else splices.push({ start: list.start, end: list.end, text: `[${JSON.stringify(url)}]` });
-    changes.push('added the OpenCrew plugin entry');
+    const count = oursNew.length + oursOld.length;
+    if (oursNew.length) splices.push(...removeItems(current, new Set(oursNew.map(e => e.index))));
+    if (oursOld.length) splices.push(...removeItems(legacy, new Set(oursOld.map(e => e.index))));
+    if (count) changes.push(`removed ${count} OpenCrew plugin ${plural(count)}`);
   } else {
-    const indent = detectIndent(text);
-    const entry = `"plugin": [${JSON.stringify(url)}]`;
-    if (root.members.length) splices.push({ start: root.members[0].keyStart, end: root.members[0].keyStart, text: `${entry},\n${indent}` });
-    else splices.push({ start: root.start, end: root.end, text: `{\n${indent}${entry}\n}` });
-    changes.push('added the OpenCrew plugin entry');
+    if (oursNew.length) {
+      const keep = oursNew[0];
+      if (keep.spec.value !== url) {
+        splices.push({ start: keep.spec.start, end: keep.spec.end, text: JSON.stringify(url) });
+        changes.push(classifySpec(keep.spec.value, paths) === 'legacy'
+          ? 'pointed the opencode-session-link plugin entry at OpenCrew (options kept)'
+          : 'updated the OpenCrew plugin entry path');
+      }
+      const extra = oursNew.slice(1);
+      if (extra.length) {
+        splices.push(...removeItems(current, new Set(extra.map(e => e.index))));
+        changes.push(`removed ${extra.length} duplicate OpenCrew plugin ${plural(extra.length)}`);
+      }
+      if (oursOld.length) changes.push(`removed ${oursOld.length} older OpenCrew ${plural(oursOld.length)} from the "plugin" list`);
+    } else if (oursOld.length) {
+      const keep = oursOld[0];
+      const options = entryOptionsNode(keep.item);
+      addToPlugins(options
+        ? `{ "package": ${JSON.stringify(url)}, "options": ${text.slice(options.start, options.end)} }`
+        : JSON.stringify(url));
+      changes.push(classifySpec(keep.spec.value, paths) === 'legacy'
+        ? 'moved the opencode-session-link plugin entry from "plugin" to "plugins" and pointed it at OpenCrew (options kept)'
+        : 'moved the OpenCrew plugin entry from "plugin" to "plugins" (options kept)');
+      if (oursOld.length > 1) changes.push(`removed ${oursOld.length - 1} duplicate OpenCrew plugin ${plural(oursOld.length - 1)}`);
+    } else {
+      addToPlugins(JSON.stringify(url));
+      changes.push('added the OpenCrew plugin entry');
+    }
+    if (oursOld.length) splices.push(...removeItems(legacy, new Set(oursOld.map(e => e.index))));
   }
   let next = applySplices(text, splices);
   if (!remove) {
@@ -266,9 +316,12 @@ export function editConfig(text, paths, { remove = false } = {}) {
   }
   // The result must still parse and hold exactly the intended entries.
   const check = parseJsonc(next);
-  const plugin = check.members.find(m => m.key === 'plugin')?.node;
-  const left = (plugin?.items ?? []).map(entrySpecNode).filter(s => s && classifySpec(s.value, paths));
-  if (remove ? left.length !== 0 : left.length !== 1 || left[0].value !== url) fail('Internal error: the edited config did not come out as expected. Nothing was written.');
+  const left = key => (check.members.find(m => m.key === key)?.node?.items ?? []).map(entrySpecNode).filter(s => s && classifySpec(s.value, paths));
+  const leftNew = left('plugins');
+  const leftOld = left('plugin');
+  const ok = remove ? leftNew.length === 0 && leftOld.length === 0
+    : leftNew.length === 1 && leftNew[0].value === url && leftOld.length === 0;
+  if (!ok) fail('Internal error: the edited config did not come out as expected. Nothing was written.');
   return { text: next, changes };
 }
 
@@ -329,7 +382,7 @@ function findConfig(paths) {
   for (const file of found) {
     try {
       const value = plainValue(fs.readFileSync(file, 'utf8'));
-      if ((value.plugin ?? []).some(e => classifySpec(Array.isArray(e) ? e[0] : e, paths))) return file;
+      if (plainPluginEntries(value).some(e => classifySpec(plainEntrySpec(e), paths))) return file;
     } catch { /* fall through */ }
   }
   return path.join(paths.configRoot, 'opencode.json');
@@ -450,7 +503,7 @@ export function status({ home, env = process.env } = {}) {
   if (configFile) {
     try {
       const value = plainValue(fs.readFileSync(configFile, 'utf8'));
-      entry = (value.plugin ?? []).find(e => classifySpec(Array.isArray(e) ? e[0] : e, paths)) ?? null;
+      entry = plainPluginEntries(value).find(e => classifySpec(plainEntrySpec(e), paths)) ?? null;
     } catch (error) { entry = `unreadable: ${error.message}`; }
   }
   let mailbox;

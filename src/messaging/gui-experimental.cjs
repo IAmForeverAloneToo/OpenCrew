@@ -671,11 +671,12 @@ module.exports.default = gui.Plugin.define({
               }
               return formFrame('Hand this task to another worker', [
                 field(form, 'to', 'Give it to', { required: true, options: others.map((other) => [other.sessionID, `${other.name} · ${STATE_LABELS[other.state] || other.state}`]) }),
-                field(form, 'text', 'Task', { multiline: true, required: true, placeholder: 'The task as the new worker should read it.' }),
+                h('div', { cls: 'ocw-meta', text: 'Leave the task empty to pass it on exactly as it was given, or write a new version.' }),
+                field(form, 'text', 'Task', { multiline: true, placeholder: task.summary ? `Same task: ${task.summary}` : 'Same task as before' }),
                 field(form, 'reason', 'Why hand it off', { required: true, placeholder: `${worker.name} is stuck` }),
               ], 'Hand off', () => {
-                if (!filled(['to', 'who gets it'], ['text', 'the task'], ['reason', 'the reason'])) return;
-                void act({ action: 'handoff', requestID: form.requestID, worker: val('to'), attemptID: task.attemptID, text: val('text'), reason: val('reason') });
+                if (!filled(['to', 'who gets it'], ['reason', 'the reason'])) return;
+                void act({ action: 'handoff', requestID: form.requestID, worker: val('to'), attemptID: task.attemptID, ...(val('text') ? { text: val('text') } : {}), reason: val('reason') });
               });
             case 'changes':
               return formFrame('Ask for changes', [

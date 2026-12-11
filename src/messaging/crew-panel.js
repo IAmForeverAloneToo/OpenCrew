@@ -328,7 +328,8 @@ export function readActInput(input) {
     case 'handoff':
       out.worker = worker();
       out.attemptID = attempt();
-      out.text = requiredText(value.text, 'text', 20000, { multiline: true });
+      // Optional: without it the new worker gets the attempt's own task text.
+      out.text = optionalText(value.text, 'text', 20000, { multiline: true }) || undefined;
       out.reason = requiredText(value.reason, 'reason', 2000, { multiline: true });
       break;
     case 'review':
@@ -364,6 +365,16 @@ function toolOutcome(result) {
   const content = typeof result?.content === 'string' ? result.content : '';
   const failed = !content || /^(error\b|opencrew error)/i.test(content.trim());
   return { status: failed ? 'error' : 'ok', message: oneLineText(content || 'The action returned no reply.', 600) };
+}
+
+// The full task text of one of this manager's attempts, or null.
+export function handoffText(db, attemptID, manager) {
+  try {
+    const row = db.prepare('SELECT text FROM assignment_attempts WHERE id=? AND manager_session=?').get(attemptID, manager);
+    return typeof row?.text === 'string' && row.text.trim() ? row.text : null;
+  } catch {
+    return null;
+  }
 }
 
 function actionInput(act) {
@@ -467,6 +478,14 @@ export function makePanelHandlers({
       }
       const managerInfo = await panelManager(act.manager);
       if (!managerInfo || managerInfo.time?.archived != null) return { status: 'unavailable', reason: UNAVAILABLE_REASON };
+      if (act.action === 'handoff' && !act.text) {
+        // The panel only shows a one-line summary, so a hand-off without text
+        // passes on the whole task as the manager wrote it. Only this
+        // manager's own attempt is read; the tool still checks everything.
+        const own = handoffText(db, act.attemptID, act.manager);
+        if (!own) return { status: 'error', action: act.action, message: 'That task could not be read for this manager. Write the task for the new worker.' };
+        act.text = own;
+      }
       const [tool, toolInput] = actionInput(act);
       // The same call identity a tool call from the manager session carries.
       // The request id makes a repeated click or a retried RPC reuse the same

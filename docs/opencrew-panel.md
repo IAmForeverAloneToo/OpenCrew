@@ -42,7 +42,7 @@ The **Runs** tab lists review runs recorded by the run controller.
 | Assign | Gives the worker a tracked task. | `opencrew_assign` |
 | Accept / Ask for changes | Reviews a submitted report. Asking for changes needs a note. | `opencrew_assignment` review |
 | Retry | Sends the same worker a new attempt of a blocked, stalled or changes-requested task. | `opencrew_assign` with `retry_of` |
-| Reassign | Hands a blocked, stalled or changes-requested task to another worker, with a reason. | `opencrew_assign` with `handoff_of` |
+| Reassign | Hands a blocked, stalled or changes-requested task to another worker, with a reason. Leave the task empty to pass on the whole task as it was given, or write a new version. | `opencrew_assign` with `handoff_of` |
 | Close task | Closes the task without finishing it. | `opencrew_assignment` close |
 | Stop | Interrupts the worker's current model turn. Work already done and programs it started are not undone. | `opencrew_stop_worker` |
 | Fire | Retires the worker. Its session and transcript are kept. | `opencrew_fire` |
@@ -57,11 +57,12 @@ that its next turn knows what changed and does not redo it. A repeated click
 or a retried request reuses the same request ID, so it cannot create a second
 assignment.
 
-To make the panel read-only, set the plugin option `panelActions` to `false`:
+To make the panel read-only, set the plugin option `panelActions` to `false`
+on the OpenCrew entry (see [Plugin options](install.md#plugin-options)):
 
 ```jsonc
 {
-  "plugins": [{ "package": "opencrew", "options": { "panelActions": false } }],
+  "plugins": [{ "package": "file:///home/you/.config/opencode/plugins/opencrew", "options": { "panelActions": false } }],
 }
 ```
 
@@ -110,7 +111,9 @@ at}`. Text fields are one line: `summary` at most 140 characters, `role` 120,
 
 `crewAct` actions and their fields: `hire` (`name`, `text`, optional `role`,
 `model`), `assign` (`worker`, `text`), `retry` (`worker`, `attemptID`,
-`text`), `handoff` (`worker` = the new worker, `attemptID`, `text`, `reason`),
+`text`), `handoff` (`worker` = the new worker, `attemptID`, `reason`, optional
+`text`: without it the attempt's own task text is used, read only from that
+manager's attempts),
 `review` (`assignmentID`, `attemptID`, `decision` accepted or
 changes_requested, `text` required for changes), `close` (`assignmentID`,
 `attemptID`, optional `text`), `stop` and `fire` (`worker`). `worker` is

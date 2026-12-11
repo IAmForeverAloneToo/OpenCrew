@@ -27,7 +27,7 @@ function fakeHome(t, label = 'install') {
 
 const run = (home, options = {}) => install({ home, env: ENV, running: [], ...options });
 const read = file => readFileSync(file, 'utf8');
-const pluginEntries = (paths, file) => (plainValue(read(file)).plugin ?? []);
+const pluginEntries = (paths, file) => (plainValue(read(file)).plugins ?? []);
 
 async function startInstalled(t, home, label) {
   const paths = installPaths({ home, env: ENV });
@@ -58,12 +58,12 @@ async function hireAndAssign(host, name) {
 test('editConfig adds an entry and keeps comments, trailing commas and other plugins', t => {
   const paths = installPaths({ home: fakeHome(t), env: ENV });
   const url = pathToFileURL(paths.pluginDir).href;
-  const text = '// my config\n{\n  /* keep */ "plugin": ["other-plugin", ],\n  "model": "x/y", // trailing\n}\n';
+  const text = '// my config\n{\n  /* keep */ "plugins": ["other-plugin", ],\n  "model": "x/y", // trailing\n}\n';
   const { text: next, changes } = editConfig(text, paths);
   assert.match(next, /\/\/ my config/);
   assert.match(next, /\/\* keep \*\//);
   assert.match(next, /\/\/ trailing/);
-  assert.deepEqual(plainValue(next).plugin, ['other-plugin', url]);
+  assert.deepEqual(plainValue(next).plugins, ['other-plugin', url]);
   assert.equal(plainValue(next).model, 'x/y');
   assert.deepEqual(changes, ['added the OpenCrew plugin entry']);
   // Running it again changes nothing.
@@ -71,14 +71,17 @@ test('editConfig adds an entry and keeps comments, trailing commas and other plu
   assert.deepEqual(editConfig(next, paths).changes, []);
 });
 
-test('editConfig creates the plugin list when there is none, and handles an empty list', t => {
+test('editConfig creates the plugins list when there is none, and handles an empty list', t => {
   const paths = installPaths({ home: fakeHome(t), env: ENV });
   const url = pathToFileURL(paths.pluginDir).href;
-  assert.deepEqual(plainValue(editConfig('{}', paths).text), { plugin: [url] });
-  assert.deepEqual(plainValue(editConfig('{ "a": 1 }', paths).text), { plugin: [url], a: 1 });
-  assert.deepEqual(plainValue(editConfig('{ "plugin": [] }', paths).text), { plugin: [url] });
-  assert.throws(() => editConfig('{ "plugin": "x" }', paths), /not a list/);
-  assert.throws(() => editConfig('{ "plugin": [', paths), /not valid JSON/);
+  assert.deepEqual(plainValue(editConfig('{}', paths).text), { plugins: [url] });
+  assert.deepEqual(plainValue(editConfig('{ "a": 1 }', paths).text), { plugins: [url], a: 1 });
+  assert.deepEqual(plainValue(editConfig('{ "plugins": [] }', paths).text), { plugins: [url] });
+  // Other plugins under the old "plugin" key are left where they are.
+  assert.deepEqual(plainValue(editConfig('{ "plugin": ["other"] }', paths).text), { plugins: [url], plugin: ['other'] });
+  assert.throws(() => editConfig('{ "plugins": "x" }', paths), /"plugins" setting .* not a list/);
+  assert.throws(() => editConfig('{ "plugin": "x" }', paths), /"plugin" setting .* not a list/);
+  assert.throws(() => editConfig('{ "plugins": [', paths), /not valid JSON/);
 });
 
 test('editConfig moves a session-link entry to OpenCrew, keeps its options, renames tools and drops duplicates', t => {
@@ -97,11 +100,46 @@ test('editConfig moves a session-link entry to OpenCrew, keeps its options, rena
 }`;
   const { text: next, changes } = editConfig(text, paths);
   const value = plainValue(next);
-  assert.deepEqual(value.plugin, ['a', [url, { hireDelegations: [{ caller: 'c', manager: 'm', projectID: 'p' }] }], 'b']);
+  // OpenCode 2 reads "plugins", with options in the object form.
+  assert.deepEqual(value.plugins, [{ package: url, options: { hireDelegations: [{ caller: 'c', manager: 'm', projectID: 'p' }] } }]);
+  assert.deepEqual(value.plugin, ['a', 'b']);
   assert.deepEqual(value.agent.build.tools, { opencrew_send: true, opencrew_hire: false });
   assert.deepEqual(value.instructions, ['Load the opencrew-manager skill.']);
-  assert.match(next, /\/\/ old/);
   assert.equal(changes.length, 3);
+  assert.match(changes[0], /from "plugin" to "plugins".*options kept/);
+  assert.equal(editConfig(next, paths).text, next);
+});
+
+test('editConfig moves an OpenCrew [spec, options] entry from "plugin" to "plugins" with its options', t => {
+  const paths = installPaths({ home: fakeHome(t), env: ENV });
+  const url = pathToFileURL(paths.pluginDir).href;
+  const text = `{\n  "plugin": [[${JSON.stringify(url)}, { "stallAfterMs": 120000 /* two minutes */ }]],\n  "model": "x/y"\n}\n`;
+  const { text: next, changes } = editConfig(text, paths);
+  assert.deepEqual(plainValue(next), { plugins: [{ package: url, options: { stallAfterMs: 120000 } }], plugin: [], model: 'x/y' });
+  assert.match(next, /\/\* two minutes \*\//);
+  assert.deepEqual(changes, ['moved the OpenCrew plugin entry from "plugin" to "plugins" (options kept)']);
+  // A plain string entry moves as a string.
+  assert.deepEqual(plainValue(editConfig(`{ "plugin": [${JSON.stringify(url)}] }`, paths).text), { plugins: [url], plugin: [] });
+});
+
+test('editConfig keeps an existing "plugins" object entry, updates its path and drops copies under "plugin"', t => {
+  const paths = installPaths({ home: fakeHome(t), env: ENV });
+  const url = pathToFileURL(paths.pluginDir).href;
+  const legacy = pathToFileURL(paths.legacyPluginDir).href;
+  const text = `{
+  "plugins": ["x", { "package": ${JSON.stringify(legacy)}, "options": { "panelActions": false } }, ${JSON.stringify(url)}],
+  "plugin": [[${JSON.stringify(url)}, { "stallAfterMs": 1 }], "y"]
+}`;
+  const { text: next, changes } = editConfig(text, paths);
+  const value = plainValue(next);
+  assert.deepEqual(value.plugins, ['x', { package: url, options: { panelActions: false } }]);
+  assert.deepEqual(value.plugin, ['y']);
+  assert.deepEqual(changes, [
+    'pointed the opencode-session-link plugin entry at OpenCrew (options kept)',
+    'removed 1 duplicate OpenCrew plugin entry',
+    'removed 1 older OpenCrew entry from the "plugin" list',
+  ]);
+  assert.equal(editConfig(next, paths).text, next);
 });
 
 test('editConfig with remove takes out every OpenCrew entry and nothing else', t => {
@@ -110,10 +148,16 @@ test('editConfig with remove takes out every OpenCrew entry and nothing else', t
   const legacy = pathToFileURL(paths.legacyPluginDir).href;
   const only = editConfig(`{ "plugin": [${JSON.stringify(url)}] }`, paths, { remove: true }).text;
   assert.deepEqual(plainValue(only).plugin, []);
-  for (const order of [['x', url, 'y', legacy], [url, legacy, 'x'], ['x', url, legacy], [url, 'x', legacy, 'y']]) {
-    const text = `{ "plugin": [${order.map(e => JSON.stringify(e)).join(', ')}] }`;
-    assert.deepEqual(plainValue(editConfig(text, paths, { remove: true }).text).plugin, order.filter(e => e !== url && e !== legacy), order.join());
+  for (const key of ['plugin', 'plugins']) {
+    for (const order of [['x', url, 'y', legacy], [url, legacy, 'x'], ['x', url, legacy], [url, 'x', legacy, 'y']]) {
+      const text = `{ "${key}": [${order.map(e => JSON.stringify(e)).join(', ')}] }`;
+      assert.deepEqual(plainValue(editConfig(text, paths, { remove: true }).text)[key], order.filter(e => e !== url && e !== legacy), order.join());
+    }
   }
+  const both = `{ "plugins": ["x", { "package": ${JSON.stringify(url)} }], "plugin": [[${JSON.stringify(legacy)}, {}], "y"] }`;
+  const removed = editConfig(both, paths, { remove: true });
+  assert.deepEqual(plainValue(removed.text), { plugins: ['x'], plugin: ['y'] });
+  assert.deepEqual(removed.changes, ['removed 2 OpenCrew plugin entries']);
 });
 
 test('parseJsonc rejects broken input with a readable message', () => {
@@ -212,7 +256,8 @@ test('an opencode-session-link install is upgraded: old plugin and skill backed 
   const text = read(jsonc);
   assert.match(text, /^\/\/ mine/);
   const value = plainValue(text);
-  assert.deepEqual(value.plugin, [[pathToFileURL(paths.pluginDir).href, { pollIntervalMs: 1000 }]]);
+  assert.deepEqual(value.plugins, [{ package: pathToFileURL(paths.pluginDir).href, options: { pollIntervalMs: 1000 } }]);
+  assert.deepEqual(value.plugin, []);
   assert.deepEqual(value.permission, { opencrew_broadcast: 'deny' });
   assert(!existsSync(join(paths.configRoot, 'opencode.json')), 'no second config is created');
 
@@ -255,7 +300,7 @@ test('uninstall removes the entry, plugin and skill but keeps the mailbox and ot
   const home = fakeHome(t, 'install-remove');
   const paths = installPaths({ home, env: ENV });
   mkdirSync(paths.configRoot, { recursive: true });
-  writeFileSync(join(paths.configRoot, 'opencode.json'), '{ "plugin": ["keep-me"] }\n');
+  writeFileSync(join(paths.configRoot, 'opencode.json'), '{ "plugins": ["keep-me"] }\n');
   run(home);
   const host = await startInstalled(t, home, 'install-remove-run');
   await host.stopAll();

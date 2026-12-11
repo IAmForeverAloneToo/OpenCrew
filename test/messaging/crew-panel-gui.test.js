@@ -292,6 +292,12 @@ test('assign, reassign, review, stop and fire each send the exact crewAct input'
     type(m.root, 'reason', 'epsilon is blocked on access');
     click(byAttr(m.root, 'data-crew-submit', 'handoff'));
     await settle();
+    // An empty task passes the stalled task on unchanged; only the reason is needed.
+    click(byAttr(card('ses_worker0005'), 'data-crew-act', 'handoff'));
+    assert.match(allText(card('ses_worker0005')), /Leave the task empty/);
+    type(m.root, 'reason', 'still blocked');
+    click(byAttr(m.root, 'data-crew-submit', 'handoff'));
+    await settle();
     click(byAttr(card('ses_worker0001'), 'data-crew-act', 'assign'));
     type(m.root, 'text', 'Then write tests');
     click(byAttr(m.root, 'data-crew-submit', 'assign'));
@@ -305,6 +311,7 @@ test('assign, reassign, review, stop and fire each send the exact crewAct input'
     assert.deepEqual(acts.map(strip), [
       { manager: MANAGER, action: 'review', assignmentID: 'asg_0004', attemptID: 'att_0004', decision: 'accepted' },
       { manager: MANAGER, action: 'handoff', worker: 'ses_worker0001', attemptID: 'att_0005', text: 'Finish the migration', reason: 'epsilon is blocked on access' },
+      { manager: MANAGER, action: 'handoff', worker: 'ses_worker0004', attemptID: 'att_0005', reason: 'still blocked' },
       { manager: MANAGER, action: 'assign', worker: 'ses_worker0001', text: 'Then write tests' },
       { manager: MANAGER, action: 'stop', worker: 'ses_worker0001' },
       { manager: MANAGER, action: 'fire', worker: 'ses_worker0005' },

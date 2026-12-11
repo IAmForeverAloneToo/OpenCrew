@@ -33,9 +33,11 @@ The installer:
    `%USERPROFILE%\.config\opencode\plugins\opencrew`).
 2. Copies the `opencrew-manager` skill to
    `~/.config/opencode/skills/opencrew-manager/SKILL.md`.
-3. Adds the plugin to the `plugin` list in `opencode.json` or `opencode.jsonc`,
-   or creates `opencode.json` if you have no config. Comments, other plugins
-   and other settings are kept as they are.
+3. Adds the plugin to the `plugins` list in `opencode.json` or
+   `opencode.jsonc`, or creates `opencode.json` if you have no config.
+   Comments, other plugins and other settings are kept as they are. An OpenCrew
+   or opencode-session-link entry under the older `plugin` key is moved to
+   `plugins`, with its options.
 4. Uses your mailbox where it is: `~/.local/share/opencode/opencrew`, or the
    older `session-link` folder if that is the one with `mailbox.db`. A fresh
    install creates the mailbox the first time OpenCode starts.
@@ -48,6 +50,22 @@ deleted. `install-record.json` in that folder lists what was moved.
 The installer stops if OpenCode is still running, because OpenCode loads
 plugins only when it starts and keeps the mailbox open. `--force` skips that
 check.
+
+## Plugin options
+
+The installer adds OpenCrew as a plain path. To set options, change that entry
+to the object form OpenCode 2 reads, keeping the path the installer wrote:
+
+```jsonc
+{
+  "plugins": [
+    { "package": "file:///home/you/.config/opencode/plugins/opencrew", "options": { "stallAfterMs": 300000 } }
+  ]
+}
+```
+
+Options in a `{ "package", "options" }` entry under the older `plugin` key are
+not read. Running the installer again keeps the options and the object form.
 
 ## Upgrading from opencode-session-link
 

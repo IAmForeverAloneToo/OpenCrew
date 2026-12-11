@@ -115,6 +115,33 @@ test('a stalled task shows as stalled and can be handed off from the panel', asy
   assert.equal(after.workers.find(w => w.sessionID === dead).task.phase, 'closed');
 });
 
+test('a hand-off without text passes on the whole task, and only the manager’s own', async (t) => {
+  const host = await panelHost(t, { stallAfterMs: 300 });
+  const dead = await hire(host, 'dead');
+  const backup = await hire(host, 'backup');
+  await host.settle();
+  host.session(dead).brain = null;
+  const brief = 'Write the migration.\n\nRequirements:\n- keep the old table until the copy is checked\n- report the row counts';
+  const assigned = await act(host, { action: 'assign', worker: dead, text: brief });
+  assert.equal(assigned.status, 'ok', assigned.message);
+  const attemptID = /\b(att_[A-Za-z0-9_-]+)/.exec(assigned.message)[1];
+  await host.until(async () => (await crew(host)).workers.some(w => w.task?.phase === 'stalled'), { timeout: 8000, what: 'the stall' });
+
+  // Another manager cannot borrow this attempt's text.
+  host.addSession('ses_otherManager', { title: 'other' });
+  const other = await host.panelCall('crewAct', { manager: 'ses_otherManager', requestID: rid(), action: 'handoff', worker: backup, attemptID, reason: 'mine now' });
+  assert.equal(other.status, 'error');
+  assert.match(other.message, /could not be read/);
+
+  const handed = await act(host, { action: 'handoff', worker: backup, attemptID, reason: 'dead went quiet' });
+  assert.equal(handed.status, 'ok', handed.message);
+  await host.settle();
+  const tasks = host.inbox(backup, 'task');
+  assert.equal(tasks.length, 1);
+  assert(tasks[0].text.includes(brief), 'the new worker got the whole brief, not the one-line summary');
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_attempts WHERE worker_session=?`, backup).n, 1);
+});
+
 test('stop and fire act only on the manager’s own workers', async (t) => {
   const host = await panelHost(t);
   const alpha = await hire(host, 'alpha');
