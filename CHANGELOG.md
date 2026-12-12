@@ -9,6 +9,13 @@ The first version to be published to npm.
 
 ### Changed
 
+- A manager reuses its workers: `opencrew_hire` is refused while one of its
+  workers on the same agent and model is free (its turn is over and it has
+  no unfinished work), and the reply names that worker. Before, a follow-up
+  question (the next part of the same investigation) hired a new set of
+  workers each time and left the old ones idle in the session list. Pass
+  `fresh: true` to hire anyway, for fresh eyes; panel hires skip the check;
+  `reuseIdleWorkers: false` turns it off.
 - Each session's OpenCrew tools are now settled at its first model call
   (`toolVisibility` `"auto"`): a worker gets the report and notes tools, a
   lead also the crew tools, and any other session every tool it may need to

@@ -25,6 +25,7 @@ import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
 import { authorizeHire, chooseWorkerAgent, readHireGrants, resolveHirePermissions } from './hire-policy.js';
 import { registerLoopGuard } from './loop-guard.js';
+import { findReusableWorkers, reuseRefusalText } from './worker-reuse.js';
 import {
   applySubCrewSchema, checkSubCrewHire, descendantsOf, leadMissionLines, readSubCrewOptions, readTeamSize,
   recheckTeamRoom, recordLead, retireSubCrew, teamOf,
@@ -1375,8 +1376,21 @@ async function setup(context, attachSupervision) {
 
   // ---- hire layer (workers: hire / roster / assign / fire / stop) ----
 
+  // reuseIdleWorkers: false turns off the reuse check in worker-reuse.js.
+  const reuseIdleWorkers = context.options?.reuseIdleWorkers !== false;
+  async function freeWorkersLike({ manager, agent, model, parentInfo }) {
+    try {
+      const readModel = makeWorkerModelView(modelScope);
+      const wanted = await readModel({ model, agent, location: parentInfo.location, directory: parentInfo.directory });
+      return await findReusableWorkers({ db, manager, agent, wanted, getSessionInfo, readModel });
+    } catch (e) {
+      log(`[${instanceTag}] reuse check skipped: ${e?.message ?? e}`);
+      return [];
+    }
+  }
+
   async function toolHire(input, call) {
-    const fields = requireInput(input, ['name', 'role', 'mission', 'agent', 'model', 'effort', 'variant', 'parent', 'directory', 'team_size', 'tier'], 'opencrew_hire');
+    const fields = requireInput(input, ['name', 'role', 'mission', 'agent', 'model', 'effort', 'variant', 'parent', 'directory', 'team_size', 'tier', 'fresh'], 'opencrew_hire');
     const caller = managerOf(call);
     const label = (key, max, fallback = '') => {
       const value = fields[key];
@@ -1389,6 +1403,7 @@ async function setup(context, attachSupervision) {
     const name = label('name', 100);
     const role = label('role', 500);
     const mission = boundedBody(fields.mission);
+    if (fields.fresh !== undefined && typeof fields.fresh !== 'boolean') return { content: 'Error: fresh must be true or false. No worker was hired.' };
     if (!name || !mission) return { content: "Error: 'name' and 'mission' (or 'task') are required (mission = first instructions, task = first tracked task). 'role' is the job description." };
     const parent = label('parent', 128, caller);
     const grants = readHireGrants(context.options);
@@ -1420,6 +1435,11 @@ async function setup(context, attachSupervision) {
         selection = parseWorkerModel(input);
       }
       model = await selectWorkerModel({ selection, target: { location: parentInfo.location, directory: parentInfo.directory, agent }, getScope: modelScope });
+      // Reuse before rehire: a free worker on this agent and model takes the work instead.
+      if (reuseIdleWorkers && fields.fresh !== true) {
+        const free = await freeWorkersLike({ manager: parent, agent, model, parentInfo });
+        if (free.length) return { content: reuseRefusalText(free, free[0].model) };
+      }
       ({ workerID, placement } = await createStandaloneWorker(session, {
         caller: mine, manager: parentInfo, directory: fields.directory, title: `worker: ${name}`, agent, model, verifiedPermissions,
         record(id, actual) {
@@ -1834,7 +1854,8 @@ async function setup(context, attachSupervision) {
           ...(routing?.config.enabled ? { tier: tierProperty({ brief: true }) } : {}),
           effort: { type: "string", description: "Variant such as high; 'default' for none" },
           parent: { type: "string", description: "Manager session ID (default: you)" },
-          directory: { type: "string", description: "Output folder inside your working directory; the worker still runs in your project" },
+          directory: { type: "string", description: "Output subfolder of your working directory" },
+          fresh: { type: "boolean", description: "Hire even if a free worker fits" },
           team_size: { type: "integer", description: "Let this worker lead its own crew of up to this many workers (big multi-part jobs only)" },
         },
         required: ["name"],

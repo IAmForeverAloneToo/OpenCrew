@@ -144,6 +144,7 @@ installer wrote and switch the entry to the object form:
 | `requestDeadlineMs` | `1800000` (30 min) | When a fan-out request still missing answers wakes its sender with what arrived. `0` is off. |
 | `reportBatchMs` | `30000` (30 s) | How long a report waits for others while its manager has work out, so one wake reads several. `0` is off. |
 | `keepWarmMs` | `3600000` (1 h) | How long a manager waiting on work is kept warm (a keep-alive request every 4 minutes) so its prompt cache doesn't expire. `0` is off. |
+| `reuseIdleWorkers` | `true` | A hire is refused while a free worker on the same model could take the task, so follow-up work goes to the workers you have. `false` is off. |
 | `retentionDays` | `30` | How long delivered mail and finished conversations are kept. Workers and assignments are always kept. `0` keeps everything. |
 | `panelActions` | `true` | `false` makes the panel read-only. |
 | `organization` | `true` | `false` turns off goals, the queue and budgets; `{ "budgets": false }` turns off one part. |

@@ -31,8 +31,11 @@ over its whole context, yours included.
 
 ## Core loop
 
-1. If you have `opencrew_workers`, call it once and reuse a worker whose
-   context helps.
+1. Reuse before you hire. If you have `opencrew_workers`, call it once. A
+   follow-up (the next part of the same case) goes to your idle workers
+   with `opencrew_assign`, the same text to each when you want several
+   views. Hire only for a model or role the crew lacks, or with
+   `fresh: true` when the user wants fresh eyes.
 2. `opencrew_hire` with `name`, `role`, a one-line `mission` (who it is, not
    the task), a `tier` (`light` for searches and checks, `standard` for
    fixes, `strong` for reviews, design and hard bugs) and `task`: the whole

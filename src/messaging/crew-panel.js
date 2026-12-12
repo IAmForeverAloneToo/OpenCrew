@@ -522,7 +522,8 @@ export function handoffText(db, attemptID, manager) {
 function actionInput(act) {
   switch (act.action) {
     case 'hire':
-      return ['hire', { name: act.name, ...(act.role ? { role: act.role } : {}), mission: act.text, ...(act.model ? { model: act.model } : {}), ...(act.tier ? { tier: act.tier } : {}) }];
+      // The person chose to hire, so the reuse check (worker-reuse.js) is skipped.
+      return ['hire', { name: act.name, ...(act.role ? { role: act.role } : {}), mission: act.text, fresh: true, ...(act.model ? { model: act.model } : {}), ...(act.tier ? { tier: act.tier } : {}) }];
     case 'assign':
       return ['assign', { worker: act.worker, text: act.text, ...(act.goalID ? { goal: act.goalID } : {}), ...(act.tier ? { tier: act.tier } : {}) }];
     case 'retry':

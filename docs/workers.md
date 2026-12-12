@@ -9,8 +9,20 @@ parent/child relationship.
 ## Hiring
 
 `opencrew_hire` takes a `name`, a `role`, a `mission` (the worker's first
-turn) and optionally `task`, `agent`, `model`, `effort`, `directory` and
-`team_size` (see [sub-crews](#sub-crews)).
+turn) and optionally `task`, `agent`, `model`, `effort`, `directory`,
+`fresh` and `team_size` (see [sub-crews](#sub-crews)).
+
+- **Reuse before rehire.** Workers keep their context, so the next part of
+  the same job goes to the workers you have. A hire is refused while one of
+  your workers on the same agent and model is free: its last turn is over,
+  it has no open, blocked or returned work and no mail waiting. Work that
+  waits for your review does not count. The reply names the free workers
+  and nothing is created. Assign the task to them, the same text to each
+  for several views. Hire with `fresh: true` when you want fresh eyes or a
+  clean context. Hires from the panel are the person's own choice and skip
+  the check, and the `reuseIdleWorkers: false` option turns it off. A
+  worker whose model cannot be read is never offered, so the check never
+  blocks a hire on a guess.
 
 - **Agent.** With no `agent`, the worker runs as OpenCode's built-in
   `general` agent. If a plugin removed `general` (oh-my-opencode-slim does),
