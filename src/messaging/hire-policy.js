@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from 'node:path';
-import { sessionDirectory, workerPermissionRules } from './worker-placement.js';
+import { restrictWorkerRules, sessionDirectory } from './worker-placement.js';
 
 const SESSION = /^ses_[\w-]{1,124}$/;
 
@@ -68,14 +68,17 @@ export async function resolveHirePermissions({ getScope, caller, callerAgent, ma
     if (!cache.has(cacheKey)) cache.set(cacheKey, readAgent({ getScope, directory, id }));
     return cache.get(cacheKey);
   };
-  const inherited = await Promise.all(subjects.map(load));
+  const inherited = [...new Set(await Promise.all(subjects.map(load)))];
   const selected = await load([managerDir, workerAgent]);
-  // Conditional asks must not override a selected worker agent's existing
-  // deny under OpenCode's last-match algorithm. When an inherited agent has
-  // no */* fallback, conservatively retain its implicit ask for unknown actions.
-  const fallback = inherited.some(agent => !agent.permissions.some(rule => rule?.action === '*' && rule?.resource === '*'))
-    ? { permissions: [{ action: '*', resource: '*', effect: 'ask' }] } : {};
-  return workerPermissionRules(fallback, ...inherited, caller, manager, selected);
+  // The worker runs as the selected agent, and the caller's and manager's
+  // agents and session rules may only narrow that, never widen it. Rules are
+  // added in an order that keeps each policy's own order: an agent that
+  // denies `*` and then allows a few tools still has those tools.
+  const sessions = sameSession(manager, caller) ? [caller] : [caller, manager];
+  return restrictWorkerRules(selected.permissions, [
+    ...inherited.map(agent => ({ rules: agent.permissions, agent: true })),
+    ...sessions.filter(info => info?.permissions !== undefined).map(info => ({ rules: info.permissions, agent: false })),
+  ]);
 }
 
 // Agents a hire falls back to, in order, when the caller names none. OpenCode's

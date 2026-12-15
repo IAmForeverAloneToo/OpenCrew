@@ -40,9 +40,14 @@ turn) and optionally `task`, `agent`, `model`, `effort`, `directory`,
   worker still runs in the manager's project. Relative paths, missing paths
   and links that lead outside the manager's directory are refused before
   anything is created.
-- **Permissions.** The selected agent's own permissions apply. Explicit `ask`
-  and `deny` rules of the caller and manager are carried over to the worker;
-  their `allow` rules are not. This is not a filesystem sandbox, and rules are
+- **Permissions.** The selected agent's own permissions apply. The caller's
+  and manager's agents and session rules can only narrow them: a tool call
+  is denied if any of them denies it and asks if any of them asks, but an
+  `allow` there never widens what the worker's agent allows. Each policy's
+  rule order is kept, so an agent that denies `*` and then allows a few tools
+  (like `opencrew-explorer` and `opencrew-reviewer`) keeps those tools. Where
+  two rule patterns overlap in a way one pattern cannot express, the worker
+  gets the stricter answer. This is not a filesystem sandbox, and rules are
   copied once at hire time, not kept in sync.
 - **Mission or assignment.** The mission is the worker's first turn and is
   untracked: no report, review or stall notice. Keep it to who the worker is

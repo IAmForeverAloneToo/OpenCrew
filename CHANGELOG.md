@@ -160,6 +160,13 @@ The first version to be published to npm.
 
 ### Fixed
 
+- A worker hired as `opencrew-explorer`, `opencrew-reviewer` or any other
+  agent that denies `*` and then allows a few tools now keeps those tools.
+  The hire copied the agent's `*` deny into the worker session without the
+  allows that follow it, and there it came last and won, so the worker had
+  no tools at all and wrote its tool calls as plain text. Inherited rules
+  from the caller and manager are now merged in order, and can still only
+  narrow what the worker's agent allows.
 - Firing a worker reads its spend, and its crew's, one last time. Budgets read
   only active workers, so spend after the last budget check (up to
   `budgetCheckMs`, a minute by default) was never counted for a fired worker
