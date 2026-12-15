@@ -108,10 +108,133 @@ function tierSelection(model, effort) {
   return parseWorkerModel(effort === undefined ? { model } : { model: model.split('#')[0], effort });
 }
 
+// Edit distance, for "did you mean" on a mistyped model name.
+function distance(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+// What is wrong with one routing entry against the model catalogue, or null.
+// catalogue: [{ providerID, id, variants?: [{ id }] }].
+export function routingModelProblem(tier, model, catalogue) {
+  const { ref, variant } = parseWorkerModel({ model });
+  const name = model.split('#')[0];
+  const matches = catalogue.filter(entry => entry?.id === ref.id && (ref.providerID === undefined || entry.providerID === ref.providerID));
+  if (!matches.length) {
+    const names = catalogue.filter(entry => typeof entry?.providerID === 'string' && typeof entry?.id === 'string')
+      .map(entry => `${entry.providerID}/${entry.id}`);
+    const sameId = names.filter(full => full.endsWith(`/${ref.id}`));
+    let near = sameId[0] ?? null;
+    if (!near) {
+      let best = Infinity;
+      for (const full of names) {
+        const d = distance(name.toLowerCase(), full.toLowerCase());
+        if (d < best) { best = d; near = full; }
+      }
+      if (best > Math.max(2, Math.floor(name.length / 5))) near = null;
+    }
+    return `routing.${tier} is "${model}", which is not one of OpenCode's models${near ? `; did you mean ${near}?` : '.'}`;
+  }
+  if (matches.length > 1) return `routing.${tier} is "${model}", which several providers have; write it as providerID/modelID.`;
+  if (variant !== undefined && variant !== 'default') {
+    const variants = (matches[0].variants ?? []).map(item => item?.id).filter(Boolean);
+    if (!variants.includes(variant)) {
+      return `routing.${tier} asks for effort "${variant}", which ${matches[0].providerID}/${matches[0].id} does not have (it has: ${['default', ...variants].join(', ')}).`;
+    }
+  }
+  return null;
+}
+
 export function createModelRouting({ db, options, getScope, getSessionInfo, changeModel, pressure, log = () => {} }) {
   const config = readRoutingOptions(options);
   applyRoutingSchema(db);
   for (const warning of config.warnings) log(`routing: ${warning}`);
+
+  // Tiers whose routing model OpenCode does not have, from checkModels:
+  // tier -> one sentence. Hires and tasks on such a tier are refused with
+  // the sentence, instead of failing later in the hire with a bare error.
+  const problems = new Map();
+
+  // Checks the routing option's models against the model catalogue once
+  // OpenCrew starts, so a typo shows at once (log, panel, roster) and not
+  // when a hire fails in the middle of a job. listModels returns the
+  // catalogue ({ data: [...] } or a list). OpenCode loads providers after
+  // plugins start, so a name whose provider has no models yet is checked
+  // again later; only the last try (final) reports it. Returns
+  // { problems, pending } (tiers still waiting), or null when the catalogue
+  // could not be read. Nothing is refused until a problem is certain.
+  async function checkModels(listModels, { final = true } = {}) {
+    const named = TIERS.filter(tier => config.tiers[tier]);
+    if (!config.enabled || !named.length) return { problems: [], pending: [] };
+    let catalogue;
+    try {
+      const reply = await listModels();
+      catalogue = Array.isArray(reply) ? reply : Array.isArray(reply?.data) ? reply.data : null;
+    } catch (e) {
+      log(`routing: could not read OpenCode's models to check the routing option: ${e?.message ?? e}`);
+      return null;
+    }
+    if (!catalogue) return null;
+    const providers = new Set(catalogue.map(entry => entry?.providerID));
+    const pending = [];
+    for (const tier of named) {
+      const model = config.tiers[tier];
+      const problem = routingModelProblem(tier, model, catalogue);
+      const provider = parseWorkerModel({ model }).ref.providerID;
+      if (problem && !final && (provider === undefined || !providers.has(provider))) {
+        pending.push(tier);
+        continue;
+      }
+      if (problems.get(tier) === (problem ?? undefined)) continue;
+      if (!problem) {
+        problems.delete(tier);
+        continue;
+      }
+      problems.set(tier, problem);
+      log(`routing: ${problem} Hires and tasks on the ${tier} tier are refused until the plugin option is fixed and OpenCode restarted.`);
+    }
+    return { problems: [...problems.values()], pending };
+  }
+
+  // Runs checkModels at start and again while names wait for their
+  // provider. onChange runs when the problems change. Returns a stop function.
+  function watchModels(listModels, { onChange = () => {}, delays = [2_000, 5_000, 15_000, 30_000, 60_000] } = {}) {
+    let timer = null;
+    let stopped = false;
+    let last = '[]';
+    const run = async attempt => {
+      timer = null;
+      if (stopped) return;
+      const result = await checkModels(listModels, { final: attempt >= delays.length });
+      if (stopped || !result) return;
+      const now = JSON.stringify(result.problems);
+      if (now !== last) {
+        last = now;
+        try { onChange(result.problems); } catch { /* the panel refresh is best effort */ }
+      }
+      if (result.pending.length && attempt < delays.length) {
+        timer = setTimeout(() => { void run(attempt + 1); }, delays[attempt]);
+        timer.unref?.();
+      }
+    };
+    void run(0);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+  }
+
+  function requireUsableTier(tier) {
+    const problem = problems.get(tier);
+    if (problem) {
+      throw new ManagerControlError(`the ${tier} tier cannot be used: ${problem} Ask the user to fix the routing option in opencode.json and restart OpenCode. Until then use another tier, or name a model.`);
+    }
+  }
 
   // { fraction, whose } for the budget nearest its limit, or null.
   function pressureOf(manager, worker) {
@@ -127,6 +250,7 @@ export function createModelRouting({ db, options, getScope, getSessionInfo, chan
   // The model a tier runs on in a project: the routing option, else the model
   // line of the tier's role agent, else null (the default model).
   async function tierModel(tier, directory) {
+    requireUsableTier(tier);
     if (config.tiers[tier]) return config.tiers[tier];
     try {
       const scope = await getScope(directory);
@@ -283,8 +407,11 @@ export function createModelRouting({ db, options, getScope, getSessionInfo, chan
         workers[row.session_id] = { tier: row.tier, asked: row.asked, stepped: row.tier !== row.asked };
       }
     }
-    return { enabled: config.enabled, tiers: { ...config.tiers }, workers };
+    // A tier whose model OpenCode lacks says so where the panel shows tiers.
+    const tiers = Object.fromEntries(TIERS.map(tier => [tier, problems.has(tier) ? `${config.tiers[tier]} (not one of OpenCode's models: fix the routing option)` : config.tiers[tier]]));
+    return { enabled: config.enabled, tiers, workers, ...(problems.size ? { problems: Object.fromEntries(problems) } : {}) };
   }
 
-  return Object.freeze({ config, planHire, record, forget, readTier, routeWorker, wrapAssign, budgetSteps, overview });
+  return Object.freeze({ config, planHire, record, forget, readTier, routeWorker, wrapAssign, budgetSteps, overview, checkModels, watchModels,
+    problems: () => [...problems.values()] });
 }

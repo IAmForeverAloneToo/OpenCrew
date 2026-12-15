@@ -117,6 +117,15 @@ job. Set the models once in the [plugin options](install.md#plugin-options):
 Put your own `providerID/modelID` values in place of these; `opencode models`
 lists them. A `#variant` sets the effort.
 
+OpenCrew checks these names against OpenCode's models when it starts. A name
+OpenCode does not have, or an effort the model lacks, is written to the
+OpenCrew log, shown next to the tier in the panel's hire and assign forms, and
+listed by `opencrew_workers`, with the closest real name when there is one
+(`routing.light is "acme/cheep", which is not one of OpenCode's models; did
+you mean acme/cheap?`). Hires and tasks on that tier are refused with the same
+sentence until you fix the option and restart OpenCode; the other tiers and
+hires that name a model keep working.
+
 - At hire: `tier: "light"` (or `standard`, `strong`). `effort` still works and
   replaces the tier's own effort. `model` and `tier` together are refused.
 - Per task: `opencrew_assign` with `tier` moves the worker to that tier

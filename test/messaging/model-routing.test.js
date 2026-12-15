@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ATTEMPT, createHost, recordingManager } from './e2e-host.js';
-import { readRoutingOptions, stepDown } from '../../src/messaging/model-routing.js';
+import { readRoutingOptions, routingModelProblem, stepDown } from '../../src/messaging/model-routing.js';
 import { readActInput } from '../../src/messaging/crew-panel.js';
 
 const MANAGER = 'ses_manager';
@@ -189,4 +189,75 @@ test('the panel shows tiers and hires or assigns by tier', async t => {
   assert.deepEqual(view.routing.workers[id], { tier: 'strong', asked: 'strong', stepped: false });
   assert.throws(() => readActInput({ manager: MANAGER, action: 'hire', requestID: 'req_routing_x', name: 'n', text: 't', model: 'acme/mid', tier: 'light' }), /not both/);
   assert.throws(() => readActInput({ manager: MANAGER, action: 'assign', requestID: 'req_routing_y', worker: id, text: 't', tier: 'huge' }), /light, standard or strong/);
+});
+
+test('routing models are checked against the catalogue: typos, providers and efforts', () => {
+  const catalogue = [CHEAP, MID, BIG, { providerID: 'other', id: 'mid' }];
+  assert.equal(routingModelProblem('light', 'acme/cheap', catalogue), null);
+  assert.equal(routingModelProblem('strong', 'acme/big#high', catalogue), null);
+  assert.equal(routingModelProblem('strong', 'acme/big#default', catalogue), null);
+  assert.equal(routingModelProblem('light', 'cheap', catalogue), null, 'a bare ID that one provider has');
+  assert.equal(routingModelProblem('light', 'acme/cheep', catalogue),
+    'routing.light is "acme/cheep", which is not one of OpenCode\'s models; did you mean acme/cheap?');
+  assert.match(routingModelProblem('light', 'acmee/cheap', catalogue), /did you mean acme\/cheap\?$/);
+  assert.match(routingModelProblem('light', 'zeta/cheap', catalogue), /did you mean acme\/cheap\?$/, 'the same model at another provider');
+  assert.match(routingModelProblem('light', 'acme/something-else', catalogue), /not one of OpenCode's models\.$/);
+  assert.match(routingModelProblem('standard', 'mid', catalogue), /several providers have; write it as providerID\/modelID/);
+  assert.equal(routingModelProblem('strong', 'acme/big#ultra', catalogue),
+    'routing.strong asks for effort "ultra", which acme/big does not have (it has: default, high, low).');
+});
+
+test('a mistyped routing model is reported at startup and its tier is refused with the reason', async t => {
+  const host = await setup(t, { panel: true, options: { routing: { ...ROUTING, light: 'acme/cheep' } } });
+  const roster = () => call(host, 'opencrew_workers', {});
+  await host.until(async () => /Routing problem/.test(await roster()), { what: 'the startup model check' });
+  assert.match(await roster(), /Routing problem: routing\.light is "acme\/cheep", which is not one of OpenCode's models; did you mean acme\/cheap\?/);
+  const refused = await call(host, 'opencrew_hire', { name: 'scout', mission: 'You are scout.', tier: 'light' });
+  assert.match(refused, /the light tier cannot be used: routing\.light is "acme\/cheep".*did you mean acme\/cheap\?.*fix the routing option in opencode\.json/);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM workers`).n, 0, 'nothing was hired');
+  // Other tiers work, and a task on the broken tier is refused before it is sent.
+  const { id } = await hire(host, 'reviewer', { tier: 'strong' });
+  assert.equal(modelOf(host, id).id, 'big');
+  assert.match(await call(host, 'opencrew_assign', { worker: id, text: 'Quick check.', tier: 'light' }), /light tier cannot be used.*No assignment was created/);
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignments`).n, 0);
+  // The panel's tier list says so.
+  const view = await host.panelCall('crewOverview', { manager: MANAGER });
+  assert.equal(view.routing.tiers.light, 'acme/cheep (not one of OpenCode\'s models: fix the routing option)');
+  assert.equal(view.routing.tiers.strong, 'acme/big#high');
+  assert.match(view.routing.problems.light, /did you mean acme\/cheap/);
+});
+
+test('correct routing models report no problem', async t => {
+  const host = await setup(t, { panel: true, options: { routing: ROUTING } });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.doesNotMatch(await call(host, 'opencrew_workers', {}), /Routing problem/);
+  const view = await host.panelCall('crewOverview', { manager: MANAGER });
+  assert.equal(view.routing.problems, undefined);
+});
+
+test('a routing model whose provider has not loaded yet is checked again, and only the last try reports it', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { createModelRouting } = await import('../../src/messaging/model-routing.js');
+  const db = new DatabaseSync(':memory:');
+  const routing = createModelRouting({ db, options: { routing: { light: 'acme/cheap', strong: 'late/model' } } });
+  // OpenCode lists its built-in provider first and the configured ones a
+  // moment later.
+  let catalogue = [{ providerID: 'builtin', id: 'free' }];
+  const list = async () => ({ data: catalogue });
+  assert.deepEqual(await routing.checkModels(list, { final: false }), { problems: [], pending: ['light', 'strong'] });
+  catalogue = [CHEAP, { providerID: 'late', id: 'model' }];
+  assert.deepEqual(await routing.checkModels(list, { final: false }), { problems: [], pending: [] });
+  catalogue = [CHEAP];
+  const last = await routing.checkModels(list, { final: true });
+  assert.equal(last.problems.length, 1);
+  assert.match(last.problems[0], /routing\.strong is "late\/model"/);
+  // watchModels retries while names wait, then reports once.
+  const changes = [];
+  const watched = createModelRouting({ db, options: { routing: { light: 'acme/cheap', strong: 'nowhere/model' } } });
+  const stop = watched.watchModels(async () => ({ data: [CHEAP] }), { delays: [5, 5], onChange: problems => changes.push(problems) });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  stop();
+  assert.equal(changes.length, 1, JSON.stringify(changes));
+  assert.match(changes[0][0], /routing\.strong is "nowhere\/model"/);
+  db.close();
 });

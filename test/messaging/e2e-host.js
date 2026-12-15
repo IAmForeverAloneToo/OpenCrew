@@ -89,6 +89,10 @@ class SimHost {
     this.defaultModel = null;
     this.modelSwitches = [];     // [{ sessionID, model }] from session.switchModel
     this.turnEvents = false;     // also emit session.execution.succeeded after each turn
+    // Emit a turn's events as OpenCode 2.5 does: session.inbox.delivered for
+    // each message it takes in, then step started/ended around the model
+    // step, then the execution's outcome.
+    this.stepEvents = false;
   }
 
   // The tool definitions a model step of this session would be sent, after
@@ -288,6 +292,11 @@ class SimHost {
         s.turns += 1;
         const turn = s.turns;
         let modelError = null;
+        const id = s.info.id;
+        if (this.stepEvents) {
+          for (const message of batch) this.emitHostEvent({ type: 'session.inbox.delivered', data: { sessionID: id, inboxID: message.id } });
+          this.emitHostEvent({ type: 'session.step.started', data: { sessionID: id } });
+        }
         try {
           await s.brain(this.brainContext(s, turn), batch);
         } catch (error) {
@@ -299,8 +308,9 @@ class SimHost {
         // Idle strictly after busy so sessionState() reads idle.
         s.info.time.idle = Math.max(Date.now(), s.info.time.busy + 1);
         s.info.outcome = modelError ? 'failed' : 'succeeded';
+        if (this.stepEvents) this.emitHostEvent({ type: modelError ? 'session.step.failed' : 'session.step.ended', data: { sessionID: id } });
         if (modelError) this.emitHostEvent({ type: 'session.execution.failed', data: { sessionID: s.info.id, error: modelError } });
-        else if (this.turnEvents) this.emitHostEvent({ type: 'session.execution.succeeded', data: { sessionID: s.info.id } });
+        else if (this.turnEvents || this.stepEvents) this.emitHostEvent({ type: 'session.execution.succeeded', data: { sessionID: s.info.id } });
       }
     } finally {
       s.running = false;

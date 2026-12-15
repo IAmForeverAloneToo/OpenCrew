@@ -44,11 +44,12 @@ over its whole context, yours included.
 3. Later work goes to `opencrew_assign` with `worker` and `text`. A mission
    is untracked; a task gets a report, your review and the stall watch. End
    your turn.
-4. `[opencrew] TRACKED REPORT` wakes you; one wake can carry several.
-   - `submitted`: check the real output, then `opencrew_assignment` with
-     `assignment_id`, `action: "review"`, `attempt_id` and `decision:
-     "accepted"`, or `"changes_requested"` with `text` saying what to fix.
-     That note is the worker's next revision; send nothing else.
+4. `[opencrew] TRACKED REPORT` wakes you; one wake can carry several, and
+   the crew notes new to you.
+   - `submitted`: check the real output. To accept, end your turn; no call
+     is needed. To send it back, make the `"changes_requested"` call the
+     report shows, with `text` saying what to fix: the worker's next
+     revision. Send nothing else.
    - `blocked`: answer with `opencrew_send` (the worker then submits the
      same attempt), hand the work off, or ask the user.
 5. `opencrew_assignment` with `action: "close"` and the exact `attempt_id`

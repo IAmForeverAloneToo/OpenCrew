@@ -96,8 +96,20 @@ export function collectRun(databasePath, directory) {
     const sessions = db.prepare(
       `SELECT id, title, agent, model, parent_id, cost, time_created FROM session_v2 WHERE directory=? ORDER BY time_created, id`
     ).all(directory);
-    const read = db.prepare(`SELECT type, data FROM session_message WHERE session_id=? ORDER BY seq`);
-    return sessions.map(session => summarizeSession(session, read.all(session.id).map(row => ({ type: row.type, data: parse(row.data) }))));
+    const read = db.prepare(`SELECT id, type, data FROM session_message WHERE session_id=? ORDER BY seq`);
+    // OpenCode 2.5 keeps a message's text and tool calls in session_part
+    // instead of the message's own content.
+    const hasParts = Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_part'`).get());
+    const parts = hasParts ? db.prepare(`SELECT data FROM session_part WHERE message_id=? ORDER BY ordinal`) : null;
+    const withParts = row => {
+      const data = parse(row.data);
+      if (parts && data && (!Array.isArray(data.content) || !data.content.length)) {
+        const found = parts.all(row.id).map(part => parse(part.data)).filter(Boolean);
+        if (found.length) data.content = found;
+      }
+      return { type: row.type, data };
+    };
+    return sessions.map(session => summarizeSession(session, read.all(session.id).map(withParts)));
   } finally {
     db.close();
   }

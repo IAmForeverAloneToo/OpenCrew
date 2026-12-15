@@ -366,6 +366,18 @@ export function createCrewNotes({ db, options = {}, log = () => {} }) {
       lines.push('Evidence: action "read" with note_id.');
       return lines.join('\n');
     }
+    const { shown, more, readTo } = freshNotes(caller, board);
+    markRead(caller, board, readTo);
+    if (!shown.length) return `No new crew notes since your last digest (${active} active). Pass all: true to see the whole board.`;
+    const lines = [`Crew notes: ${shown.length} new (${active} active).`, ...byKind(shown)];
+    if (more) lines.push('More new notes are waiting: call digest again.');
+    lines.push('Evidence: action "read" with note_id.');
+    return lines.join('\n');
+  }
+
+  // The notes a digest would show this reader now, and where its place moves
+  // to once it has them. Does not move it.
+  function freshNotes(caller, board) {
     const last = Number(db.prepare('SELECT last_seq FROM crew_note_reads WHERE reader=? AND board=?').get(caller, board)?.last_seq ?? 0);
     // Your own notes are not news to you; the person's panel notes are.
     const fresh = db.prepare(`SELECT * FROM crew_notes WHERE board=? AND status='active' AND seq>? AND NOT (author_session=? AND via='tool') ORDER BY seq LIMIT ?`)
@@ -380,12 +392,24 @@ export function createCrewNotes({ db, options = {}, log = () => {} }) {
     }
     const top = Number(db.prepare('SELECT COALESCE(MAX(seq),0) m FROM crew_notes WHERE board=?').get(board).m);
     const more = shown.length < fresh.length;
-    markRead(caller, board, more ? shown.at(-1).seq : top);
-    if (!shown.length) return `No new crew notes since your last digest (${active} active). Pass all: true to see the whole board.`;
-    const lines = [`Crew notes: ${shown.length} new (${active} active).`, ...byKind(shown)];
-    if (more) lines.push('More new notes are waiting: call digest again.');
-    lines.push('Evidence: action "read" with note_id.');
-    return lines.join('\n');
+    return { shown, more, readTo: more ? shown.at(-1).seq : top };
+  }
+
+  // The new notes, for a report wake to carry, so a manager woken by a
+  // report reads them without a digest call. null when there are none.
+  // delivered() moves the reader's place once the wake was admitted.
+  function wakeDigest(reader) {
+    let board;
+    try { board = boardOf(reader); } catch { return null; }
+    if (!board) return null;
+    const { shown, more, readTo } = freshNotes(reader, board);
+    if (!shown.length) return null;
+    const lines = [
+      `[opencrew] CREW NOTES new to you: ${shown.length} (${activeCount(board)} active). They count as read.`,
+      ...byKind(shown),
+      more ? 'More new notes are waiting: opencrew_notes action "digest".' : 'Evidence: opencrew_notes action "read" with note_id.',
+    ];
+    return { text: lines.join('\n'), delivered: () => markRead(reader, board, readTo) };
   }
 
   function markRead(reader, board, seq) {
@@ -550,5 +574,5 @@ export function createCrewNotes({ db, options = {}, log = () => {} }) {
   }] : [];
 
   if (config.enabled) log('crew notes ready');
-  return Object.freeze({ config, tools, boardOf, panelPage, summary, exportMarkdown, execute: notesTool });
+  return Object.freeze({ config, tools, boardOf, panelPage, summary, exportMarkdown, wakeDigest, execute: notesTool });
 }

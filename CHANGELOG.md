@@ -9,6 +9,21 @@ The first version to be published to npm.
 
 ### Changed
 
+- A manager accepts a submitted report by ending its turn. It used to take two
+  model steps per report (the review call, then another step to end the
+  turn); now the usual case takes one. Sending work back is unchanged: the
+  report shows the exact `changes_requested` call. OpenCrew records the accept
+  only when the manager's model read the report and its turn then ended
+  normally; a failed or interrupted turn accepts nothing and the review
+  reminder still applies. Option `acceptOnTurnEnd: false` keeps the explicit
+  review.
+- A report wake carries the crew notes that are new to the manager, so it no
+  longer calls `opencrew_notes` to read them.
+- The `routing` option's models are checked against OpenCode's models when
+  OpenCrew starts. A mistyped name shows in the log, next to the tier in the
+  panel's forms and in `opencrew_workers`, with the closest real name, and
+  hires on that tier are refused with that reason instead of failing in the
+  middle of a job.
 - The panel's status marks move when something is happening: a working
   worker's mark turns like OpenCode's own busy mark, one waiting to start or
   with the manager pulses softly, and one that needs you sends out an amber

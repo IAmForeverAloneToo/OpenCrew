@@ -17,8 +17,10 @@ than copied, and wrong ones are retracted rather than lost.
   a sub-crew and its own workers post to the board of the manager at the top,
   so one job has one board however the crew is organized.
 - **Nobody is woken.** Posting, reading, correcting and retracting a note
-  never sends mail or starts a model turn. The manager reads the board when it
-  chooses, usually when a report says notes were posted.
+  never sends mail or starts a model turn. When a report wakes the manager,
+  the notes that are new to it ride in the same message, grouped like a
+  digest, so it reads them without a separate call. It can read the board any
+  other time with a digest.
 - **The manager asks for it.** A worker sees `opencrew_notes` once a task or
   message to it names the tool, or the board already has a note. A crew that
   never uses notes carries no extra tool on its model calls. The manager skill

@@ -19,6 +19,7 @@ import { createOrganization } from "./organization.js";
 import { createModelRouting, tierProperty } from "./model-routing.js";
 import { createCrewNotes } from "./crew-notes.js";
 import { createWorkerFailures } from "./worker-failures.js";
+import { TURN_EVENTS, createTurnEndAccept, readAcceptOnTurnEnd } from "./turn-end-accept.js";
 import { createKeepWarm } from "./keep-warm.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
@@ -509,10 +510,21 @@ async function setup(context, attachSupervision) {
     // the manager reads them in one wake (reportBatchMs).
     const batched = row.kind === "assignment_report" ? claimWaitingReports(row) : [];
     const title = info?.title ?? row.to_title;
-    const env = mission
+    let env = mission
       ? `${envelopeFor({ ...mission, to_title: title })}\n\n${envelopeFor({ ...row, to_title: title })}`
       : [row, ...batched].map(mail => envelopeFor({ ...mail, to_title: title })).join("\n\n");
+    // A report wake carries the crew notes that are new to its manager, so it
+    // need not call opencrew_notes to read them, and it is the wake that a
+    // turn-end accept follows.
+    let notes = null;
+    if (row.kind === "assignment_report") {
+      try { notes = crewNotes?.wakeDigest(row.to_session) ?? null; } catch (e) { log(`[${instanceTag}] notes for a report wake failed: ${e?.message ?? e}`); }
+      if (notes) env = `${env}\n\n${notes.text}`;
+    }
     const synthetic = makeSyntheticDelivery(row, env);
+    if (row.kind === "assignment_report" && turnEnd) {
+      try { turnEnd.recordWake(synthetic.id, row.to_session, [row, ...batched].map(mail => mail.id)); } catch (e) { log(`[${instanceTag}] report wake was not recorded: ${e?.message ?? e}`); }
+    }
     try {
       // The supervision fixture exercises actual inbox admission without
       // permitting provider execution in a stage-only package.
@@ -529,6 +541,7 @@ async function setup(context, attachSupervision) {
     }
     if (mission) recordAdmission(mission.id);
     for (const mail of batched) recordAdmission(mail.id);
+    try { notes?.delivered(); } catch (e) { log(`[${instanceTag}] notes read mark failed: ${e?.message ?? e}`); }
     return true;
   }
 
@@ -645,7 +658,7 @@ async function setup(context, attachSupervision) {
   let assignments, requests, crewRuns, runMode, supervisor;
   try {
     runMode = makeRunMode(db, { initialize: true });
-    assignments = createAssignmentTools({ ...coordinationDeps, runMode });
+    assignments = createAssignmentTools({ ...coordinationDeps, runMode, acceptOnTurnEnd: readAcceptOnTurnEnd(context.options) });
     requests = createRequestTools(coordinationDeps);
     crewRuns = makeCrewRuns({ db, assignmentAdapter: assignments.runAdapter, runMode, initialize: true,
       supervision: Boolean(attachSupervision) });
@@ -665,6 +678,17 @@ async function setup(context, attachSupervision) {
       log: (line) => log(`[${instanceTag}] ${line}`) });
   } catch (e) {
     log(`[${instanceTag}] worker failure notices were not started: ${e?.message ?? e}`);
+  }
+
+  // A manager that ends its turn after reading a submitted report accepts it
+  // (turn-end-accept.js). Plugin option acceptOnTurnEnd: false turns it off.
+  let turnEnd = null;
+  if (readAcceptOnTurnEnd(context.options)) {
+    try {
+      turnEnd = createTurnEndAccept({ db, assignments, log: (line) => log(`[${instanceTag}] ${line}`) });
+    } catch (e) {
+      log(`[${instanceTag}] accept at turn end was not started: ${e?.message ?? e}`);
+    }
   }
 
   // Sub-crews: a worker hired with team_size may lead its own small crew.
@@ -1581,7 +1605,9 @@ async function setup(context, attachSupervision) {
       const leads = team ? ` | leads ${team.workers}${team.teamSize ? ` of up to ${team.teamSize}` : ''} worker(s)` : "";
       lines.push(`${oneLine(w.name, 100)} | state: ${state} | ledger: ${w.status} | role: ${oneLine(w.role, 500)} | manager: ${mgr} | project: ${project} | model: ${model} | hired ${relTime(w.hired_at)}${lastTask}${cost}${leads} | ${w.session_id}`);
     }
-    const notes = result.notes.length ? `\n\n${result.notes.join("\n")}` : "";
+    const routingProblems = (routing?.problems() ?? []).map((problem) => `Routing problem: ${problem} Ask the user to fix it; until then use another tier or name a model.`);
+    const allNotes = [...result.notes, ...routingProblems];
+    const notes = allNotes.length ? `\n\n${allNotes.join("\n")}` : "";
     if (lines.length === 0) {
       if (result.nextCursor) {
         return { content: `No workers matched on this page. More ledger rows may match; pass the cursor below.${notes}\nNext cursor: ${result.nextCursor}` };
@@ -1592,7 +1618,7 @@ async function setup(context, attachSupervision) {
       `Workers (name | state | ledger | role | manager | project | model | timing | cost | session id):\n${lines.join("\n")}`,
       `Roster scope: ${result.scope}.`,
     ];
-    if (result.notes.length) parts.push(result.notes.join("\n"));
+    if (allNotes.length) parts.push(allNotes.join("\n"));
     if (result.nextCursor) parts.push(`More workers: Next cursor: ${result.nextCursor}`);
     return { content: parts.join("\n\n") };
   }
@@ -2069,6 +2095,40 @@ async function setup(context, attachSupervision) {
   }
   watchWorkerFailures();
 
+  // Turn ends of managers, for the accept at turn end.
+  const turnEvents = new AbortController();
+  function watchTurnEnds() {
+    if (!turnEnd || typeof context.event?.subscribe !== "function") return;
+    void (async () => {
+      try {
+        const stream = context.event.subscribe({ types: [...TURN_EVENTS], signal: turnEvents.signal });
+        for await (const event of stream) {
+          if (turnEvents.signal.aborted) break;
+          if (!TURN_EVENTS.includes(event?.type)) continue;
+          try {
+            if (turnEnd.onEvent(event).length) panelNotify?.("mailbox");
+          } catch (e) {
+            log(`[${instanceTag}] accept at turn end failed: ${e?.message ?? e}`);
+          }
+        }
+      } catch (e) {
+        if (!turnEvents.signal.aborted) log(`[${instanceTag}] turn end watch stopped: ${e?.message ?? e}`);
+      }
+    })();
+  }
+  watchTurnEnds();
+
+  // A mistyped routing model shows now (log, panel tier list, opencrew_workers)
+  // instead of failing a hire in the middle of a job.
+  let stopModelCheck = null;
+  if (routing && typeof context.model?.list === "function") {
+    try {
+      stopModelCheck = routing.watchModels(() => context.model.list(), { onChange: () => panelNotify?.("routing") });
+    } catch (e) {
+      log(`[${instanceTag}] routing model check failed: ${e?.message ?? e}`);
+    }
+  }
+
   // The manager is not woken by a panel action. A keyed instruction entry
   // tells it at its next step what the person did, so it does not redo or
   // undo the work. Best effort: older hosts have no instruction entries.
@@ -2125,6 +2185,8 @@ async function setup(context, attachSupervision) {
     panelNotify = null;
     try { panelEvents.abort(); } catch {}
     try { failureEvents.abort(); } catch {}
+    try { turnEvents.abort(); } catch {}
+    try { stopModelCheck?.(); } catch {}
     unregisterModelScope();
     try { await disposeLoopGuard(); } catch {}
     try { await supervisor?.dispose(); } catch {}

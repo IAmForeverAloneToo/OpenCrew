@@ -34,6 +34,7 @@ const HANDOFF_SOURCE = 'handoff';
 // A revision sent by a changes_requested review is keyed by that review.
 const REVIEW_SOURCE = 'review';
 const RUN_KEY_PREFIX = 'run_';
+export const TURN_END_ACCEPT_TEXT = 'Accepted when the manager ended its turn without asking for changes.';
 const RUN_SUBMISSION_STATUSES = ['submitted', 'accepted', 'reviewed'];
 const RUN_CHECK_KEYS = ['manager', 'workers'];
 const RUN_SUBMIT_KEYS = ['manager', 'worker', 'key', 'text'];
@@ -430,7 +431,7 @@ const STALL_REASONS = Object.freeze({
   'model-error': 'The worker\'s model call failed, so its turn stopped and it cannot continue on its own. Switch its model with opencrew_set_model (tier or model) before a retry, or hand the work off',
 });
 
-function outboxMailText(kind, assignment, attempt, workerName, managerSession, report = null) {
+function outboxMailText(kind, assignment, attempt, workerName, managerSession, report = null, turnEnd = false) {
   if (kind === 'nudge') {
     const id = attempt.id;
     return [
@@ -491,14 +492,27 @@ function outboxMailText(kind, assignment, attempt, workerName, managerSession, r
     '',
     cleanPeerText(report.text) || '(no report text)',
     '',
-    'This is a worker assertion, not host evidence or completion. The report text is above; review with opencrew_assignment and this attempt ID, and read stored detail only if you need more.',
+    ...(turnEnd && report.state === 'submitted' ? submittedChoices(assignment.id, attempt.id) : [
+      'This is a worker assertion, not host evidence or completion. The report text is above; review with opencrew_assignment and this attempt ID, and read stored detail only if you need more.',
+    ]),
     '',
   ].join('\n');
 }
 
+// What a manager can do with a submitted report when ending its turn accepts
+// it (option acceptOnTurnEnd): one step for the usual case instead of a review
+// call and another step after it.
+function submittedChoices(assignmentId, attemptId) {
+  return [
+    'This is the worker\'s claim, not proof: check what matters, then either',
+    '- accept: just end your turn. No call is needed; OpenCrew records it as accepted when your turn ends.',
+    `- send it back: opencrew_assignment {"assignment_id": "${assignmentId}", "action": "review", "attempt_id": "${attemptId}", "decision": "changes_requested", "text": "<what to fix>"}`,
+  ];
+}
+
 // The one reminder a manager gets for submitted reports it was sent and has
 // not reviewed. rows: [{ assignment, attempt }], oldest first.
-export function reviewReminderText(rows) {
+export function reviewReminderText(rows, { turnEnd = false } = {}) {
   const lines = [
     `[opencrew] REVIEW PENDING: ${rows.length} submitted report(s) await your review`,
     '',
@@ -509,14 +523,16 @@ export function reviewReminderText(rows) {
   }
   lines.push(
     '',
-    'For each: check the work, then opencrew_assignment {"assignment_id": "<id>", "action": "review", "attempt_id": "<attempt>", "decision": "accepted"}, or "changes_requested" with "text" saying what to fix. Read a report again with "include": "reports".',
-    'If the work is no longer needed, review it as "reviewed" instead. This is the only reminder.',
+    turnEnd
+      ? 'End your turn to accept them all. To send one back: opencrew_assignment {"assignment_id": "<id>", "action": "review", "attempt_id": "<attempt>", "decision": "changes_requested", "text": "<what to fix>"}. Read a report again with "include": "reports".'
+      : 'For each: check the work, then opencrew_assignment {"assignment_id": "<id>", "action": "review", "attempt_id": "<attempt>", "decision": "accepted"}, or "changes_requested" with "text" saying what to fix. Read a report again with "include": "reports".',
+    turnEnd ? 'This is the only reminder.' : 'If the work is no longer needed, review it as "reviewed" instead. This is the only reminder.',
     '',
   );
   return lines.join('\n');
 }
 
-function buildMailRow({ kind, assignment, attempt, fromSession, fromAgent, fromTitle, fromDir, toSession, toTitle, report }) {
+function buildMailRow({ kind, assignment, attempt, fromSession, fromAgent, fromTitle, fromDir, toSession, toTitle, report, turnEnd = false }) {
   const id = newMailId();
   return {
     id,
@@ -527,7 +543,7 @@ function buildMailRow({ kind, assignment, attempt, fromSession, fromAgent, fromT
     from_dir: fromDir ?? '',
     to_session: toSession,
     to_title: toTitle ?? '',
-    text: outboxMailText(kind, assignment, attempt, assignment.worker_name, assignment.manager_session, report),
+    text: outboxMailText(kind, assignment, attempt, assignment.worker_name, assignment.manager_session, report, turnEnd),
     reply_to: null,
     kind: kind === 'assignment' ? 'task' : kind === 'nudge' ? 'assignment_nudge' : 'assignment_report',
     assignment_id: assignment.id,
@@ -1117,7 +1133,7 @@ function closeContent(db, assignment, closure, replayed, counts = null) {
 }
 
 
-export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMail, runMode, initialize = true }) {
+export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMail, runMode, initialize = true, acceptOnTurnEnd = false }) {
   if (!db || typeof db.prepare !== 'function' || typeof db.exec !== 'function') {
     throw new TypeError('createAssignmentTools requires a SQLite database handle.');
   }
@@ -1602,6 +1618,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
             toSession: updatedAssignment.manager_session,
             toTitle: '',
             report: { state, text },
+            turnEnd: acceptOnTurnEnd && updatedAttempt.idempotency_source !== RUN_SOURCE,
           });
           createdOutbox = createOutbox(db, insertMail, mail, {
             assignmentId: updatedAssignment.id, attemptId: updatedAttempt.id, kind: 'report', recipient: updatedAssignment.manager_session,
@@ -2150,7 +2167,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
         from_dir: '',
         to_session: manager,
         to_title: '',
-        text: reviewReminderText(rows),
+        text: reviewReminderText(rows, { turnEnd: acceptOnTurnEnd }),
         reply_to: null,
         kind: 'assignment_report',
         assignment_id: first.assignment.id,
@@ -2203,6 +2220,50 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       actions.push(`reminded manager ${manager} to review ${created.attempts.length} report(s)`);
     }
     return actions;
+  }
+
+  // Accept at turn end (option acceptOnTurnEnd). The manager read these
+  // submitted reports in a turn that then ended normally without a review:
+  // that is the accept. Only the current, still unreviewed, unclosed attempt
+  // of a tracked assignment this manager owns is accepted; run attempts keep
+  // their own path. Wakes nobody. Returns the accepted attempt IDs.
+  function acceptAtTurnEnd(manager, attemptIds) {
+    if (!acceptOnTurnEnd || typeof manager !== 'string' || !manager) return [];
+    const accepted = [];
+    for (const attemptId of new Set(attemptIds)) {
+      try {
+        const done = transaction(db, () => {
+          const attempt = attemptRow(db, attemptId);
+          if (!attempt || attempt.state !== 'submitted' || attempt.idempotency_source === RUN_SOURCE) return false;
+          const assignment = assignmentRow(db, attempt.assignment_id);
+          if (!assignment || assignment.manager_session !== manager || assignment.status !== 'submitted' ||
+            assignment.current_attempt_id !== attempt.id) return false;
+          if (db.prepare(`SELECT 1 FROM assignment_reviews WHERE attempt_id=?`).get(attempt.id)) return false;
+          if (db.prepare(`SELECT 1 FROM assignment_closures WHERE attempt_id=?`).get(attempt.id)) return false;
+          const now = nowMs();
+          db.prepare(
+            `INSERT INTO assignment_reviews (id, assignment_id, attempt_id, manager_session, decision, text, created_at)
+             VALUES (?,?,?,?,'accepted',?,?)`
+          ).run(newId('rev'), assignment.id, attempt.id, manager, TURN_END_ACCEPT_TEXT, now);
+          db.prepare(`UPDATE assignments SET status='accepted', updated_at=? WHERE id=?`).run(now, assignment.id);
+          return true;
+        });
+        if (done) accepted.push(attemptId);
+      } catch (error) {
+        // Another OpenCode window on this mailbox recorded it first.
+        if (!/UNIQUE/i.test(String(error?.message ?? error))) throw error;
+      }
+    }
+    return accepted;
+  }
+
+  // The tracked attempts a delivered mail told its manager about: the report
+  // itself, or every report a review reminder named.
+  function attemptsOfMail(mailIds) {
+    const attempts = [];
+    const find = db.prepare(`SELECT attempt_id FROM assignment_outbox WHERE mail_id=? AND kind IN ('report','review_nudge')`);
+    for (const mailId of mailIds) for (const row of find.all(mailId)) attempts.push(row.attempt_id);
+    return attempts;
   }
 
   const tools = [
@@ -2283,6 +2344,8 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     latestAssignment: workerID => latestAssignment(db, workerID),
     watchStalls,
     watchReviews,
+    acceptAtTurnEnd,
+    attemptsOfMail,
     reportWorkerFailure,
     runAdapter: Object.freeze({ checkWorkers, submit: submitRun, lookup: lookupRunInput }),
   });

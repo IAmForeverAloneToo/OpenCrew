@@ -79,13 +79,18 @@ test('workers post findings, nobody is woken, and the manager reads only what is
   assert.match(reports.map(m => m.text).join('\n'), /note_[0-9a-f]+ on the board/);
   assert(host.session(MANAGER).turns - turnsBefore <= 2);
 
-  const digest = await notes(host, { action: 'digest' });
-  assert.match(digest, /Crew notes: 2 new \(2 active\)/);
-  assert.match(digest, /Findings:/);
-  assert.match(digest, /\[H\] web01 beacons to 203\.0\.113\.7 every 60 seconds · src: web01:\/var\/log\/dns\.log · alpha · #web01 #c2/);
-  assert.match(digest, /db02 beacons/);
-  assert.doesNotMatch(digest, /query c2\.example/, 'the digest leaves the evidence out');
+  // The report wakes carried the new notes, so the manager needs no digest
+  // call, and they count as read.
+  const carried = reports.map(m => m.text).join('\n');
+  assert.match(carried, /\[opencrew\] CREW NOTES new to you: \d \(\d active\)\. They count as read\./);
+  assert.match(carried, /Findings:/);
+  assert.match(carried, /\[H\] web01 beacons to 203\.0\.113\.7 every 60 seconds · src: web01:\/var\/log\/dns\.log · alpha · #web01 #c2/);
+  assert.match(carried, /db02 beacons/);
+  assert.doesNotMatch(carried, /query c2\.example/, 'the wake leaves the evidence out');
+  assert.equal(carried.match(/web01 beacons/g).length, 1, 'each note rides in one wake only');
   assert.match(await notes(host, { action: 'digest' }), /No new crew notes since your last digest \(2 active\)/);
+  const whole = await notes(host, { action: 'digest', all: true });
+  assert.match(whole, /Crew notes: 2 active\./);
 
   // The note records the task it came from; read shows the evidence.
   const note = host.row(`SELECT * FROM crew_notes WHERE author_session=?`, a);
@@ -141,7 +146,7 @@ test('a repeated finding becomes a corroboration, and a correction replaces the 
   // Only the author or a manager above it replaces or retracts a note.
   assert.match(await notes(host, { action: 'post', text: 'web01 beacons every 30 seconds', replaces: first }, b), /^Error: only the author/);
   assert.match(await notes(host, { action: 'retract', note_id: first, reason: 'nope' }, b), /^Error: only the author/);
-  const fixed = await notes(host, { action: 'post', text: 'web01 beacons to 203.0.113.7 every 30 seconds, not 60', replaces: first }, a);
+  const fixed = await notes(host, { action: 'post', text: 'web01 beacons to 203.0.113.7 every 30 seconds (corrected)', replaces: first }, a);
   const second = noteId(fixed);
   assert.match(fixed, new RegExp(`replaces ${first}`));
   row = host.row('SELECT * FROM crew_notes WHERE id=?', first);
@@ -153,7 +158,8 @@ test('a repeated finding becomes a corroboration, and a correction replaces the 
   const search = await notes(host, { action: 'search', q: 'web01', all: true });
   assert.match(search, /\[retracted: test traffic, not C2\]/);
   assert.match(search, /\[superseded\]/);
-  assert.doesNotMatch(await notes(host, { action: 'search', q: 'web01 30' }), /note_/, 'only active notes by default');
+  // (A search also matches note IDs, so the word must not be in one.)
+  assert.doesNotMatch(await notes(host, { action: 'search', q: 'web01 corrected' }), /note_/, 'only active notes by default');
 });
 
 test('search, kinds and the whole-board digest', async t => {

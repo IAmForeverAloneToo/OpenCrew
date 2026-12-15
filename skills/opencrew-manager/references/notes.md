@@ -17,10 +17,11 @@ or the board has a note. Add a line like this to `opencrew_assign` `text`:
 
 ## Read it
 
-- `action: "digest"`: only notes new to you since your last digest, grouped
-  (findings, leads, ruled out, open questions), best first, without evidence.
-  Read it when a report says notes were posted, and before you decide or
-  write up. `all: true` shows the whole board.
+- A report wake carries the notes new to you (`CREW NOTES new to you`);
+  they count as read, so don't call digest for them.
+- `action: "digest"`: only notes new to you since your last digest or
+  report wake, grouped (findings, leads, ruled out, open questions), best
+  first, without evidence. `all: true` shows the whole board.
 - `action: "search"` with `q` (words in text, evidence, source, tags or
   author) and optional `kind`; `all: true` includes withdrawn notes.
 - `action: "read"` with `note_id` shows one note with its evidence.
