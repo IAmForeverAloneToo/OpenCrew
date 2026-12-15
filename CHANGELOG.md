@@ -9,6 +9,11 @@ The first version to be published to npm.
 
 ### Changed
 
+- Sessions now load the `opencrew-messaging` skill before they message another
+  session (27 of 27 messaging tasks in real OpenCode, up from 1 of 16). Its
+  description names the asks that need it, `opencrew_list` points to it, and
+  `opencrew_ask` says to pass `wait: false` when the other session has work
+  to do first, so a slow answer doesn't hold the turn for minutes.
 - The panel is easier to find your way around. Each worker is one line that
   opens on click, and the crew is grouped into **Needs you**, **Working**,
   **With the manager** and **Idle and done** (folded for a big crew). The top

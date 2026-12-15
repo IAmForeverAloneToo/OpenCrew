@@ -1,6 +1,6 @@
 ---
 name: opencrew-messaging
-description: Talks to other OpenCode sessions with the opencrew_* messaging tools - send, ask, converse, broadcast and dispatch - and picks between waiting and not without wasting turns. Load it before you message another session yourself. Not needed to answer a message you received, or to hire and assign work.
+description: Which opencrew_* tool to use to ask, tell, check with, agree with or get work from another OpenCode session, and when not to wait so a slow session can't hold your turn for minutes. Load it before your first message to another session. Not needed to answer a message you received, or to hire and assign work.
 ---
 
 # Message other sessions with OpenCrew

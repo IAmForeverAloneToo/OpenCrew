@@ -10,6 +10,7 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { normalizeDirectory } from '../../src/messaging/manager-controls.js';
 import { TMP_ROOT } from '../helpers.js';
+import { SKILLS } from '../../scripts/build-opencrew.mjs';
 
 const SERVER_URL = pathToFileURL(resolve('src/messaging/server.js')).href;
 const PROJECT_A = resolve('synthetic-project-a');
@@ -554,6 +555,11 @@ test('discovery: same-project by default, cross_project opt-in, self and non-wor
   assert.equal(h.lineFor(byDefault, 'ses_peer_b'), '');
   assert.equal(h.lineFor(byDefault, 'ses_child_b'), '');
   assert.equal(h.lineFor(byDefault, 'ses_archived'), '');
+  // Models rarely load a skill for a task that looks simple. The list is read
+  // right before a first message, so it points to the skill an install ships.
+  const pointed = [...String(byDefault.content).matchAll(/\b(opencrew-[a-z]+) skill\b/g)].map(match => match[1]);
+  assert.deepEqual(pointed, ['opencrew-messaging']);
+  assert(SKILLS.includes(pointed[0]));
 
   const archived = await h.run('opencrew_list', { archived: true }, 'ses_manager');
   assert.match(h.lineFor(archived, 'ses_archived'), /archived peer in A/);

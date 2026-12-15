@@ -929,7 +929,7 @@ async function setup(context, attachSupervision) {
     }
     const parts = [
       `Sessions available to message${result.q ? ` matching "${result.q}"` : ""} (id | title | agent | project | updated):\n${lines.join("\n")}`,
-      "Use opencrew_converse (live conversation with clarifications), opencrew_ask (single blocking question), opencrew_send (async mail), or opencrew_broadcast (fan-out to several sessions) with the session id. Subagent child sessions are hidden (pass {all:true} to include them).",
+      "Before your first message in this session, load the opencrew-messaging skill: it says which tool fits and when not to wait. Then pass the session id to opencrew_send (tell), opencrew_ask (one question), opencrew_converse (back-and-forth) or opencrew_broadcast (several sessions). Subagent child sessions are hidden (pass {all:true} to include them).",
       `Scope: ${result.crossProject ? "all projects" : "this project"}${result.archived ? ", archived only" : ""}.`,
     ];
     if (result.capped) parts.push(`Read stopped after ${result.pages} native pages; this page is bounded, not exhaustive.`);
@@ -1789,15 +1789,15 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_ask",
-      description: "Ask one session a question and wait for its answer. With only request_id, read an earlier ask.",
+      description: "Ask one session a question and wait for the answer. With only request_id, read an earlier ask.",
       input: {
         type: "object",
         properties: {
           to: { type: "string", description: "Session ID" },
           text: { type: "string", description: "Question" },
-          request_id: { type: "string", description: "Earlier ask to read; nothing is resent" },
+          request_id: { type: "string", description: "Earlier ask to read" },
           timeout_sec: { type: "number", description: "Wait limit in seconds (default 120, max 300)" },
-          wait: { type: "boolean", description: "false: return now; the answer arrives later as a message" },
+          wait: { type: "boolean", description: "false if it must work first: return now; the answer comes later as a message" },
         },
         additionalProperties: false,
       },
