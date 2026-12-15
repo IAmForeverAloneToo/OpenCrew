@@ -377,16 +377,18 @@ export function createCrewNotes({ db, options = {}, log = () => {} }) {
 
   // The notes a digest would show this reader now, and where its place moves
   // to once it has them. Does not move it.
-  function freshNotes(caller, board) {
+  // scale widens the limits: a report wake reads its notes in the same step,
+  // so showing more there is cheaper than a digest call for the rest.
+  function freshNotes(caller, board, scale = 1) {
     const last = Number(db.prepare('SELECT last_seq FROM crew_note_reads WHERE reader=? AND board=?').get(caller, board)?.last_seq ?? 0);
     // Your own notes are not news to you; the person's panel notes are.
     const fresh = db.prepare(`SELECT * FROM crew_notes WHERE board=? AND status='active' AND seq>? AND NOT (author_session=? AND via='tool') ORDER BY seq LIMIT ?`)
-      .all(board, last, caller, NOTE_LIMITS.digestNotes + 1);
+      .all(board, last, caller, NOTE_LIMITS.digestNotes * scale + 1);
     const shown = [];
     let size = 0;
     for (const note of fresh) {
       const cost = line(note).length + 1;
-      if (shown.length >= NOTE_LIMITS.digestNotes || (shown.length && size + cost > NOTE_LIMITS.digestChars)) break;
+      if (shown.length >= NOTE_LIMITS.digestNotes * scale || (shown.length && size + cost > NOTE_LIMITS.digestChars * scale)) break;
       shown.push(note);
       size += cost;
     }
@@ -402,7 +404,7 @@ export function createCrewNotes({ db, options = {}, log = () => {} }) {
     let board;
     try { board = boardOf(reader); } catch { return null; }
     if (!board) return null;
-    const { shown, more, readTo } = freshNotes(reader, board);
+    const { shown, more, readTo } = freshNotes(reader, board, 2);
     if (!shown.length) return null;
     const lines = [
       `[opencrew] CREW NOTES new to you: ${shown.length} (${activeCount(board)} active). They count as read.`,
