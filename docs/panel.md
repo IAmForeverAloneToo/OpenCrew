@@ -9,7 +9,28 @@ shows the crew of the session you are looking at and lets you act on it.
 
 ## What it shows
 
-One card per worker the session manages in this project:
+The top bar stays in place while the list scrolls. It has the tabs
+(**Crew**, **Plan**, **Notes** and **Runs**), and on the Crew tab:
+
+- **Count chips**: how many workers need you, are working, wait for the
+  manager and are idle. Click a chip to show only that group; click it again,
+  or **All**, to show everyone. A crew budget also shows here as a chip.
+- **Search**: narrows the crew to workers whose name, role or task matches.
+- **+ Hire**: opens the hire form.
+
+The Crew tab groups workers by what is happening:
+
+| Group | Who is in it |
+| --- | --- |
+| **Needs you** | A report the manager did not review after its reminder, a blocker, a stall, a failed delivery or requested changes. |
+| **Working** | A model turn is running, or a task is on its way or not started yet. |
+| **With the manager** | A report the manager session has and is reviewing. |
+| **Idle and done** | Everyone else. For a crew of more than five it starts folded. |
+
+Click a group's title to fold or unfold it. Each worker is one line: its
+name, where its task stands, the task, and how long ago it changed. Click the
+line to open it. Rows that need you start open, and so does every row in a
+crew of three or fewer. An open row shows:
 
 - **Status**: Working (a model turn is running) or Idle, and for how long.
 - **Current task**: a one-line summary of the latest tracked assignment and
@@ -27,7 +48,11 @@ One card per worker the session manages in this project:
   shortened to one paragraph. Read the whole report in the manager chat.
 - **Model**: the model and effort the worker's background turns use, and its
   [model tier](workers.md#model-tiers) if it has one. A worker moved down a
-  tier to save budget says so.
+  tier to save budget says so. A worker on the project's default model shows
+  no model line.
+- **IDs**: the task's assignment ID, for the manager chat or the logs.
+- **Buttons**: the next step leads (for example **Accept**, **Retry** or
+  **Assign**), then **Open chat**. The rest are under **•••**.
 - **Budget**: what the worker has spent this month (or in total), and its limit
   with a bar that turns amber at 80% and red at the limit. A lead's spend
   includes its crew's.
@@ -37,20 +62,15 @@ One card per worker the session manages in this project:
   lead's to handle, so it is labelled that way and not counted as needing
   you. Each has an **Open** button; the manager actions stay on the lead.
 
-Workers that need you (a report the manager did not review after its
-reminder, a blocker, a stall, a failed delivery or requested changes) are
-listed first under **Needs you**.
-
-The panel scrolls on its own, so a long crew, its goals and budgets can be
-scrolled inside the side panel. Fired
+The panel scrolls on its own, so a long crew can be scrolled inside the side
+panel. In a narrow panel each row's task moves to a second line. Fired
 workers are hidden unless you tick **Show fired workers**.
 
-Below the crew, **Goals** shows each active goal and its sub-goals with
-their progress, **Queue** shows tasks waiting for a free worker, failed tasks
-and schedules, and **Budgets** shows the crew budget, the per-worker default
-and each worker's own budget. A crew budget also shows as a chip next to the
-worker counts. See [goals, queue, schedules and
-budgets](organization.md).
+The **Plan** tab shows **Goals** (each active goal and its sub-goals with
+their progress), **Queue** (tasks waiting for a free worker, failed tasks and
+schedules) and **Budgets** (the crew budget, the per-worker default and each
+worker's own budget). It only appears when goals, the queue or budgets are
+on. See [goals, queue, schedules and budgets](organization.md).
 
 The **Notes** tab shows the crew's shared notes board: search it, add or
 retract a note, and export it as Markdown. See [crew notes](notes.md#in-the-panel).
@@ -69,15 +89,15 @@ The **Runs** tab lists review runs recorded by the run controller.
 | Close task | Closes the task without finishing it. | `opencrew_assignment` close |
 | Stop | Interrupts the worker's current model turn. Work already done and programs it started are not undone. | `opencrew_stop_worker` |
 | Fire | Retires the worker. Its session and transcript are kept. | `opencrew_fire` |
-| Open | Opens the worker's own session tab. | |
-| + Goal / Sub-goal | Creates a goal (title, optional brief, optional parent goal). | `opencrew_goal` create |
+| Open chat | Opens the worker's own session tab. | |
+| + Goal / Sub-goal (Plan tab) | Creates a goal (title, optional brief, optional parent goal). | `opencrew_goal` create |
 | Done / Drop | Marks a goal done, or drops it after a confirmation. Either one cancels tasks still queued for it; assigned work keeps going. | `opencrew_goal` update |
 | Counts toward (Assign) | Links the new task to a goal, so it counts toward its progress. | `opencrew_assign` with `goal` |
-| + Task | Queues a task for any free worker or one worker, optionally toward a goal, with a priority, once or on a repeat (every 30 minutes up to every week). | `opencrew_queue` add |
+| + Task (Plan tab) | Queues a task for any free worker or one worker, optionally toward a goal, with a priority, once or on a repeat (every 30 minutes up to every week). | `opencrew_queue` add |
 | Cancel | Cancels a waiting or failed queued task. | `opencrew_queue` cancel |
 | Pause queue / Resume queue | Stops or restarts handing out queued tasks. Running work continues. | `opencrew_queue` pause / resume |
 | Pause / Resume / Remove (schedule) | Pauses, resumes or removes one schedule. Tasks it already queued stay queued. | `opencrew_queue` pause / resume / cancel with the schedule ID |
-| + Budget / Set budget | Sets a dollar limit per month or in total for each worker, the whole crew, or one worker (also from a worker's **More** menu). | `opencrew_budget` set |
+| + Budget / Set budget | Sets a dollar limit per month or in total for each worker, the whole crew, or one worker (also from a worker's **•••** menu). | `opencrew_budget` set |
 | Remove (budget) | Removes that budget. | `opencrew_budget` remove |
 | + Note (Notes tab) | Adds your note to the crew's board. The manager sees it as from you. | `opencrew_notes` post |
 | Retract (Notes tab) | Withdraws a note, with an optional reason. | `opencrew_notes` retract |

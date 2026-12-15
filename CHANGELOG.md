@@ -9,6 +9,14 @@ The first version to be published to npm.
 
 ### Changed
 
+- The panel is easier to find your way around. Each worker is one line that
+  opens on click, and the crew is grouped into **Needs you**, **Working**,
+  **With the manager** and **Idle and done** (folded for a big crew). The top
+  bar stays put while the list scrolls and has count chips that filter, a
+  search box and **+ Hire**. Goals, the queue, schedules and budgets moved to
+  a new **Plan** tab. An open row leads with its next step and keeps the rest
+  under **•••**; the model line shows only when it differs from the project
+  default.
 - A submitted report is the manager session's to review, not yours. The
   panel now says **Waiting for manager review** (it said "Ready for your
   review") and no longer counts it under **Needs you**. A manager whose turn

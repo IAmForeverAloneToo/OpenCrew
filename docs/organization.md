@@ -1,7 +1,7 @@
 # Goals, queue, schedules and budgets
 
 These ship in the normal install and are on by default. In the
-[panel](panel.md) they appear below the crew as **Goals**, **Queue** and
+[panel](panel.md) they appear on the **Plan** tab as **Goals**, **Queue** and
 **Budgets**. Each manager has its own goals, queue and budgets; a worker
 that manages its own crew has its own too.
 

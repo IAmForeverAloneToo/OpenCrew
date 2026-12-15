@@ -19,8 +19,8 @@
 
 const PLUGIN_ID = 'opencrew.crew-panel';
 const ANY_OBJECT = { type: 'object' };
-const VIEWS = ['crew', 'notes', 'runs'];
-const VIEW_LABELS = { crew: 'Crew', notes: 'Notes', runs: 'Runs' };
+const VIEWS = ['crew', 'plan', 'notes', 'runs'];
+const VIEW_LABELS = { crew: 'Crew', plan: 'Plan', notes: 'Notes', runs: 'Runs' };
 const RUN_LIMIT = 10;
 const DEBOUNCE_MS = 150;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -250,6 +250,44 @@ const CSS = `
   font-size:13px;line-height:1.45;padding:12px 12px 20px;display:grid;gap:10px;align-content:start;min-width:0;box-sizing:border-box;
   height:100%;min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain}
 .ocw *{box-sizing:border-box}
+.ocw{padding-top:0}
+.ocw-top{position:sticky;top:0;z-index:2;display:grid;gap:8px;padding-top:12px;padding-bottom:8px;margin:0 -12px;padding-left:12px;padding-right:12px;
+  background:var(--ocw-bg,Canvas);border-bottom:1px solid var(--oc-line)}
+.ocw-crewbar{display:grid;gap:6px}
+.ocw-crewbar[hidden],.ocw-tab[hidden],.ocw-searchrow input[hidden]{display:none}
+.ocw-hirehost{margin-left:auto}
+.ocw-searchrow{display:flex;gap:6px;align-items:center}
+.ocw-searchrow input[type=search]{flex:1 1 auto;min-width:0;border:1px solid var(--oc-line);border-radius:6px;padding:4px 7px;background:transparent}
+button.ocw-chip{border:1px solid transparent;cursor:pointer}
+button.ocw-chip:hover{border-color:var(--oc-line)}
+button.ocw-chip[aria-pressed=true]{border-color:currentColor;font-weight:600}
+button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-visible{outline:2px solid var(--oc-blue);outline-offset:1px}
+.ocw-group-head{display:flex;align-items:center;gap:6px;background:none;border:0;padding:2px 0;cursor:pointer;color:var(--oc-mute);text-align:left}
+.ocw-group-head>.ocw-section-title{margin:0}
+.ocw-caret{width:10px;font-size:10px}
+.ocw-group{border:1px solid var(--oc-line);border-radius:9px;overflow:hidden;display:grid}
+.ocw-group>.ocw-card{border:0;border-radius:0;padding:0;gap:0}
+.ocw-group>.ocw-card+.ocw-card{border-top:1px solid var(--oc-line)}
+.ocw-group>.ocw-card[data-needs]{border-left:0;box-shadow:inset 3px 0 0 var(--oc-amber)}
+.ocw-group>.ocw-card[data-needs=delivery]{box-shadow:inset 3px 0 0 var(--oc-red)}
+.ocw-rowhead{display:grid;grid-template-columns:8px minmax(0,7.5em) auto minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;min-height:40px;
+  padding:6px 11px;background:none;border:0;cursor:pointer;text-align:left}
+.ocw-rowhead:hover{background:var(--oc-soft)}
+.ocw-card[data-open=true]>.ocw-rowhead{background:var(--oc-soft)}
+.ocw-rowname{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ocw-rowtask{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--oc-mute);font-size:12px}
+.ocw-rowago{font-size:11px;color:var(--oc-mute);white-space:nowrap}
+.ocw-rowhead>.ocw-badge{white-space:nowrap}
+.ocw-rowbody{display:grid;gap:7px;padding:8px 11px 10px;min-width:0;overflow-wrap:anywhere}
+.ocw-rowbody>.ocw-task>.ocw-row:first-child{display:none}
+.ocw{container-type:inline-size}
+@container (max-width:460px){
+  .ocw-rowhead{grid-template-columns:8px minmax(0,1fr) auto auto;row-gap:2px}
+  .ocw-rowhead>.ocw-badge{grid-row:1;grid-column:3}
+  .ocw-rowago{grid-row:1;grid-column:4}
+  .ocw-rowtask{grid-row:2;grid-column:2/-1}
+}
+.ocw>div:empty{display:none}
 .ocw button,.ocw input,.ocw textarea,.ocw select{font:inherit;color:inherit}
 .ocw-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .ocw-title{font-size:14px;font-weight:650;margin:0;letter-spacing:.01em}
@@ -280,7 +318,6 @@ const CSS = `
 .ocw-section-title{margin:6px 0 0;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--oc-mute)}
 .ocw-card{border:1px solid var(--oc-line);border-radius:9px;padding:10px 11px;display:grid;gap:7px;min-width:0;overflow-wrap:anywhere}
 .ocw-card[data-needs]{border-left:3px solid var(--oc-amber)}
-.ocw-card[data-needs=review]{border-left-color:var(--oc-blue)}
 .ocw-card[data-needs=delivery]{border-left-color:var(--oc-red)}
 .ocw-card[data-retired]{opacity:.65}
 .ocw-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
@@ -456,6 +493,10 @@ module.exports.default = gui.Plugin.define({
           noteOpen: new Set(),     // notes whose whole evidence is shown
           exported: null,          // Markdown of the last export
           retired: false,
+          crewFilter: '',          // one group shown alone, from a count chip
+          crewQuery: '',           // crew search text
+          rowOpen: new Map(),      // worker rows the person opened or shut
+          groupShut: new Map(),    // groups the person folded or unfolded
           seq: 0,
           busy: false,
           dirty: false,
@@ -501,14 +542,31 @@ module.exports.default = gui.Plugin.define({
           noteSearch, noteKindPick, h('label', {}, [noteAllToggle, h('span', { text: 'Withdrawn' })]),
         ]);
 
-        const root = h('div', { cls: 'ocw', 'data-crew-panel': 'rendered', 'data-crew-current-view': state.view }, [
-          style,
+        // The crew bar: count chips that filter, a search box and + Hire. It
+        // lives outside the redrawn body too, for the same reason.
+        const chipsHost = h('div', { cls: 'ocw-chips', 'data-crew-chips': 'bar' });
+        const crewSearch = h('input', { type: 'search', placeholder: 'Search workers or tasks', 'aria-label': 'Search workers or tasks', 'data-crew-search': 'input' });
+        crewSearch.addEventListener('input', () => { state.crewQuery = String(crewSearch.value || ''); draw(); });
+        const hireButton = h('button', {
+          type: 'button', cls: 'ocw-btn', 'data-kind': 'primary', 'data-crew-act': 'hire', text: '+ Hire',
+          onclick: () => { if (state.view !== 'crew') switchView('crew'); openForm('hire'); },
+        });
+        const hireHost = h('span', { cls: 'ocw-hirehost' });   // + Hire, only with actions on
+        const crewBar = h('div', { cls: 'ocw-crewbar', 'data-crew-bar': 'bar' }, [
+          chipsHost, h('div', { cls: 'ocw-searchrow' }, [crewSearch, hireHost]),
+        ]);
+
+        // The head, tabs and the view's bar stay on top while the list scrolls.
+        const topBar = h('div', { cls: 'ocw-top' }, [
           h('div', { cls: 'ocw-head' }, [
             h('h2', { cls: 'ocw-title', text: 'OpenCrew' }),
             h('div', { cls: 'ocw-live', 'data-crew-live': 'indicator' }, [liveDot, liveText, refreshButton]),
           ]),
           h('div', { cls: 'ocw-tabs', role: 'tablist' }, VIEWS.map((name) => tabs.get(name))),
-          noteBar, noticeHost, status, body, notes,
+          crewBar, noteBar,
+        ]);
+        const root = h('div', { cls: 'ocw', 'data-crew-panel': 'rendered', 'data-crew-current-view': state.view }, [
+          style, topBar, noticeHost, status, body, notes,
         ]);
 
         // ---- live connection -------------------------------------------------
@@ -965,6 +1023,8 @@ module.exports.default = gui.Plugin.define({
         function modelLine(model, sessionID) {
           const route = routing() && routing().workers && typeof routing().workers === 'object' ? routing().workers[sessionID] || null : null;
           if ((!model || !model.id) && !route) return null;
+          // The project default is the usual case: only a different model shows.
+          if (!route && model && model.source === 'project') return null;
           const source = model ? { session: 'pinned', agent: 'agent default', project: 'project default' }[model.source] : null;
           const tier = route && typeof route.tier === 'string' ? `${route.tier} tier` : '';
           const detail = [tier, source].filter(Boolean).join(', ');
@@ -1232,30 +1292,70 @@ module.exports.default = gui.Plugin.define({
           drawBudgets(org, actionsOn, workers);
         }
 
-        function workerCard(worker, others, actionsOn, now) {
+        // Which group of the crew list a worker is in. Each worker is in one.
+        function groupOf(worker) {
+          const task = worker.task;
+          if (worker.retired) return 'fired';
+          if (task && task.needs) return 'needs';
+          if (worker.state === 'running' || (task && ['working', 'delivered', 'queued'].includes(task.phase))) return 'working';
+          if (task && task.phase === 'review') return 'manager';
+          return 'idle';
+        }
+
+        // A row is open when the person opened it, when it holds a form, or by
+        // default when it needs them or the crew is small enough to show all.
+        function rowIsOpen(worker, small) {
+          if (state.form && state.form.worker === worker.sessionID) return true;
+          if (state.rowOpen.has(worker.sessionID)) return state.rowOpen.get(worker.sessionID);
+          return Boolean(worker.task && worker.task.needs) || small;
+        }
+
+        function workerCard(worker, others, actionsOn, now, small) {
           const task = worker.task;
           const stateLabel = STATE_LABELS[worker.state] || 'Unknown';
           const since = worker.state === 'running' ? worker.busySince : worker.state === 'idle' ? worker.idleSince : null;
+          const open = rowIsOpen(worker, small);
+          const phase = task ? phaseOf(task) : null;
           const card = h('article', {
-            cls: 'ocw-card', 'data-crew-worker': worker.sessionID,
+            cls: 'ocw-card', 'data-crew-worker': worker.sessionID, 'data-open': open ? 'true' : 'false',
             'data-needs': task && task.needs ? task.needs : null, 'data-retired': worker.retired ? 'true' : null,
           }, [
+            // One line: who, where its task stands, what it is, and when.
+            h('button', {
+              type: 'button', cls: 'ocw-rowhead', 'data-crew-row': worker.sessionID, 'aria-expanded': open ? 'true' : 'false',
+              title: `${worker.name}: ${worker.retired ? 'Fired · ' : ''}${stateLabel}${since ? ` ${span(since, now)}` : ''}`,
+              onclick: () => {
+                state.rowOpen.set(worker.sessionID, !open);
+                if (open && state.form && state.form.worker === worker.sessionID) state.form = null;
+                draw();
+              },
+            }, [
+              h('span', { cls: 'ocw-dot', 'data-tone': STATE_TONES[worker.state] || 'gray' }),
+              h('span', { cls: 'ocw-rowname', text: worker.name }),
+              phase
+                ? h('span', { cls: 'ocw-badge', 'data-tone': phase[1], 'data-crew-phase': text(task.phase), text: phase[0] })
+                : h('span', { cls: 'ocw-badge', text: worker.retired ? 'Fired' : 'No task' }),
+              h('span', { cls: 'ocw-rowtask', text: task ? task.summary || '(no task text)' : worker.role || '' }),
+              h('span', { cls: 'ocw-rowago', text: task ? ago(task.updatedAt, now).replace(' ago', '') : '' }),
+            ]),
+          ]);
+          if (!open) return card;
+
+          const detail = h('div', { cls: 'ocw-rowbody' }, [
             h('div', { cls: 'ocw-row' }, [
-              h('div', { cls: 'ocw-name' }, [
-                h('span', { cls: 'ocw-dot', 'data-tone': STATE_TONES[worker.state] || 'gray' }),
-                h('span', { text: worker.name, title: worker.sessionID }),
-              ]),
+              h('span', { cls: 'ocw-role', text: worker.role || '' }),
               h('span', { cls: 'ocw-state', 'data-crew-state': text(worker.state), text: `${worker.retired ? 'Fired · ' : ''}${stateLabel}${since ? ` ${span(since, now)}` : ''}` }),
             ]),
-            worker.role ? h('div', { cls: 'ocw-role', text: worker.role }) : null,
             taskBlock(worker, now),
             replyBlock(worker, now),
             modelLine(worker.model, worker.sessionID),
             budgetLine(budgetOf(worker.sessionID)),
             worker.retired ? null : subCrewBlock(worker.crew, now, 1),
           ]);
+          card.appendChild(detail);
 
           const formHere = state.form && state.form.worker === worker.sessionID ? workerForm(worker, others) : null;
+          // The next step leads; everything else is under the ••• menu.
           const buttons = [];
           const more = [];
           if (actionsOn && !worker.retired) {
@@ -1279,18 +1379,18 @@ module.exports.default = gui.Plugin.define({
             if (org && feature(org, 'budgets')) more.push(button('Set budget', () => openForm('budget', worker.sessionID), null, { 'data-crew-act': 'budget' }));
             more.push(button('Fire', () => openForm('fire', worker.sessionID), 'danger', { 'data-crew-act': 'fire' }));
           }
-          buttons.push(button('Open', () => openWorker(worker.sessionID), 'ghost', { 'data-crew-open': worker.sessionID, 'aria-label': `Open worker ${worker.name}` }));
+          buttons.push(button('Open chat', () => openWorker(worker.sessionID), 'ghost', { 'data-crew-open': worker.sessionID, 'aria-label': `Open worker ${worker.name}` }));
           if (formHere) {
-            card.appendChild(formHere);
+            detail.appendChild(formHere);
           } else {
             const row = h('div', { cls: 'ocw-actions' }, buttons);
             if (more.length) {
               row.appendChild(h('details', { cls: 'ocw-more' }, [
-                h('summary', { text: 'More', 'aria-label': `More actions for ${worker.name}` }),
+                h('summary', { text: '•••', title: 'More actions', 'aria-label': `More actions for ${worker.name}` }),
                 h('div', {}, more),
               ]));
             }
-            card.appendChild(row);
+            detail.appendChild(row);
           }
           return card;
         }
@@ -1308,35 +1408,77 @@ module.exports.default = gui.Plugin.define({
           body.appendChild(h('div', { cls: 'ocw-empty' }, [h('div', { text: message }), ...(extra || [])]));
         }
 
-        function drawCrew() {
+        const GROUPS = [
+          ['needs', 'Needs you'], ['working', 'Working'], ['manager', 'With the manager'], ['idle', 'Idle and done'], ['fired', 'Fired'],
+        ];
+        const SMALL_CREW = 3;   // up to this many workers, every row starts open
+        const FOLD_IDLE = 5;    // above this many, Idle and done starts folded
+
+        // Is the overview loaded and usable? Otherwise says why in the body.
+        function overviewReady() {
           const scope = currentScope();
           const result = state.overview;
-          const now = Date.now();
-          if (!scope.manager) { drawEmpty('Open a session to see its crew.'); return; }
-          if (!scope.serverID || !scope.directory.trim()) { drawEmpty('Waiting for this session to finish loading.'); return; }
-          if (!result) { drawEmpty('Loading the crew…'); return; }
-          if (result.status === 'unavailable') { drawEmpty("This session's crew is not visible from this window."); return; }
+          if (!scope.manager) { drawEmpty('Open a session to see its crew.'); return null; }
+          if (!scope.serverID || !scope.directory.trim()) { drawEmpty('Waiting for this session to finish loading.'); return null; }
+          if (!result) { drawEmpty('Loading the crew…'); return null; }
+          if (result.status === 'unavailable') { drawEmpty("This session's crew is not visible from this window."); return null; }
           if (result.status !== 'ok') {
             drawEmpty(`Could not load the crew: ${text(result.reason || result.message)}`, [button('Try again', () => requestLoad('manual'))]);
-            return;
+            return null;
           }
-          const workers = Array.isArray(result.workers) ? result.workers : [];
-          const actionsOn = result.actions === true;
-          const counts = result.counts || {};
-          const chips = [
-            h('span', { cls: 'ocw-chip', 'data-crew-count': 'running' }, [h('span', { cls: 'ocw-dot', 'data-tone': 'green' }), h('span', { text: `${counts.running || 0} working` })]),
-            h('span', { cls: 'ocw-chip', 'data-crew-count': 'idle', text: `${counts.idle || 0} idle` }),
-          ];
-          if (counts.subWorkers) chips.push(h('span', { cls: 'ocw-chip', 'data-crew-count': 'sub', text: `${counts.subWorkers} in sub-crews` }));
-          if (counts.needsYou) chips.push(h('span', { cls: 'ocw-chip', 'data-tone': 'amber', 'data-crew-count': 'needs', text: `${counts.needsYou} need${counts.needsYou === 1 ? 's' : ''} you` }));
+          return result;
+        }
+
+        function matchesQuery(worker, query) {
+          if (!query) return true;
+          const hay = [worker.name, worker.role, worker.task && worker.task.summary].filter(Boolean).join('\n').toLowerCase();
+          return hay.includes(query);
+        }
+
+        // The filter chips in the top bar: each group's count, and a click
+        // shows only that group. Also the sub-crew and crew budget counts.
+        function drawCrewBar(result, groups, counts) {
+          clear(chipsHost);
+          clear(hireHost);
+          const actionsOn = result && result.status === 'ok' && result.actions === true;
+          if (actionsOn) hireHost.appendChild(hireButton);
+          const any = result && Array.isArray(result.workers) && result.workers.length > 0;
+          if (any || state.crewQuery) crewSearch.removeAttribute('hidden'); else crewSearch.setAttribute('hidden', 'hidden');
+          if (!result || result.status !== 'ok') return;
+          const total = GROUPS.filter(([id]) => id !== 'fired').reduce((n, [id]) => n + groups[id].length, 0);
+          const chip = (id, label, tone) => h('button', {
+            type: 'button', cls: 'ocw-chip', 'data-tone': tone || null, 'data-crew-count': id,
+            'aria-pressed': state.crewFilter === id ? 'true' : 'false',
+            text: label, onclick: () => { state.crewFilter = state.crewFilter === id ? '' : id; draw(); },
+          });
+          chipsHost.appendChild(h('button', {
+            type: 'button', cls: 'ocw-chip', 'data-crew-count': 'all', 'aria-pressed': state.crewFilter ? 'false' : 'true',
+            text: `All ${total}`, onclick: () => { state.crewFilter = ''; draw(); },
+          }));
+          const n = (id) => groups[id].length;
+          if (n('needs')) chipsHost.appendChild(chip('needs', `${n('needs')} need${n('needs') === 1 ? 's' : ''} you`, 'amber'));
+          if (n('working')) chipsHost.appendChild(h('span', {}, [chip('working', `${n('working')} working`, 'green')]));
+          if (n('manager')) chipsHost.appendChild(chip('manager', `${n('manager')} with the manager`, 'blue'));
+          if (n('idle')) chipsHost.appendChild(chip('idle', `${n('idle')} idle`));
+          if (counts.subWorkers) chipsHost.appendChild(h('span', { cls: 'ocw-chip', 'data-static': 'true', 'data-crew-count': 'sub', text: `${counts.subWorkers} in sub-crews` }));
           const org = organization();
           if (org && org.crewBudget && org.crewBudget.limit) {
             const crew = org.crewBudget;
-            chips.push(h('span', { cls: 'ocw-chip', 'data-tone': crew.spent >= crew.limit ? 'amber' : null, 'data-crew-count': 'budget',
+            chipsHost.appendChild(h('span', { cls: 'ocw-chip', 'data-static': 'true', 'data-tone': crew.spent >= crew.limit ? 'amber' : null, 'data-crew-count': 'budget',
               text: `Crew ${money(crew.spent)} of ${money(crew.limit)}${crew.period === 'total' ? '' : ' this month'}` }));
           }
-          const hire = actionsOn ? button('+ Hire', () => openForm('hire'), 'primary', { 'data-crew-act': 'hire' }) : null;
-          body.appendChild(h('div', { cls: 'ocw-bar' }, [h('div', { cls: 'ocw-chips' }, chips), hire]));
+        }
+
+        function drawCrew() {
+          const result = overviewReady();
+          const now = Date.now();
+          if (!result) { drawCrewBar(null); return; }
+          const workers = Array.isArray(result.workers) ? result.workers : [];
+          const actionsOn = result.actions === true;
+          const counts = result.counts || {};
+          const groups = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
+          for (const worker of workers) groups[groupOf(worker)].push(worker);
+          drawCrewBar(result, groups, counts);
           if (state.form && state.form.kind === 'hire') body.appendChild(hireForm());
 
           const active = workers.filter((worker) => !worker.retired);
@@ -1344,18 +1486,29 @@ module.exports.default = gui.Plugin.define({
             drawEmpty(actionsOn ? 'No workers yet. Hire one to get started.' : 'No workers yet. Ask the manager session to hire one.',
               actionsOn && !(state.form && state.form.kind === 'hire') ? [button('Hire a worker', () => openForm('hire'), 'primary')] : []);
           }
-          const needs = workers.filter((worker) => worker.task && worker.task.needs && !worker.retired);
-          const rest = workers.filter((worker) => !needs.includes(worker));
-          const section = (title, list, id) => {
-            if (!list.length) return;
-            body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': id }, [
-              h('h3', { cls: 'ocw-section-title', text: `${title} (${list.length})` }),
-              ...list.map((worker) => workerCard(worker, active.filter((other) => other.sessionID !== worker.sessionID), actionsOn, now)),
+          const query = state.crewQuery.trim().toLowerCase();
+          const small = active.length <= SMALL_CREW;
+          let shown = 0;
+          for (const [id, title] of GROUPS) {
+            if (state.crewFilter && state.crewFilter !== id) continue;
+            const list = groups[id].filter((worker) => matchesQuery(worker, query));
+            if (!list.length) continue;
+            shown += list.length;
+            const folded = !query && !state.crewFilter &&
+              (state.groupShut.has(id) ? state.groupShut.get(id) : id === 'idle' && active.length > FOLD_IDLE);
+            body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': id, 'data-folded': folded ? 'true' : 'false' }, [
+              h('button', {
+                type: 'button', cls: 'ocw-group-head', 'data-crew-group': id, 'aria-expanded': folded ? 'false' : 'true',
+                onclick: () => { state.groupShut.set(id, !folded); draw(); },
+              }, [h('span', { cls: 'ocw-caret', 'aria-hidden': 'true', text: folded ? '▸' : '▾' }), h('span', { cls: 'ocw-section-title', text: `${title} (${list.length})` })]),
+              folded ? null : h('div', { cls: 'ocw-group' },
+                list.map((worker) => workerCard(worker, active.filter((other) => other.sessionID !== worker.sessionID), actionsOn, now, small))),
             ]));
-          };
-          section('Needs you', needs, 'needs');
-          section(needs.length ? 'Rest of the crew' : 'Crew', rest, 'crew');
-          if (org) drawOrganization(org, actionsOn, active);
+          }
+          if (workers.length && !shown) {
+            drawEmpty(query ? `No worker matches "${state.crewQuery.trim()}".` : 'Nobody in this group right now.',
+              [button('Show everyone', () => { state.crewFilter = ''; state.crewQuery = ''; crewSearch.value = ''; draw(); })]);
+          }
 
           const toggle = h('input', { type: 'checkbox', 'data-crew-all': 'input', 'aria-label': 'Show fired workers' });
           toggle.checked = state.retired;
@@ -1368,6 +1521,20 @@ module.exports.default = gui.Plugin.define({
           const list = Array.isArray(result.notes) ? result.notes.filter((note) => typeof note === 'string' && note) : [];
           notes.textContent = list.join(' ');
           notes.setAttribute('data-crew-notes', list.length ? 'present' : 'none');
+        }
+
+        // The Plan tab: goals, the queue, schedules and budgets.
+        function drawPlan() {
+          const result = overviewReady();
+          if (!result) return;
+          const org = organization();
+          if (!org) {
+            drawEmpty('Goals, the queue and budgets are turned off for this crew.');
+            return;
+          }
+          const workers = Array.isArray(result.workers) ? result.workers : [];
+          drawOrganization(org, result.actions === true, workers.filter((worker) => !worker.retired));
+          body.setAttribute('data-crew-rows', 'present');
         }
 
         // ---- notes view ---------------------------------------------------
@@ -1597,14 +1764,37 @@ module.exports.default = gui.Plugin.define({
           notes.setAttribute('data-crew-notes', list.length ? 'present' : 'none');
         }
 
+        // The sticky top bar needs a solid background: borrow the host's, since
+        // the panel itself is transparent. Falls back to the system Canvas.
+        function matchBackground() {
+          if (typeof getComputedStyle !== 'function' || !root.parentElement) return;
+          try {
+            for (let node = root.parentElement; node && node.nodeType === 1; node = node.parentElement) {
+              const color = getComputedStyle(node).backgroundColor;
+              if (color && color !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(color)) {
+                if (root.style.getPropertyValue('--ocw-bg') !== color) root.style.setProperty('--ocw-bg', color);
+                return;
+              }
+            }
+          } catch (error) { /* keep the fallback */ }
+        }
+
         function draw() {
           if (state.disposed) return;
+          matchBackground();
           state.held = false;
           for (const name of VIEWS) tabs.get(name).setAttribute('aria-pressed', name === state.view ? 'true' : 'false');
           const board = state.notes && state.notes.status === 'ok' && state.notes.counts ? state.notes.counts.active
             : state.overview && state.overview.noteBoard ? state.overview.noteBoard.active : 0;
           tabs.get('notes').textContent = board ? `Notes (${board})` : 'Notes';
+          const overview = state.overview && state.overview.status === 'ok' ? state.overview : null;
+          const crewSize = overview && Array.isArray(overview.workers) ? overview.workers.filter((worker) => !worker.retired).length : 0;
+          tabs.get('crew').textContent = crewSize ? `Crew (${crewSize})` : 'Crew';
+          // Plan shows only for a crew with goals, the queue or budgets on.
+          const planOff = overview && !organization() && state.view !== 'plan';
+          if (planOff) tabs.get('plan').setAttribute('hidden', 'hidden'); else tabs.get('plan').removeAttribute('hidden');
           if (state.view === 'notes') noteBar.removeAttribute('hidden'); else noteBar.setAttribute('hidden', 'hidden');
+          if (state.view === 'crew') crewBar.removeAttribute('hidden'); else crewBar.setAttribute('hidden', 'hidden');
           root.setAttribute('data-crew-current-view', state.view);
           // The panel itself scrolls; a live redraw keeps the reader's place.
           const scrolled = root.scrollTop;
@@ -1613,7 +1803,8 @@ module.exports.default = gui.Plugin.define({
           notes.textContent = '';
           notes.setAttribute('data-crew-notes', 'none');
           body.setAttribute('data-crew-rows', 'empty');
-          if (state.view === 'runs') drawRuns(); else if (state.view === 'notes') drawNotes(); else drawCrew();
+          if (state.view === 'runs') drawRuns(); else if (state.view === 'notes') drawNotes();
+          else if (state.view === 'plan') drawPlan(); else drawCrew();
           renderClock();
           if (scrolled && root.scrollTop !== scrolled) root.scrollTop = scrolled;
         }

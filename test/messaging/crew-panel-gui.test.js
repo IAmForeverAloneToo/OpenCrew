@@ -39,6 +39,9 @@ function findAll(el, match, out = []) {
 const find = (el, match) => findAll(el, match)[0];
 const byAttr = (root, key, value) => find(root, el => value === undefined ? key in el.attrs : el.attrs[key] === value);
 const click = (el) => { assert(el, 'element to click'); el.listeners.click(); };
+// Goals, the queue, schedules and the crew budget live on the Plan tab.
+const showPlan = async (m) => { click(byAttr(m.root, 'data-crew-view', 'plan')); await settle(); };
+const showCrew = async (m) => { click(byAttr(m.root, 'data-crew-view', 'crew')); await settle(); };
 function type(root, key, value) {
   const el = byAttr(root, 'data-crew-field', key);
   assert(el, `field ${key}`);
@@ -512,17 +515,23 @@ test('goals, the queue and budgets show under the crew when the server sends the
   const m = mount({ rpc: { crewOverview: async () => overview([worker()], { organization }) } });
   try {
     await settle();
+    // The worker's own budget is on its row; the crew budget is a chip.
+    assert.match(allText(m.root), /Budget: \$4\.50 of \$5\.00 this month/);
+    assert.match(allText(byAttr(m.root, 'data-crew-count', 'budget')), /Crew \$4\.50 of \$20\.00 this month/);
+    const alpha = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0001');
+    // 90% of the budget shows an amber meter.
+    assert.equal(find(alpha, el => el.attrs.class === 'ocw-meter').attrs['data-tone'], 'amber');
+    assert.equal(byAttr(m.root, 'data-crew-section', 'goals'), undefined, 'goals are on the Plan tab');
+    await showPlan(m);
     const text = allText(m.root);
     for (const expected of ['Goals (2)', 'Ship v1', '1 of 4 done · 1 to review · 1 in progress · 1 queued', 'Docs', 'Queue (1 waiting)',
       'Write the changelog', 'beta: Old task (its worker was retired)', 'Every 1h', 'Check CI · next in 30m',
-      'Budget: $4.50 of $5.00 this month', 'Crew $4.50 of $20.00 this month']) {
+      ]) {
       assert(text.includes(expected), expected);
     }
     assert.equal(byAttr(m.root, 'data-crew-goal', 'goal_b').attrs['data-depth'], '1');
-    assert.equal(byAttr(m.root, 'data-crew-budget').attrs['data-crew-budget'], 'ok');
-    // 90% of the budget shows an amber meter.
-    const alpha = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0001');
-    assert.equal(find(alpha, el => el.attrs.class === 'ocw-meter').attrs['data-tone'], 'amber');
+    assert.equal(m.root.attrs['data-crew-current-view'], 'plan');
+    assert.equal(m.calls.at(-1).method, 'crewOverview', 'the Plan tab reads the same overview');
   } finally { m.restore(); }
 });
 
@@ -532,11 +541,13 @@ test('a worker at its budget is marked, and a crew without organization data sho
   try {
     await settle();
     assert.match(allText(m.root), /Budget reached, no new work: \$5\.20 of \$5\.00 in total/);
+    await showPlan(m);
     assert.match(allText(m.root), /Queue \(0 waiting\) · paused/);
   } finally { m.restore(); }
   const plain = mount();
   try {
     await settle();
+    assert.equal(byAttr(plain.root, 'data-crew-view', 'plan').attrs.hidden, 'hidden', 'no Plan tab without organization data');
     assert.equal(byAttr(plain.root, 'data-crew-section', 'goals'), undefined);
     assert.equal(byAttr(plain.root, 'data-crew-section', 'queue'), undefined);
     assert.equal(byAttr(plain.root, 'data-crew-budget'), undefined);
@@ -570,6 +581,7 @@ test('goals, queue items, schedules and budgets each send the exact crewAct inpu
   const goalRow = () => byAttr(m.root, 'data-crew-goal', 'goal_a');
   try {
     await settle();
+    await showPlan(m);
     // A new goal, then a sub-goal with the parent already chosen.
     click(byAttr(m.root, 'data-crew-act', 'goal-new'));
     click(byAttr(m.root, 'data-crew-submit', 'goal'));
@@ -626,6 +638,7 @@ test('goals, queue items, schedules and budgets each send the exact crewAct inpu
     type(m.root, 'limit', '$1,250.5');
     click(byAttr(m.root, 'data-crew-submit', 'budget'));
     await settle();
+    await showCrew(m);
     const card = find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === 'ses_worker0001');
     click(byAttr(card, 'data-crew-act', 'budget'));
     assert.match(allText(m.root), /Budget for alpha/);
@@ -633,6 +646,7 @@ test('goals, queue items, schedules and budgets each send the exact crewAct inpu
     type(m.root, 'period', 'total');
     click(byAttr(m.root, 'data-crew-submit', 'budget'));
     await settle();
+    await showPlan(m);
     for (const row of ['crew', 'each', 'ses_worker0001']) {
       click(byAttr(byAttr(m.root, 'data-crew-budget-row', row), 'data-crew-act', 'budget-remove'));
       await settle();
@@ -668,12 +682,13 @@ test('assign can count toward a goal, and a paused queue offers resume', async (
   } });
   try {
     await settle();
-    assert.match(allText(m.root), /Nothing queued/);
     click(byAttr(m.root, 'data-crew-act', 'assign'));
     type(m.root, 'text', 'Write the README');
     type(m.root, 'goal', 'goal_a');
     click(byAttr(m.root, 'data-crew-submit', 'assign'));
     await settle();
+    await showPlan(m);
+    assert.match(allText(m.root), /Nothing queued/);
     click(byAttr(m.root, 'data-crew-act', 'queue-resume'));
     await settle();
     assert.deepEqual(acts.map(({ requestID, ...rest }) => rest), [
@@ -688,6 +703,7 @@ test('empty organization sections invite the first goal, task and budget; read-o
   const m = mount({ rpc: { crewOverview: async () => overview([worker()], { organization: empty }) } });
   try {
     await settle();
+    await showPlan(m);
     const text = allText(m.root);
     assert.match(text, /No goals yet/);
     assert.match(text, /Nothing queued/);
@@ -696,15 +712,17 @@ test('empty organization sections invite the first goal, task and budget; read-o
   const off = mount({ rpc: { crewOverview: async () => overview([worker()], { actions: false, organization: { ...empty, features: { goals: false, queue: true, budgets: false } } }) } });
   try {
     await settle();
+    await showPlan(off);
     for (const id of ['goals', 'queue', 'budgets']) assert.equal(byAttr(off.root, 'data-crew-section', id), undefined, id);
     assert.equal(byAttr(off.root, 'data-crew-act', 'goal-new'), undefined);
   } finally { off.restore(); }
   const partial = mount({ rpc: { crewOverview: async () => overview([worker()], { organization: { ...empty, features: { goals: false, queue: true, budgets: false } } }) } });
   try {
     await settle();
+    assert.equal(byAttr(partial.root, 'data-crew-act', 'budget'), undefined, 'no Set budget with budgets off');
+    await showPlan(partial);
     assert.equal(byAttr(partial.root, 'data-crew-section', 'goals'), undefined);
     assert(byAttr(partial.root, 'data-crew-section', 'queue'));
-    assert.equal(byAttr(partial.root, 'data-crew-act', 'budget'), undefined, 'no Set budget with budgets off');
   } finally { partial.restore(); }
 });
 
@@ -944,8 +962,9 @@ test('a submitted report waits for the manager session; only an ignored reminder
     assert.match(calm, /Sent to the manager .*; it reviews the report\./);
     assert.doesNotMatch(calm, /Ready for your review/);
     assert.equal(byAttr(card('ses_worker0006'), 'data-crew-act', 'accept').attrs['data-kind'], undefined, 'Accept stays available but does not lead');
-    const crewSection = byAttr(m.root, 'data-crew-section', 'crew');
-    assert(find(crewSection, el => el.attrs['data-crew-worker'] === 'ses_worker0006'), 'a report the manager is reviewing is not under Needs you');
+    const withManager = byAttr(m.root, 'data-crew-section', 'manager');
+    assert(find(withManager, el => el.attrs['data-crew-worker'] === 'ses_worker0006'), 'a report the manager is reviewing is under With the manager');
+    assert.match(allText(withManager), /With the manager \(1\)/);
 
     const late = allText(card('ses_worker0007'));
     assert.match(late, /Manager hasn't reviewed/);
@@ -962,4 +981,110 @@ test('the panel is its own scroll container, so a long crew can be scrolled in t
   for (const part of ['overflow-y:auto', 'min-height:0', 'height:100%', 'align-content:start']) {
     assert(rule.includes(part), `.ocw has ${part}`);
   }
+});
+
+// A crew big enough that rows start shut: one needs the person, two work,
+// one waits for the manager and six are idle.
+function bigCrew() {
+  const idle = (i) => worker({
+    sessionID: `ses_idle000${i}`, name: `idle-${i}`, state: 'idle', busySince: null, idleSince: Date.now() - 60_000, task: null, reply: null,
+    model: { pinned: false, providerID: 'prov', id: 'model-p', effort: null, source: 'project' },
+  });
+  return [
+    worker({ sessionID: 'ses_work0001', name: 'alpha' }),
+    worker({ sessionID: 'ses_work0002', name: 'beta', task: { ...worker().task, assignmentID: 'asg_0002', summary: 'Fix the login bug' } }),
+    worker({ sessionID: 'ses_stuck001', name: 'gamma', state: 'idle', busySince: null, idleSince: Date.now() - 60_000,
+      task: { ...worker().task, assignmentID: 'asg_0003', status: 'blocked', workState: 'blocked', phase: 'blocked', needs: 'blocked', canRetry: true, summary: 'Deploy the API' } }),
+    worker({ sessionID: 'ses_review01', name: 'delta', state: 'idle', busySince: null, idleSince: Date.now() - 60_000,
+      task: { ...worker().task, assignmentID: 'asg_0004', status: 'submitted', workState: 'submitted', phase: 'review', canReview: true, summary: 'Audit the docs' } }),
+    ...[1, 2, 3, 4, 5, 6].map(idle),
+  ];
+}
+
+test('the crew is grouped by what is happening, and rows open on click', async () => {
+  const m = mount({ rpc: { crewOverview: async () => overview(bigCrew()) } });
+  const card = id => find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === id);
+  try {
+    await settle();
+    const sections = findAll(m.root, el => 'data-crew-section' in el.attrs).map(el => el.attrs['data-crew-section']);
+    assert.deepEqual(sections, ['needs', 'working', 'manager', 'idle']);
+    assert.match(allText(m.root), /Needs you \(1\)[\s\S]*Working \(2\)[\s\S]*With the manager \(1\)[\s\S]*Idle and done \(6\)/);
+    assert.equal(byAttr(m.root, 'data-crew-view', 'crew')._text, 'Crew (10)');
+
+    // A row that needs the person starts open; the others are one line.
+    assert.equal(card('ses_stuck001').attrs['data-open'], 'true');
+    assert(byAttr(card('ses_stuck001'), 'data-crew-act', 'retry'));
+    assert.equal(card('ses_work0002').attrs['data-open'], 'false');
+    assert.match(allText(card('ses_work0002')), /beta[\s\S]*In progress[\s\S]*Fix the login bug/);
+    assert.equal(byAttr(card('ses_work0002'), 'data-crew-open'), undefined, 'a shut row shows no buttons');
+    click(byAttr(card('ses_work0002'), 'data-crew-row', 'ses_work0002'));
+    assert.equal(card('ses_work0002').attrs['data-open'], 'true');
+    assert.equal(byAttr(card('ses_work0002'), 'data-crew-row').attrs['aria-expanded'], 'true');
+    assert(byAttr(card('ses_work0002'), 'data-crew-open', 'ses_work0002'));
+    assert.match(allText(card('ses_work0002')), /asg_0002/, 'the IDs show once the row is open');
+    // The row stays open across a live refresh, and shuts on a second click.
+    m.emit();
+    await settle();
+    assert.equal(card('ses_work0002').attrs['data-open'], 'true');
+    click(byAttr(card('ses_work0002'), 'data-crew-row', 'ses_work0002'));
+    assert.equal(card('ses_work0002').attrs['data-open'], 'false');
+
+    // Idle and done starts folded for a big crew, and unfolds on click.
+    const idle = () => byAttr(m.root, 'data-crew-section', 'idle');
+    assert.equal(idle().attrs['data-folded'], 'true');
+    assert.equal(card('ses_idle0001'), undefined);
+    click(byAttr(m.root, 'data-crew-group', 'idle'));
+    assert.equal(idle().attrs['data-folded'], 'false');
+    click(byAttr(card('ses_idle0001'), 'data-crew-row', 'ses_idle0001'));
+    assert.doesNotMatch(allText(card('ses_idle0001')), /model-p/, 'the project default model is not shown');
+    click(byAttr(m.root, 'data-crew-group', 'needs'));
+    assert.equal(card('ses_stuck001'), undefined, 'any group folds');
+  } finally { m.restore(); }
+});
+
+test('count chips filter the crew, search narrows it, and + Hire opens the hire form', async () => {
+  const m = mount({ rpc: { crewOverview: async () => overview(bigCrew()) } });
+  const shown = () => findAll(m.root, el => el.tag === 'article').map(el => el.attrs['data-crew-worker']);
+  try {
+    await settle();
+    const chips = findAll(byAttr(m.root, 'data-crew-chips', 'bar'), el => 'data-crew-count' in el.attrs).map(el => [el.attrs['data-crew-count'], el._text]);
+    assert.deepEqual(chips, [['all', 'All 10'], ['needs', '1 needs you'], ['working', '2 working'], ['manager', '1 with the manager'], ['idle', '6 idle']]);
+    click(byAttr(m.root, 'data-crew-count', 'working'));
+    assert.deepEqual(shown(), ['ses_work0001', 'ses_work0002']);
+    assert.equal(byAttr(m.root, 'data-crew-count', 'working').attrs['aria-pressed'], 'true');
+    click(byAttr(m.root, 'data-crew-count', 'idle'));
+    assert.equal(shown().length, 6, 'a filtered group is never folded');
+    click(byAttr(m.root, 'data-crew-count', 'idle'));
+    assert.equal(byAttr(m.root, 'data-crew-count', 'all').attrs['aria-pressed'], 'true', 'a second click clears the filter');
+
+    const search = byAttr(m.root, 'data-crew-search', 'input');
+    search.value = 'LOGIN';
+    search.listeners.input();
+    assert.deepEqual(shown(), ['ses_work0002'], 'search matches task text, any case');
+    search.value = 'idle-3';
+    search.listeners.input();
+    assert.deepEqual(shown(), ['ses_idle0003'], 'search matches names and opens folded groups');
+    m.emit();
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-search', 'input'), search, 'the search box survives a live refresh');
+    search.value = 'nobody here';
+    search.listeners.input();
+    assert.match(allText(m.root), /No worker matches "nobody here"/);
+    click(find(m.root, el => el.tag === 'button' && el._text === 'Show everyone'));
+    assert.equal(search.value, '');
+    assert.equal(shown().length, 4, 'everyone, with Idle and done folded again');
+
+    click(byAttr(m.root, 'data-crew-view', 'notes'));
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-bar', 'bar').attrs.hidden, 'hidden', 'the crew bar shows only on the Crew tab');
+    click(byAttr(m.root, 'data-crew-act', 'hire'));
+    await settle();
+    assert.equal(m.root.attrs['data-crew-current-view'], 'crew');
+    assert(byAttr(m.root, 'data-crew-submit', 'hire'), '+ Hire opens the hire form on the Crew tab');
+  } finally { m.restore(); }
+});
+
+test('the top bar sticks while the crew scrolls', () => {
+  const rule = /\n\.ocw-top\{([^}]*)\}/.exec(guiCode)?.[1] ?? '';
+  for (const part of ['position:sticky', 'top:0', 'background:var(--ocw-bg']) assert(rule.includes(part), `.ocw-top has ${part}`);
 });
