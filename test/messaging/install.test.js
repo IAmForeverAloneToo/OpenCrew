@@ -339,7 +339,7 @@ test('role agents: an edited copy and an unrelated same-name file are kept, an u
 
   // The person sets a model on the explorer. A reinstall keeps it.
   const explorer = join(paths.agentsDir, 'opencrew-explorer.md');
-  writeFileSync(explorer, read(explorer).replace('mode: all', 'mode: all\nmodel: opencode/big-pickle'));
+  writeFileSync(explorer, read(explorer).replace('mode: subagent', 'mode: subagent\nmodel: opencode/big-pickle'));
   // The fixer is unchanged but the installed plugin shipped an older copy of it.
   const fixer = join(paths.agentsDir, 'opencrew-fixer.md');
   const older = read(fixer).replace('You are the fixer', 'You were the fixer');
@@ -355,6 +355,46 @@ test('role agents: an edited copy and an unrelated same-name file are kept, an u
   assert(!existsSync(fixer), 'an unchanged role agent is removed');
   assert(existsSync(join(removed.backupDir, 'agents', 'opencrew-fixer.md')));
   assert(existsSync(explorer) && existsSync(mine), 'edited and unrelated agents stay');
+});
+
+test('role agents: an edited copy from before they were hidden gets only its mode line changed', t => {
+  const home = fakeHome(t, 'install-agents-hide');
+  const paths = installPaths({ home, env: ENV });
+  mkdirSync(paths.agentsDir, { recursive: true });
+  for (const name of ['opencrew-explorer.md', 'opencrew-fixer.md', 'opencrew-reviewer.md']) {
+    assert.match(read(join(REPO, 'agents', name)), /^mode: subagent$/m, `${name} stays out of the Build/Plan picker`);
+  }
+  const shipped = name => read(join(REPO, 'agents', name));
+  run(home);
+  // The installed plugin is a version that shipped the role agents as mode all.
+  for (const name of ['opencrew-explorer.md', 'opencrew-fixer.md', 'opencrew-reviewer.md']) {
+    writeFileSync(join(paths.pluginDir, 'agents', name), shipped(name).replace('mode: subagent', 'mode: all'));
+  }
+  // The person edited two of them: their own model line.
+  const explorer = join(paths.agentsDir, 'opencrew-explorer.md');
+  const edited = shipped('opencrew-explorer.md').replace('mode: subagent', 'mode: all\nmodel: acme/small');
+  writeFileSync(explorer, edited);
+  // The same edit saved with Windows line endings.
+  const reviewer = join(paths.agentsDir, 'opencrew-reviewer.md');
+  writeFileSync(reviewer, shipped('opencrew-reviewer.md').replace('mode: subagent', 'mode: all\nmodel: acme/big').replace(/\n/g, '\r\n'));
+  // A same-name file OpenCrew did not write keeps its mode.
+  const fixer = join(paths.agentsDir, 'opencrew-fixer.md');
+  writeFileSync(fixer, '---\ndescription: my own fixer\nmode: all\n---\nMine.\n');
+
+  assert.deepEqual(run(home, { dryRun: true }).agents.map(a => a.action), ['hide', 'kept', 'hide']);
+  const report = run(home, { force: true });
+  assert.deepEqual(report.agents.map(a => a.action), ['hide', 'kept', 'hide']);
+  assert.equal(read(explorer), edited.replace('mode: all', 'mode: subagent'), 'only the mode line changes');
+  assert.match(read(reviewer), /\r\nmode: subagent\r\nmodel: acme\/big\r\n/);
+  assert(!/(^|[^\r])\n/.test(read(reviewer)), 'line endings are kept');
+  assert.equal(read(fixer), '---\ndescription: my own fixer\nmode: all\n---\nMine.\n');
+  assert.equal(read(join(report.backupDir, 'agents', 'opencrew-explorer.md')), edited, 'the old copy is backed up');
+
+  // Later the person lists the explorer in the picker on purpose. Reinstalls keep that.
+  writeFileSync(explorer, read(explorer).replace('mode: subagent', 'mode: all'));
+  const again = run(home, { force: true });
+  assert.deepEqual(again.agents.map(a => a.action), ['kept', 'kept', 'kept']);
+  assert.match(read(explorer), /^mode: all$/m);
 });
 
 test('runs status, resume and pause change only the run mode of the installed mailbox', async t => {

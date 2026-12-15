@@ -392,8 +392,28 @@ function planAgents(paths) {
     const current = fs.readFileSync(target);
     if (current.equals(fs.readFileSync(path.join(SHIPPED_AGENTS, name)))) return { name, target, action: 'current' };
     const shipped = path.join(paths.pluginDir, 'agents', name);
-    return { name, target, action: exists(shipped) && fs.readFileSync(shipped).equals(current) ? 'update' : 'kept' };
+    if (!exists(shipped)) return { name, target, action: 'kept' };
+    const installed = fs.readFileSync(shipped);
+    if (installed.equals(current)) return { name, target, action: 'update' };
+    // Upgrading from a version that listed the role agents in the picker.
+    const hide = /^mode:[ \t]*all[ \t]*\r?$/m.test(installed.toString('utf8'))
+      && hiddenRoleAgent(current.toString('utf8'), fs.readFileSync(path.join(SHIPPED_AGENTS, name), 'utf8')) !== null;
+    return { name, target, action: hide ? 'hide' : 'kept' };
   });
+}
+
+// Role agents used to ship as `mode: all`, which lists them in the Build/Plan
+// agent picker. They now ship as `mode: subagent`. On the upgrade from such a
+// version, an edited copy keeps its edits and gets only that one line
+// changed, and only while it is still OpenCrew's (same description line);
+// otherwise null. Later installs leave a mode the person chose alone.
+function hiddenRoleAgent(text, shippedText) {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  const description = /^description:.*$/m.exec(shippedText)?.[0];
+  if (!front || !description || !front[1].split(/\r?\n/).includes(description)) return null;
+  const changed = front[1].replace(/^mode:[ \t]*all[ \t]*(\r?)$/m, 'mode: subagent$1');
+  const start = text.indexOf('\n') + 1;
+  return changed === front[1] ? null : text.slice(0, start) + changed + text.slice(start + front[1].length);
 }
 
 function writeAtomic(file, text) {
@@ -482,6 +502,16 @@ export function install({ home, env = process.env, dryRun = false, force = false
     SKILLS.forEach((name, i) => fs.cpSync(path.join(paths.pluginDir, 'skills', name), paths.skillDirs[i], { recursive: true }));
     for (const agent of report.agents) {
       if (agent.action === 'current' || agent.action === 'kept') continue;
+      if (agent.action === 'hide') {
+        const text = fs.readFileSync(agent.target, 'utf8');
+        const hidden = hiddenRoleAgent(text, fs.readFileSync(path.join(paths.pluginDir, 'agents', agent.name), 'utf8'));
+        fs.mkdirSync(path.join(backupDir, 'agents'), { recursive: true });
+        fs.copyFileSync(agent.target, path.join(backupDir, 'agents', agent.name));
+        record.moved.push({ from: agent.target, to: path.join(backupDir, 'agents', agent.name) });
+        saveRecord();
+        if (hidden !== null) writeAtomic(agent.target, hidden);
+        continue;
+      }
       if (agent.action === 'update') {
         record.moved.push({ from: agent.target, to: moveInto(agent.target, backupDir, `agents/${agent.name}`) });
         saveRecord();
@@ -593,7 +623,7 @@ function printInstall(report) {
   if (report.upgrade) lines.push(`  Upgrade from: ${report.upgrade}`);
   lines.push(`  Plugin: ${report.pluginDir}`);
   lines.push(`  Skills: ${(report.skills ?? [report.skill]).join(', ')}`);
-  const agentWord = { install: 'added', update: 'updated', current: 'up to date', kept: 'kept your edited copy' };
+  const agentWord = { install: 'added', update: 'updated', current: 'up to date', kept: 'kept your edited copy', hide: 'kept your edits, hidden from the agent picker' };
   lines.push(`  Agents: ${report.agents.map(a => `${a.name.replace(/\.md$/, '')} (${agentWord[a.action]})`).join(', ')}`);
   lines.push(`  Config: ${report.config}${report.configChanges.length ? ` (${report.configChanges.join('; ')})` : ' (already up to date)'}`);
   lines.push(`  Mailbox: ${report.mailbox.dir} (${report.mailbox.state === 'new' ? 'created on first start' : 'existing, kept in place'})`);

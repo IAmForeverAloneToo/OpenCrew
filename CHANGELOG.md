@@ -28,6 +28,12 @@ The first version to be published to npm.
   panel's forms and in `opencrew_workers`, with the closest real name, and
   hires on that tier are refused with that reason instead of failing in the
   middle of a job.
+- The role agents (`opencrew-explorer`, `opencrew-fixer`, `opencrew-reviewer`)
+  no longer show in OpenCode's Build/Plan agent picker. They ship as
+  subagents now: sessions still call them as native subagents, the manager
+  still hires workers as them and model tiers still use their model lines. The
+  installer switches the mode line of a copy you edited and keeps the rest of
+  your edits.
 - The panel's status marks move when something is happening: a working
   worker's mark turns like OpenCode's own busy mark, one waiting to start or
   with the manager pulses softly, and one that needs you sends out an amber

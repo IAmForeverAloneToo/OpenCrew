@@ -4,6 +4,11 @@ OpenCrew installs three OpenCode agents for jobs that are too small to hire a
 worker for. They are ordinary agent files, so you can use them as native
 subagents for one-off work, or as the agent behind a hired worker.
 
+They are subagents (`mode: subagent`), so they stay out of the Build/Plan
+agent picker: you don't switch to them yourself, sessions call them and the
+manager hires workers as them. To list one in the picker anyway, set its
+`mode` to `all` in your copy.
+
 | Agent | What it does | Can edit files |
 | --- | --- | --- |
 | `opencrew-explorer` | Quick read-only checks: finds code, reads files, runs read-only commands and looks up docs, then answers in a few lines with `path:line` evidence. | No |
@@ -35,7 +40,7 @@ a line to the agent's front matter in `~/.config/opencode/agents/`:
 ```markdown
 ---
 description: Quick read-only checks. ...
-mode: all
+mode: subagent
 model: providerID/modelID#variant
 steps: 40
 ```

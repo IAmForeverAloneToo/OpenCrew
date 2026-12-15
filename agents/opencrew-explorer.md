@@ -1,6 +1,6 @@
 ---
 description: Quick read-only checks. Finds code, reads files, runs read-only commands and looks up docs, then answers in a few lines. Use it for "check this", "where is", "does X still work". It never edits files.
-mode: all
+mode: subagent
 steps: 40
 permissions:
   - action: "*"

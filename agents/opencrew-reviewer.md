@@ -1,6 +1,6 @@
 ---
 description: Second opinion on risky work. Reviews a plan, a diff or a worker's report for bugs, regressions and simpler alternatives, without editing. Use it before a high-risk change, after two failed fixes, or before accepting important work.
-mode: all
+mode: subagent
 steps: 60
 permissions:
   - action: "*"

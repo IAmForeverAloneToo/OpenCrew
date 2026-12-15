@@ -1,6 +1,6 @@
 ---
 description: Bounded code changes. Makes a clearly scoped edit across one or a few files, runs the relevant checks and reports what changed. Use it for mechanical or well-specified edits, not for open-ended investigation or design decisions.
-mode: all
+mode: subagent
 steps: 80
 permissions:
   - action: question
