@@ -110,4 +110,15 @@ test('loop options: request deadline and retention have safe defaults, accept 0 
   const bad = readLoopOptions({ requestDeadlineMs: 5, retentionDays: '7' });
   assert.equal(bad.requestDeadlineMs, 30 * 60_000);
   assert.equal(bad.retentionMs, 30 * DAY);
+
+  // The review reminder: one minute after the manager's turn by default; it
+  // keeps the watch running even with the stall watch off.
+  assert.equal(defaults.reviewAfterMs, 60_000);
+  const reviewOnly = readLoopOptions({ stallAfterMs: 0 });
+  assert.equal(reviewOnly.stallAfterMs, 0);
+  assert(reviewOnly.watchEveryMs > 0);
+  const neither = readLoopOptions({ stallAfterMs: 0, reviewAfterMs: 0 });
+  assert.equal(neither.reviewAfterMs, 0);
+  assert.equal(neither.watchEveryMs, 0);
+  assert.equal(readLoopOptions({ reviewAfterMs: -1 }).reviewAfterMs, 60_000);
 });

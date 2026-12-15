@@ -265,13 +265,15 @@ test('the panel shows each lead with its crew as a tree and does not count their
   assert.equal(crew.members[0].sessionID, a);
   assert.equal(crew.members[0].name, 'hunter');
   assert.equal(crew.members[0].role, 'log hunter');
-  assert.deepEqual(crew.members[0].task, { phase: 'review', needs: 'review', summary: 'Search the logs', updatedAt: crew.members[0].task.updatedAt });
+  assert.deepEqual(crew.members[0].task, { phase: 'review', needs: null, summary: 'Search the logs', updatedAt: crew.members[0].task.updatedAt });
   assert.equal(crew.members[0].crew, null);
   // The lead's own panel shows the hunter as its ordinary worker card.
   const own = await host.panelCall('crewOverview', { manager: lead });
   assert.equal(own.status, 'ok');
   assert.equal(own.workers[0].sessionID, a);
-  assert.equal(own.counts.needsYou, 1);
+  // The lead session reviews it; nothing needs the person yet.
+  assert.equal(own.workers[0].task.phase, 'review');
+  assert.equal(own.counts.needsYou, 0);
 
   // Firing the lead from the panel retires the crew too.
   const fired = await host.panelCall('crewAct', { manager: TOP, requestID: `req_${process.pid}_sub`, action: 'fire', worker: lead });

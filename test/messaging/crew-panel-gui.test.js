@@ -922,3 +922,44 @@ test('the notes view explains an empty board, no crew, notes turned off and a re
     assert(byAttr(readOnly.root, 'data-crew-act', 'notes-export'), 'a read-only panel can still export');
   } finally { readOnly.restore(); }
 });
+
+test('a submitted report waits for the manager session; only an ignored reminder makes it the person\'s', async () => {
+  const sent = Date.now() - 90_000;
+  const waiting = worker({
+    sessionID: 'ses_worker0006', name: 'zeta', state: 'idle', busySince: null, idleSince: Date.now() - 60_000,
+    task: { ...worker().task, assignmentID: 'asg_0006', attemptID: 'att_0006', status: 'submitted', workState: 'submitted', phase: 'review', needs: null,
+      canReview: true, canClose: false, review: { sentAt: sent, remindedAt: null, overdue: false } },
+  });
+  const ignored = worker({
+    sessionID: 'ses_worker0007', name: 'eta', state: 'idle', busySince: null, idleSince: Date.now() - 60_000,
+    task: { ...worker().task, assignmentID: 'asg_0007', attemptID: 'att_0007', status: 'submitted', workState: 'submitted', phase: 'review', needs: 'review',
+      canReview: true, canClose: false, review: { sentAt: sent, remindedAt: sent + 30_000, overdue: true } },
+  });
+  const m = mount({ rpc: { crewOverview: async () => overview([waiting, ignored]) } });
+  const card = id => find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === id);
+  try {
+    await settle();
+    const calm = allText(card('ses_worker0006'));
+    assert.match(calm, /Waiting for manager review/);
+    assert.match(calm, /Sent to the manager .*; it reviews the report\./);
+    assert.doesNotMatch(calm, /Ready for your review/);
+    assert.equal(byAttr(card('ses_worker0006'), 'data-crew-act', 'accept').attrs['data-kind'], undefined, 'Accept stays available but does not lead');
+    const crewSection = byAttr(m.root, 'data-crew-section', 'crew');
+    assert(find(crewSection, el => el.attrs['data-crew-worker'] === 'ses_worker0006'), 'a report the manager is reviewing is not under Needs you');
+
+    const late = allText(card('ses_worker0007'));
+    assert.match(late, /Manager hasn't reviewed/);
+    assert.match(late, /The manager was reminded but has not reviewed this report/);
+    assert.equal(byAttr(card('ses_worker0007'), 'data-crew-act', 'accept').attrs['data-kind'], 'primary');
+    const needs = byAttr(m.root, 'data-crew-section', 'needs');
+    assert(find(needs, el => el.attrs['data-crew-worker'] === 'ses_worker0007'), 'an ignored reminder puts the review under Needs you');
+    assert.match(allText(m.root), /1 needs you/);
+  } finally { m.restore(); }
+});
+
+test('the panel is its own scroll container, so a long crew can be scrolled in the side panel', () => {
+  const rule = /\n\.ocw\{([^}]*)\}/.exec(guiCode)?.[1] ?? '';
+  for (const part of ['overflow-y:auto', 'min-height:0', 'height:100%', 'align-content:start']) {
+    assert(rule.includes(part), `.ocw has ${part}`);
+  }
+});

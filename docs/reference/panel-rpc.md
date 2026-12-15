@@ -27,7 +27,11 @@ A worker is `{sessionID, name, role, state, retired, hiredAt, busySince,
 idleSince, model, task, reply}`. `task` is `null` or `{assignmentID, attemptID,
 revision, status, workState, admission, phase, needs, summary, createdAt,
 updatedAt, admittedAt, nudgedAt, stalledAt, canRetry, canHandOff, canClose,
-canReview}`. `reply` is `null` or `{kind: "report"|"message", state, excerpt,
+canReview, review}`. `review` is `null` except for a submitted task:
+`{sentAt, remindedAt, overdue}`, when the report reached the manager and when
+it was reminded to review it. A submitted task has `needs: null` (the manager
+reviews it) until `overdue`: the manager ended its turn after the reminder
+without a review, or the report or reminder could not be delivered. `reply` is `null` or `{kind: "report"|"message", state, excerpt,
 at}`. Text fields are one line: `summary` at most 140 characters, `role` 120,
 `excerpt` 240.
 

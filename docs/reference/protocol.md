@@ -105,6 +105,19 @@ transcript calls it.
   like a blocked one, or close it. Both steps are outbox rows (`nudge`,
   `stall`) written with their mail in one transaction, so restarts and several
   OpenCode windows on one mailbox never repeat them; no schema change.
+- Review watch: a submitted report is the manager session's to review. When
+  its delivered report has no review, the manager's turn ended after the
+  report reached it, at least `reviewAfterMs` ago, its last turn did not fail,
+  and it has no other open, picked-up or changes-requested work that is not
+  stalled (that work's report wakes it anyway), the manager is woken once
+  with `[opencrew] REVIEW PENDING`, listing every such report. The reminder is
+  one mail with a `review_nudge` outbox row per attempt, written in one
+  transaction, so each report is reminded about once. A reminder whose
+  reports were all reviewed or closed before delivery is not sent. The
+  panel's `crewOverview` shows a submitted task with `needs: null` and
+  `review: {sentAt, remindedAt, overdue}`; `overdue` (and `needs: "review"`)
+  only once the manager's turn after the reminder ended without a review, or
+  the report or reminder could not be delivered.
 - Model failures: when OpenCode reports that an active worker's turn failed
   (`session.execution.failed`: out of credits, a usage limit, an unknown
   model, a provider outage), the worker cannot continue and a reminder would

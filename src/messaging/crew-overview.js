@@ -64,14 +64,17 @@ function finite(value) {
 }
 
 // What the task is doing now, in the panel's words, and what (if anything)
-// the manager must do about it.
-export function taskPhase({ status, workState, admission, stalled }) {
+// the person watching the panel must do about it. A submitted report is the
+// manager session's to review: it is sent the report and, if its turn ends
+// without a review, one reminder. Only when that reminder went unanswered,
+// or the report could not reach it, does the review need the person.
+export function taskPhase({ status, workState, admission, stalled, reviewOverdue = false }) {
   if (status === 'accepted' || status === 'reviewed') return { phase: 'done', needs: null };
   if (status === 'closed') return { phase: 'closed', needs: null };
   if (admission === 'failed' && ['open', 'picked_up'].includes(status)) return { phase: 'undelivered', needs: 'delivery' };
   if (stalled) return { phase: 'stalled', needs: 'stalled' };
   if (status === 'blocked') return { phase: 'blocked', needs: 'blocked' };
-  if (status === 'submitted') return { phase: 'review', needs: 'review' };
+  if (status === 'submitted') return { phase: 'review', needs: reviewOverdue ? 'review' : null };
   if (status === 'changes_requested') return { phase: 'changes', needs: 'changes' };
   if (status === 'picked_up' || workState === 'picked_up') return { phase: 'working', needs: null };
   if (status === 'open') return { phase: admission === 'admitted' ? 'delivered' : 'queued', needs: null };
@@ -83,7 +86,7 @@ const ASSIGNMENT_COLUMNS = 'id, manager_session, text, status, current_attempt_i
 // Every live task of a worker, newest first, and the one the card leads
 // with: the newest that needs the manager, else the newest live one. A
 // worker with nothing live shows its last finished task.
-function readTasks(db, workerID, assignmentsReady) {
+function readTasks(db, workerID, assignmentsReady, reviewer = null) {
   const none = { task: null, tasks: [], moreTasks: 0 };
   if (!assignmentsReady) return none;
   const marks = LIVE_STATUSES.map(() => '?').join(',');
@@ -95,7 +98,7 @@ function readTasks(db, workerID, assignmentsReady) {
     const last = db.prepare(
       `SELECT ${ASSIGNMENT_COLUMNS} FROM assignments WHERE worker_session=? ORDER BY created_at DESC, id DESC LIMIT 1`
     ).get(workerID);
-    return last ? { task: describeTask(db, last), tasks: [], moreTasks: 0 } : none;
+    return last ? { task: describeTask(db, last, reviewer), tasks: [], moreTasks: 0 } : none;
   }
   let moreTasks = 0;
   if (live.length > OVERVIEW_MAX_TASKS) {
@@ -103,11 +106,14 @@ function readTasks(db, workerID, assignmentsReady) {
     const total = db.prepare(`SELECT COUNT(*) AS n FROM assignments WHERE worker_session=? AND status IN (${marks})`).get(workerID, ...LIVE_STATUSES);
     moreTasks = Math.max(0, Number(total?.n ?? 0) - OVERVIEW_MAX_TASKS);
   }
-  const tasks = live.map(row => describeTask(db, row));
-  return { task: tasks.find(task => task.needs) ?? tasks[0], tasks, moreTasks };
+  const tasks = live.map(row => describeTask(db, row, reviewer));
+  // Then a report waiting for the manager's review, then the newest.
+  return { task: tasks.find(task => task.needs) ?? tasks.find(task => task.phase === 'review') ?? tasks[0], tasks, moreTasks };
 }
 
-function describeTask(db, assignment) {
+// reviewer: { session, idleAt } of the manager whose panel this is, or null
+// (a sub-crew member, reviewed by its lead).
+function describeTask(db, assignment, reviewer = null) {
   const attempt = db.prepare(
     `SELECT id, revision, state, text, idempotency_source, created_at, updated_at FROM assignment_attempts WHERE id=?`
   ).get(assignment.current_attempt_id) ?? null;
@@ -116,7 +122,7 @@ function describeTask(db, assignment) {
      WHERE attempt_id=? AND kind='assignment' ORDER BY created_at DESC, id DESC LIMIT 1`
   ).get(assignment.current_attempt_id) ?? null;
   const watch = kind => db.prepare(
-    `SELECT created_at FROM assignment_outbox WHERE attempt_id=? AND kind=? ORDER BY created_at DESC, id DESC LIMIT 1`
+    `SELECT created_at, status, admitted_at FROM assignment_outbox WHERE attempt_id=? AND kind=? ORDER BY created_at DESC, id DESC LIMIT 1`
   ).get(assignment.current_attempt_id, kind) ?? null;
   const nudge = watch('nudge');
   const stall = watch('stall');
@@ -127,7 +133,20 @@ function describeTask(db, assignment) {
   const workState = attempt?.state ?? null;
   const open = ['open', 'picked_up'].includes(status) && ['created', 'picked_up'].includes(workState);
   const stalled = Boolean(stall) && open;
-  const { phase, needs } = taskPhase({ status, workState, admission, stalled });
+  let review = null;
+  if (status === 'submitted' && workState === 'submitted') {
+    const report = watch('report');
+    const reminder = watch('review_nudge');
+    const sentAt = report?.status === 'admitted' ? finite(report.admitted_at) : null;
+    const remindedAt = reminder?.status === 'admitted' ? finite(reminder.admitted_at) : null;
+    const ownReview = reviewer && reviewer.session === assignment.manager_session;
+    // The reminder reached the manager and its turn after it ended with no
+    // review, or the report or reminder could not be delivered.
+    const ignored = Boolean(ownReview && remindedAt !== null && reviewer.idleAt !== null && reviewer.idleAt > remindedAt);
+    const undeliverable = Boolean(ownReview && (report?.status === 'failed' || reminder?.status === 'failed'));
+    review = { sentAt, remindedAt, overdue: ignored || undeliverable };
+  }
+  const { phase, needs } = taskPhase({ status, workState, admission, stalled, reviewOverdue: review?.overdue === true });
   const handOffable = stalled || status === 'blocked' || status === 'changes_requested';
   // A revision sent by a change request can still go to another worker
   // until this one picks it up. It is not retried: it was just sent.
@@ -151,6 +170,7 @@ function describeTask(db, assignment) {
     canHandOff: handOffable || freshRevision,
     canClose: ['open', 'picked_up', 'blocked', 'changes_requested'].includes(status),
     canReview: status === 'submitted',
+    review,
   };
 }
 
@@ -233,6 +253,17 @@ export async function readCrewOverview({
     mail: tableExists(db, 'mail'),
   };
   const modelView = makeWorkerModelView(getModelScope);
+  // The manager's own session is read only when it was reminded to review.
+  const reviewer = { session: manager, idleAt: null };
+  try {
+    if (tables.assignments && db.prepare(
+      `SELECT 1 FROM assignment_outbox o JOIN assignments a ON a.id=o.assignment_id
+       WHERE a.manager_session=? AND a.status='submitted' AND o.kind='review_nudge' LIMIT 1`
+    ).get(manager)) {
+      const info = await getSessionInfo(manager);
+      if (sessionState(info) === 'idle') reviewer.idleAt = sessionTime(info, 'idle');
+    }
+  } catch { reviewer.idleAt = null; }
   const subRoom = { left: OVERVIEW_MAX_SUB_WORKERS };
   const workers = [];
   let omitted = 0;
@@ -248,7 +279,7 @@ export async function readCrewOverview({
     let moreTasks = 0;
     let reply = null;
     try {
-      ({ task, tasks, moreTasks } = readTasks(db, id, tables.assignments));
+      ({ task, tasks, moreTasks } = readTasks(db, id, tables.assignments, reviewer));
       reply = readReply(db, id, manager, task, tables);
     } catch {
       notes.push('Some task details could not be read; the rest of the crew is shown.');

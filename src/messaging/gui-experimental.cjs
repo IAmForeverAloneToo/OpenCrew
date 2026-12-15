@@ -247,7 +247,8 @@ function sameDirectory(a, b) {
 const CSS = `
 .ocw{--oc-line:color-mix(in srgb,currentColor 14%,transparent);--oc-soft:color-mix(in srgb,currentColor 6%,transparent);--oc-mute:color-mix(in srgb,currentColor 62%,transparent);
   --oc-green:#2f9e5f;--oc-amber:#c98a12;--oc-red:#d0453f;--oc-blue:#3b7ddd;--oc-gray:color-mix(in srgb,currentColor 45%,transparent);
-  font-size:13px;line-height:1.45;padding:12px 12px 20px;display:grid;gap:10px;min-width:0;box-sizing:border-box}
+  font-size:13px;line-height:1.45;padding:12px 12px 20px;display:grid;gap:10px;align-content:start;min-width:0;box-sizing:border-box;
+  height:100%;min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain}
 .ocw *{box-sizing:border-box}
 .ocw button,.ocw input,.ocw textarea,.ocw select{font:inherit;color:inherit}
 .ocw-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
@@ -369,7 +370,7 @@ const PHASES = {
   queued: ['Waiting to be delivered', 'gray'],
   delivered: ['Delivered, not started yet', 'gray'],
   working: ['In progress', 'green'],
-  review: ['Ready for your review', 'blue'],
+  review: ['Waiting for manager review', 'blue'],
   blocked: ['Blocked', 'amber'],
   changes: ['Changes requested', 'amber'],
   stalled: ['Stalled', 'amber'],
@@ -378,7 +379,7 @@ const PHASES = {
   closed: ['Closed', 'gray'],
 };
 const NEEDS_HINTS = {
-  review: 'Read the report, then accept it or ask for changes.',
+  review: 'The manager was reminded but has not reviewed this report. Ask it to in its chat, or accept the work or ask for changes here.',
   blocked: 'The worker is stuck. Retry with clearer instructions, hand it to someone else, or close it.',
   changes: 'Send the worker a new attempt with what should change, or hand it off.',
   stalled: 'Retry, hand it off, close it, or keep waiting.',
@@ -401,7 +402,18 @@ const CONFIDENCE = [['medium', 'Medium'], ['high', 'High'], ['low', 'Low']];
 
 function phaseOf(task) {
   if (!task) return null;
+  // A review the manager left undone after its reminder is the person's.
+  if (task.phase === 'review' && task.needs === 'review') return ["Manager hasn't reviewed", 'amber'];
   return Object.hasOwn(PHASES, task.phase) ? PHASES[task.phase] : ['Check status', 'gray'];
+}
+
+// Where a report waiting for the manager's review is, in words.
+function reviewLine(task, now) {
+  const review = task && task.phase === 'review' && !task.needs ? task.review : null;
+  if (!review) return null;
+  if (review.remindedAt) return `Sent to the manager; reminded ${ago(review.remindedAt, now)}.`;
+  if (review.sentAt) return `Sent to the manager ${ago(review.sentAt, now)}; it reviews the report.`;
+  return 'On its way to the manager for review.';
 }
 
 // ---- plugin ----------------------------------------------------------------
@@ -590,6 +602,7 @@ module.exports.default = gui.Plugin.define({
             state.exported = null;
             state.form = null;
             state.notice = null;
+            root.scrollTop = 0; // another session's crew starts at its top
             subscribe(scope);
             draw();
             requestLoad('scope');
@@ -860,6 +873,8 @@ module.exports.default = gui.Plugin.define({
           } else if (task.phase === 'working' && worker.state === 'idle' && worker.idleSince) {
             lines.push(h('div', { cls: 'ocw-meta', text: `Idle for ${span(worker.idleSince, now)} with this task open.` }));
           }
+          const reviewing = reviewLine(task, now);
+          if (reviewing) lines.push(h('div', { cls: 'ocw-meta', 'data-crew-review': 'manager', text: reviewing }));
           if (task.needs && NEEDS_HINTS[task.needs]) lines.push(h('div', { cls: 'ocw-meta', text: NEEDS_HINTS[task.needs] }));
           lines.push(h('div', { cls: 'ocw-ids', text: `${text(task.assignmentID)}${task.revision > 1 ? ` · attempt ${task.revision}` : ''}` }));
           // The card leads with the task that needs you; the worker's other
@@ -918,7 +933,7 @@ module.exports.default = gui.Plugin.define({
                 ]),
               ]),
               task ? h('div', { cls: 'ocw-sub-task' }, [
-                h('span', { cls: 'ocw-badge', 'data-tone': phase[1], 'data-crew-phase': text(task.phase), text: (task.needs && LEAD_NEEDS[task.needs]) || phase[0] }),
+                h('span', { cls: 'ocw-badge', 'data-tone': phase[1], 'data-crew-phase': text(task.phase), text: (task.needs && LEAD_NEEDS[task.needs]) || (task.phase === 'review' ? LEAD_NEEDS.review : phase[0]) }),
                 h('span', { text: task.summary || '(no task text)', title: task.summary || '' }),
               ]) : h('div', { cls: 'ocw-meta', text: 'No task yet.' }),
               subCrewBlock(member.crew, now, level + 1),
@@ -1245,9 +1260,11 @@ module.exports.default = gui.Plugin.define({
           const more = [];
           if (actionsOn && !worker.retired) {
             if (task && task.canReview) {
+              // The manager reviews; these stay as an override, and lead
+              // only once the review is the person's.
               buttons.push(button('Accept', () => {
                 void act({ action: 'review', requestID: newRequestID(), assignmentID: task.assignmentID, attemptID: task.attemptID, decision: 'accepted' });
-              }, 'primary', { 'data-crew-act': 'accept' }));
+              }, task.needs ? 'primary' : null, { 'data-crew-act': 'accept' }));
               buttons.push(button('Ask for changes', () => openForm('changes', worker.sessionID), null, { 'data-crew-act': 'changes' }));
             }
             if (task && task.canRetry) buttons.push(button('Retry', () => openForm('retry', worker.sessionID), task.needs ? 'primary' : null, { 'data-crew-act': 'retry' }));
@@ -1589,6 +1606,8 @@ module.exports.default = gui.Plugin.define({
           tabs.get('notes').textContent = board ? `Notes (${board})` : 'Notes';
           if (state.view === 'notes') noteBar.removeAttribute('hidden'); else noteBar.setAttribute('hidden', 'hidden');
           root.setAttribute('data-crew-current-view', state.view);
+          // The panel itself scrolls; a live redraw keeps the reader's place.
+          const scrolled = root.scrollTop;
           drawNotice();
           clear(body);
           notes.textContent = '';
@@ -1596,6 +1615,7 @@ module.exports.default = gui.Plugin.define({
           body.setAttribute('data-crew-rows', 'empty');
           if (state.view === 'runs') drawRuns(); else if (state.view === 'notes') drawNotes(); else drawCrew();
           renderClock();
+          if (scrolled && root.scrollTop !== scrolled) root.scrollTop = scrolled;
         }
 
         function switchView(name) {
@@ -1605,6 +1625,7 @@ module.exports.default = gui.Plugin.define({
           state.exported = null;
           state.seq += 1; // drop a reply that belongs to the other view
           state.busy = false;
+          root.scrollTop = 0; // a new view starts at its top
           draw();
           requestLoad('manual');
         }

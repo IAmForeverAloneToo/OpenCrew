@@ -16,7 +16,7 @@ turn) and optionally `task`, `agent`, `model`, `effort`, `directory`,
   the same job goes to the workers you have. A hire is refused while one of
   your workers on the same agent and model is free: its last turn is over,
   it has no open, blocked or returned work and no mail waiting. Work that
-  waits for your review does not count. The reply names the free workers
+  waits for the manager's review does not count. The reply names the free workers
   and nothing is created. Assign the task to them, the same text to each
   for several views. Hire with `fresh: true` when you want fresh eyes or a
   clean context. Hires from the panel are the person's own choice and skip
@@ -192,7 +192,7 @@ it may keep:
   Firing a lead retires its whole crew with it, at every depth, in the same
   step: their unfinished and submitted work is closed (nobody is left to
   review it) and the lead's queued tasks and schedules are cancelled. The
-  lead's own submitted work still waits for your review. Nobody is woken.
+  lead's own submitted work still waits for the manager's review. Nobody is woken.
 - **Seeing it.** `opencrew_workers` shows `leads N of up to M worker(s)` for a
   lead. In the [panel](panel.md), a lead's card shows its crew as a tree.
 
@@ -213,7 +213,7 @@ version any worker could hire without limits; now only a lead can.
   running turns are interrupted too.
 - `opencrew_fire` retires the worker. Its session and transcript are kept. Its
   unfinished assignments are closed in the same step and listed in the reply;
-  submitted work still waits for your review. Firing a lead retires its crew
+  submitted work still waits for the manager's review. Firing a lead retires its crew
   too (see [sub-crews](#sub-crews)).
 
 ## Which tools a session sees

@@ -55,6 +55,7 @@ const UNTRACKED_MISSION_CHARS = 400;
 const MISSION_HOLD_MS = 10 * 60_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 1_800_000;
 const DEFAULT_REPORT_BATCH_MS = 30_000;
+const DEFAULT_REVIEW_AFTER_MS = 60_000;
 // How often the poller looks for waiting managers to keep warm.
 const KEEP_WARM_CHECK_MS = 20_000;
 // Reports read together in one wake, at most.
@@ -114,6 +115,9 @@ function nowMs() { return Date.now(); }
 // - reportBatchMs: a submitted report to a manager who is between turns and
 //   still has other work out waits up to this long for more reports, so one
 //   wake reads several (default 30 s, 0 = every report wakes at once).
+// - reviewAfterMs: a manager whose turn ended without reviewing a submitted
+//   report it was sent, and that has no other tracked work out, gets one
+//   reminder this long after that turn (default 60 s, 0 = no reminder).
 // Invalid values fall back to the defaults instead of refusing to start.
 export function readLoopOptions(options) {
   const pick = (key, fallback, min, max, allowZero = false) => {
@@ -124,17 +128,21 @@ export function readLoopOptions(options) {
   };
   const pollIntervalMs = pick('pollIntervalMs', POLL_MS, 10, 60_000);
   const stallAfterMs = pick('stallAfterMs', DEFAULT_STALL_AFTER_MS, 100, 86_400_000, true);
+  const reviewAfterMs = pick('reviewAfterMs', DEFAULT_REVIEW_AFTER_MS, 100, 86_400_000, true);
+  const watchWindow = Math.min(...[stallAfterMs, reviewAfterMs].filter(Boolean), Infinity);
   const baseBackoffMs = Math.min(10_000, pollIntervalMs * 5);
   return Object.freeze({
     pollIntervalMs,
     stallAfterMs,
     requestDeadlineMs: pick('requestDeadlineMs', DEFAULT_REQUEST_DEADLINE_MS, 100, 7 * DAY_MS, true),
     reportBatchMs: pick('reportBatchMs', DEFAULT_REPORT_BATCH_MS, 100, 600_000, true),
+    reviewAfterMs,
     retentionMs: pick('retentionDays', DEFAULT_RETENTION_DAYS, 1, 3650, true) * DAY_MS,
     baseBackoffMs,
     maxBackoffMs: Math.min(300_000, baseBackoffMs * 30),
-    // Look for stalls a few times per stall window, but not on every tick.
-    watchEveryMs: stallAfterMs ? Math.max(pollIntervalMs, Math.min(30_000, Math.floor(stallAfterMs / 4))) : 0,
+    // Look for stalls and unreviewed reports a few times per window, but not
+    // on every tick.
+    watchEveryMs: watchWindow < Infinity ? Math.max(pollIntervalMs, Math.min(30_000, Math.floor(watchWindow / 4))) : 0,
   });
 }
 
@@ -481,6 +489,13 @@ async function setup(context, attachSupervision) {
         markFailed(db, row.id, "Further delivery stopped: the tracked assignment was superseded or the worker retired. Prior inbox admission, if any, was not revoked.");
         return false;
       }
+      // A review reminder whose reports were all reviewed or closed meanwhile
+      // would wake the manager for nothing.
+      if (tracked?.kind === "review_nudge" && !db.prepare(`SELECT 1 FROM assignment_outbox o JOIN assignments a ON a.id=o.assignment_id
+        WHERE o.mail_id=? AND a.status='submitted' AND a.current_attempt_id=o.attempt_id LIMIT 1`).get(row.id)) {
+        markFailed(db, row.id, "Not sent: every report it reminded about was reviewed or closed first.");
+        return false;
+      }
     }
     // A worker's first task carries its held hire mission, so the worker
     // starts once, on tracked work, instead of starting on the mission and
@@ -815,15 +830,19 @@ async function setup(context, attachSupervision) {
       pruneNow("periodic");
     }
     // Stall watch: one reminder to an idle worker that never reported, then
-    // one notice to its manager. Every decision is recorded in the mailbox in
-    // the same transaction as its mail, so restarts and several OpenCode
-    // windows on one mailbox never repeat it.
-    if (loop.stallAfterMs && !pollerState.watching && !pollerState.disposed && nowMs() - pollerState.lastWatch >= loop.watchEveryMs) {
+    // one notice to its manager. Review watch: one reminder to a manager that
+    // ended its turn without reviewing a submitted report. Every decision is
+    // recorded in the mailbox in the same transaction as its mail, so
+    // restarts and several OpenCode windows on one mailbox never repeat it.
+    if (loop.watchEveryMs && !pollerState.watching && !pollerState.disposed && nowMs() - pollerState.lastWatch >= loop.watchEveryMs) {
       pollerState.watching = true;
       pollerState.lastWatch = nowMs();
       try {
         const actions = await assignments.watchStalls({ stallAfterMs: loop.stallAfterMs });
         for (const action of actions) log(`[${instanceTag}] stall watch: ${action}`);
+        if (!pollerState.disposed) {
+          for (const action of await assignments.watchReviews({ reviewAfterMs: loop.reviewAfterMs })) log(`[${instanceTag}] review watch: ${action}`);
+        }
       } catch (e) {
         if (!pollerState.disposed) log(`[${instanceTag}] stall watch error: ${e?.message ?? e}`);
       } finally {

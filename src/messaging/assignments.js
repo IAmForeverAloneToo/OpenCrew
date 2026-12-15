@@ -496,6 +496,26 @@ function outboxMailText(kind, assignment, attempt, workerName, managerSession, r
   ].join('\n');
 }
 
+// The one reminder a manager gets for submitted reports it was sent and has
+// not reviewed. rows: [{ assignment, attempt }], oldest first.
+export function reviewReminderText(rows) {
+  const lines = [
+    `[opencrew] REVIEW PENDING: ${rows.length} submitted report(s) await your review`,
+    '',
+    'You were sent these reports and your turn ended without a review. Each one shows as waiting for your review until you record one:',
+  ];
+  for (const { assignment, attempt } of rows) {
+    lines.push(`- assignment ${assignment.id}, attempt ${attempt.id}, worker ${assignment.worker_name} (${attempt.worker_session})`);
+  }
+  lines.push(
+    '',
+    'For each: check the work, then opencrew_assignment {"assignment_id": "<id>", "action": "review", "attempt_id": "<attempt>", "decision": "accepted"}, or "changes_requested" with "text" saying what to fix. Read a report again with "include": "reports".',
+    'If the work is no longer needed, review it as "reviewed" instead. This is the only reminder.',
+    '',
+  );
+  return lines.join('\n');
+}
+
 function buildMailRow({ kind, assignment, attempt, fromSession, fromAgent, fromTitle, fromDir, toSession, toTitle, report }) {
   const id = newMailId();
   return {
@@ -2076,6 +2096,115 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     return reported;
   }
 
+  // Review watch. A submitted report wakes its manager, which reviews it with
+  // opencrew_assignment. A manager whose turn ended without that review gets
+  // one reminder, reviewAfterMs after the turn ended, covering every such
+  // report at once. Not while it still has other tracked work out: the next
+  // report wakes it anyway, and managers often review several together. The
+  // reminder is one mail with a 'review_nudge' outbox row per attempt, written
+  // in one transaction, so each report is reminded about once, across
+  // restarts and several OpenCode windows on one mailbox.
+  function reviewCandidates() {
+    return db.prepare(
+      `SELECT a.id AS assignment_id, t.id AS attempt_id, a.manager_session,
+         (SELECT o.admitted_at FROM assignment_outbox o WHERE o.attempt_id=t.id AND o.kind='report'
+           ORDER BY o.created_at DESC, o.id DESC LIMIT 1) AS admitted_at
+       FROM assignments a
+       JOIN assignment_attempts t ON t.id=a.current_attempt_id AND t.assignment_id=a.id
+       WHERE a.status='submitted' AND t.state='submitted' AND t.idempotency_source<>?
+         AND NOT EXISTS (SELECT 1 FROM assignment_closures c WHERE c.attempt_id=t.id)
+         AND NOT EXISTS (SELECT 1 FROM assignment_reviews r WHERE r.attempt_id=t.id)
+         AND NOT EXISTS (SELECT 1 FROM assignment_outbox n WHERE n.attempt_id=t.id AND n.kind='review_nudge')
+       ORDER BY a.updated_at ASC, a.id ASC LIMIT 200`
+    ).all(RUN_SOURCE);
+  }
+
+  function managerHasWorkOut(manager) {
+    return Boolean(db.prepare(
+      `SELECT 1 FROM assignments a WHERE a.manager_session=? AND a.status IN ('open','picked_up','changes_requested')
+         AND NOT EXISTS (SELECT 1 FROM assignment_outbox s WHERE s.attempt_id=a.current_attempt_id AND s.kind='stall')
+       LIMIT 1`
+    ).get(manager));
+  }
+
+  function recordReviewReminder(manager, due) {
+    return transaction(db, () => {
+      const rows = [];
+      for (const { assignment_id: assignmentId, attempt_id: attemptId } of due) {
+        const assignment = assignmentRow(db, assignmentId);
+        const attempt = attemptRow(db, attemptId);
+        if (!assignment || !attempt || assignment.manager_session !== manager) continue;
+        if (assignment.current_attempt_id !== attempt.id || assignment.status !== 'submitted' || attempt.state !== 'submitted') continue;
+        if (db.prepare(`SELECT 1 FROM assignment_reviews WHERE attempt_id=?`).get(attempt.id)) continue;
+        if (watchOutbox(db, attempt.id, 'review_nudge')) continue;
+        rows.push({ assignment, attempt });
+      }
+      if (!rows.length) return null;
+      const first = rows[0];
+      const mail = {
+        id: newMailId(),
+        created_at: nowMs(),
+        from_session: first.attempt.worker_session,
+        from_agent: 'opencrew',
+        from_title: 'OpenCrew review watch',
+        from_dir: '',
+        to_session: manager,
+        to_title: '',
+        text: reviewReminderText(rows),
+        reply_to: null,
+        kind: 'assignment_report',
+        assignment_id: first.assignment.id,
+        attempt_id: first.attempt.id,
+      };
+      insertMail(mail);
+      const now = nowMs();
+      const outboxIds = [];
+      for (const { assignment, attempt } of rows) {
+        const id = newId('out');
+        db.prepare(
+          `INSERT INTO assignment_outbox
+            (id, assignment_id, attempt_id, kind, mail_id, recipient_session, status, last_error, created_at, updated_at, admitted_at, superseded_at)
+           VALUES (?,?,?,'review_nudge',?,?,'pending',NULL,?,?,NULL,NULL)`
+        ).run(id, assignment.id, attempt.id, mail.id, manager, now, now);
+        outboxIds.push(id);
+      }
+      return { row: mail, outboxIds, attempts: rows.map(row => row.attempt.id) };
+    });
+  }
+
+  async function watchReviews({ reviewAfterMs, now = nowMs() } = {}) {
+    if (!Number.isSafeInteger(reviewAfterMs) || reviewAfterMs <= 0) return [];
+    const byManager = new Map();
+    for (const row of reviewCandidates()) {
+      if (!Number.isFinite(row.admitted_at)) continue;
+      if (!byManager.has(row.manager_session)) byManager.set(row.manager_session, []);
+      byManager.get(row.manager_session).push(row);
+    }
+    const actions = [];
+    for (const [manager, rows] of byManager) {
+      if (managerHasWorkOut(manager)) continue;
+      let info = null;
+      try { info = await getSessionInfo(manager); } catch { info = null; }
+      // Mid-turn, gone, or its last turn failed: a reminder would not help.
+      if (!info || sessionState(info) !== 'idle' || info.outcome === 'failed') continue;
+      const idleAt = info.time?.idle;
+      if (typeof idleAt !== 'number' || !Number.isFinite(idleAt) || now - idleAt < reviewAfterMs) continue;
+      // Only reports that reached the manager before its turn ended.
+      const due = rows.filter(row => idleAt > row.admitted_at);
+      if (!due.length) continue;
+      const created = recordReviewReminder(manager, due);
+      if (!created) continue;
+      try {
+        await admitMail(created.row);
+      } catch (error) {
+        const failed = db.prepare(`UPDATE assignment_outbox SET status='failed', last_error=?, updated_at=? WHERE id=?`);
+        for (const id of created.outboxIds) failed.run(error?.message ?? String(error), nowMs(), id);
+      }
+      actions.push(`reminded manager ${manager} to review ${created.attempts.length} report(s)`);
+    }
+    return actions;
+  }
+
   const tools = [
     {
       name: 'opencrew_assign',
@@ -2153,6 +2282,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     tools,
     latestAssignment: workerID => latestAssignment(db, workerID),
     watchStalls,
+    watchReviews,
     reportWorkerFailure,
     runAdapter: Object.freeze({ checkWorkers, submit: submitRun, lookup: lookupRunInput }),
   });

@@ -51,11 +51,15 @@ test('hire, assign and review from the panel; the overview shows each step in pl
   await host.settle();
   view = await crew(host);
   const task = view.workers[0].task;
+  // The report is the manager session's to review, not the person's.
   assert.equal(task.phase, 'review');
-  assert.equal(task.needs, 'review');
+  assert.equal(task.needs, null);
+  assert.equal(task.review.overdue, false);
+  assert.equal(task.review.remindedAt, null);
+  assert(task.review.sentAt > 0, 'the report reached the manager');
   assert.equal(task.summary, 'Summarize the auth flow');
   assert.equal(task.canReview, true);
-  assert.equal(view.counts.needsYou, 1);
+  assert.equal(view.counts.needsYou, 0);
   assert.equal(view.workers[0].reply.kind, 'report');
   assert.equal(view.workers[0].reply.state, 'submitted');
   assert.match(view.workers[0].reply.excerpt, /^DONE: ## Summarize the auth flow then list the risks/);
@@ -247,6 +251,9 @@ test('overview text is bounded to one display line', () => {
   assert.equal(taskPhase({ status: 'open', workState: 'created', admission: 'pending', stalled: false }).phase, 'queued');
   assert.equal(taskPhase({ status: 'open', workState: 'created', admission: 'admitted', stalled: false }).phase, 'delivered');
   assert.equal(taskPhase({ status: 'changes_requested', workState: 'submitted', admission: 'admitted', stalled: false }).needs, 'changes');
+  // A submitted report is the manager's to review until it ignored its reminder.
+  assert.deepEqual(taskPhase({ status: 'submitted', workState: 'submitted', admission: 'admitted', stalled: false }), { phase: 'review', needs: null });
+  assert.deepEqual(taskPhase({ status: 'submitted', workState: 'submitted', admission: 'admitted', stalled: false, reviewOverdue: true }), { phase: 'review', needs: 'review' });
 });
 
 test('the overview carries goals, the queue and budgets, and a change to them refreshes the panel', async (t) => {
@@ -295,9 +302,10 @@ test('a worker with several live tasks shows all of them, led by the one that ne
   view = await crew(host);
   worker = view.workers.find(w => w.sessionID === beta);
   assert.equal(worker.task.summary, 'First task');
-  assert.equal(worker.task.needs, 'review');
+  assert.equal(worker.task.phase, 'review');
+  assert.equal(worker.task.needs, null);
   assert.equal(worker.tasks.length, 3);
-  assert.equal(view.counts.needsYou, 1);
+  assert.equal(view.counts.needsYou, 0);
 
   // Accepted work leaves the live list.
   const accepted = await act(host, { action: 'review', assignmentID: first.assignmentID, attemptID: first.attemptID, decision: 'accepted' });

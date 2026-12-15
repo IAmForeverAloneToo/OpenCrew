@@ -14,8 +14,13 @@ One card per worker the session manages in this project:
 - **Status**: Working (a model turn is running) or Idle, and for how long.
 - **Current task**: a one-line summary of the latest tracked assignment and
   where it stands: waiting to be delivered, delivered but not started, in
-  progress, ready for your review, blocked, changes requested, stalled, could
-  not be delivered, done or closed.
+  progress, waiting for manager review, blocked, changes requested, stalled,
+  could not be delivered, done or closed.
+- **Reviews**: a submitted report goes to the manager session, which reviews
+  it. The card says when it was sent and, if the manager ended its turn
+  without a review, when it was reminded. Once the manager accepts or reviews
+  it the task shows as done. Only when the manager ignored its one reminder
+  does the card say **Manager hasn't reviewed** and move under **Needs you**.
 - **Stalls**: when the stall watch reminded a worker, or told the manager the
   work stalled, the card says so and when.
 - **Latest reply**: the worker's most recent report or message to the manager,
@@ -32,8 +37,12 @@ One card per worker the session manages in this project:
   lead's to handle, so it is labelled that way and not counted as needing
   you. Each has an **Open** button; the manager actions stay on the lead.
 
-Workers that need you (a report to review, a blocker, a stall, a failed
-delivery or requested changes) are listed first under **Needs you**. Fired
+Workers that need you (a report the manager did not review after its
+reminder, a blocker, a stall, a failed delivery or requested changes) are
+listed first under **Needs you**.
+
+The panel scrolls on its own, so a long crew, its goals and budgets can be
+scrolled inside the side panel. Fired
 workers are hidden unless you tick **Show fired workers**.
 
 Below the crew, **Goals** shows each active goal and its sub-goals with
@@ -54,7 +63,7 @@ The **Runs** tab lists review runs recorded by the run controller.
 | --- | --- | --- |
 | + Hire | Hires a worker with a name, an optional role, a model tier or a model, and its first instructions. | `opencrew_hire` |
 | Assign | Gives the worker a tracked task, optionally on another model tier. | `opencrew_assign` |
-| Accept / Ask for changes | Reviews a submitted report. Asking for changes needs a note. | `opencrew_assignment` review |
+| Accept / Ask for changes | Reviews a submitted report in the manager's place. The manager normally does this; the buttons lead only once it ignored its reminder. Asking for changes needs a note. | `opencrew_assignment` review |
 | Retry | Sends the same worker a new attempt of a blocked, stalled or changes-requested task. | `opencrew_assign` with `retry_of` |
 | Reassign | Hands a blocked, stalled or changes-requested task to another worker, with a reason. Leave the task empty to pass on the whole task as it was given, or write a new version. | `opencrew_assign` with `handoff_of` |
 | Close task | Closes the task without finishing it. | `opencrew_assignment` close |

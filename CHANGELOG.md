@@ -9,6 +9,15 @@ The first version to be published to npm.
 
 ### Changed
 
+- A submitted report is the manager session's to review, not yours. The
+  panel now says **Waiting for manager review** (it said "Ready for your
+  review") and no longer counts it under **Needs you**. A manager whose turn
+  ends without reviewing a report it was sent gets one reminder, a minute
+  later (`reviewAfterMs`), listing every report it left unreviewed; once it
+  accepts or reviews them the task shows as done. Only a reminder it ignored
+  makes the review yours in the panel (**Manager hasn't reviewed**).
+- The panel scrolls. In OpenCode Desktop a crew taller than the side panel
+  was cut off with no way to reach the rest.
 - A manager reuses its workers: `opencrew_hire` is refused while one of its
   workers on the same agent and model is free (its turn is over and it has
   no unfinished work), and the reply names that worker. Before, a follow-up
