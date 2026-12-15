@@ -7,8 +7,8 @@ description: Runs a crew of persistent OpenCode worker sessions with the opencre
 
 Workers are OpenCode sessions that keep their context between tasks; you
 manage them. If `opencrew_hire` is missing, OpenCrew is not loaded: say so.
-The crew tools appear after your first hire. Never claim a hire, assignment
-or message that a tool did not confirm.
+The crew tools appear after your first hire. Call them directly: a Code Mode
+execute script cannot reach them. Never claim what a tool did not confirm.
 
 ## Cost rules
 

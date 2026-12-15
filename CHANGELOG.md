@@ -9,6 +9,10 @@ The first version to be published to npm.
 
 ### Changed
 
+- The manager skill tells the manager to call the crew tools directly. On
+  OpenCode 2.5 a manager often first tried to hire through a Code Mode
+  `execute` script, which can only call OpenCode's own tools, so the hire
+  failed and cost it a step.
 - A manager accepts a submitted report by ending its turn. It used to take two
   model steps per report (the review call, then another step to end the
   turn); now the usual case takes one. Sending work back is unchanged: the
