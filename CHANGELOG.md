@@ -9,6 +9,12 @@ The first version to be published to npm.
 
 ### Changed
 
+- The panel's status marks move when something is happening: a working
+  worker's mark turns like OpenCode's own busy mark, one waiting to start or
+  with the manager pulses softly, and one that needs you sends out an amber
+  ring until you open its row. Idle, done and fired workers stand still. The
+  animations are CSS only, carry on smoothly through live refreshes, and stop
+  for reduced motion.
 - Sessions now load the `opencrew-messaging` skill before they message another
   session (27 of 27 messaging tasks in real OpenCode, up from 1 of 16). Its
   description names the asks that need it, `opencrew_list` points to it, and

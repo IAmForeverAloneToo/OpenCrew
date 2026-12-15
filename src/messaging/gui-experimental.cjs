@@ -28,6 +28,9 @@ const EVIDENCE_PREVIEW = 400;
 const SAFETY_REFRESH_MS = 30_000;
 const WATCH_MS = 1_000;
 const CLOCK_MS = 15_000;
+// Every status animation period (1 s, 2 s, 2.4 s) divides this, so a mark
+// drawn now picks up its animation where the one it replaced had got to.
+const MOTION_CYCLE_MS = 60_000;
 const MENU_ICON = 'checklist';
 
 // Must stay identical to DEFINITION in crew-panel.js.
@@ -270,7 +273,7 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 .ocw-group>.ocw-card+.ocw-card{border-top:1px solid var(--oc-line)}
 .ocw-group>.ocw-card[data-needs]{border-left:0;box-shadow:inset 3px 0 0 var(--oc-amber)}
 .ocw-group>.ocw-card[data-needs=delivery]{box-shadow:inset 3px 0 0 var(--oc-red)}
-.ocw-rowhead{display:grid;grid-template-columns:8px minmax(0,7.5em) auto minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;min-height:40px;
+.ocw-rowhead{display:grid;grid-template-columns:12px minmax(0,7.5em) auto minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;min-height:40px;
   padding:6px 11px;background:none;border:0;cursor:pointer;text-align:left}
 .ocw-rowhead:hover{background:var(--oc-soft)}
 .ocw-card[data-open=true]>.ocw-rowhead{background:var(--oc-soft)}
@@ -282,7 +285,7 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 .ocw-rowbody>.ocw-task>.ocw-row:first-child{display:none}
 .ocw{container-type:inline-size}
 @container (max-width:460px){
-  .ocw-rowhead{grid-template-columns:8px minmax(0,1fr) auto auto;row-gap:2px}
+  .ocw-rowhead{grid-template-columns:12px minmax(0,1fr) auto auto;row-gap:2px}
   .ocw-rowhead>.ocw-badge{grid-row:1;grid-column:3}
   .ocw-rowago{grid-row:1;grid-column:4}
   .ocw-rowtask{grid-row:2;grid-column:2/-1}
@@ -295,6 +298,30 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 .ocw-dot{width:8px;height:8px;border-radius:50%;background:var(--oc-gray);flex:none;display:inline-block}
 .ocw-dot[data-tone=green]{background:var(--oc-green);box-shadow:0 0 0 3px color-mix(in srgb,var(--oc-green) 22%,transparent)}
 .ocw-dot[data-tone=amber]{background:var(--oc-amber)}.ocw-dot[data-tone=red]{background:var(--oc-red)}.ocw-dot[data-tone=blue]{background:var(--oc-blue)}
+/* Status motion. Working spins like OpenCode's busy mark: a 3 by 3 grid of
+   dots with a lit hand stepping round it. With the manager and queued pulse
+   softly; needs you sends out a slow ring until the row is opened. Everything
+   else stands still, so motion always means something. --ocw-sync starts each
+   animation on the wall clock, so a redraw continues it instead of restarting. */
+.ocw-dot[data-motion]{position:relative;justify-self:center}
+.ocw-dot[data-motion=spin]{width:12px;height:12px;border-radius:0;box-shadow:none;color:var(--oc-green);
+  background:color-mix(in srgb,currentColor 38%,transparent);
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='2' cy='2' r='1.45'/%3E%3Ccircle cx='6' cy='2' r='1.45'/%3E%3Ccircle cx='10' cy='2' r='1.45'/%3E%3Ccircle cx='2' cy='6' r='1.45'/%3E%3Ccircle cx='6' cy='6' r='1.45'/%3E%3Ccircle cx='10' cy='6' r='1.45'/%3E%3Ccircle cx='2' cy='10' r='1.45'/%3E%3Ccircle cx='6' cy='10' r='1.45'/%3E%3Ccircle cx='10' cy='10' r='1.45'/%3E%3C/svg%3E") center/100% 100% no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='2' cy='2' r='1.45'/%3E%3Ccircle cx='6' cy='2' r='1.45'/%3E%3Ccircle cx='10' cy='2' r='1.45'/%3E%3Ccircle cx='2' cy='6' r='1.45'/%3E%3Ccircle cx='6' cy='6' r='1.45'/%3E%3Ccircle cx='10' cy='6' r='1.45'/%3E%3Ccircle cx='2' cy='10' r='1.45'/%3E%3Ccircle cx='6' cy='10' r='1.45'/%3E%3Ccircle cx='10' cy='10' r='1.45'/%3E%3C/svg%3E") center/100% 100% no-repeat}
+.ocw-dot[data-motion=spin]::before{content:'';position:absolute;inset:-25%;
+  background:radial-gradient(circle,currentColor 0 1.6px,transparent 1.7px),conic-gradient(from -22.5deg,currentColor 0 45deg,transparent 45deg 270deg,
+  color-mix(in srgb,currentColor 45%,transparent) 270deg 315deg,color-mix(in srgb,currentColor 75%,transparent) 315deg);
+  animation:ocw-spin 1s steps(8) infinite;animation-delay:var(--ocw-sync,0s)}
+.ocw-dot[data-motion=pulse]{box-shadow:none;animation:ocw-pulse 2s ease-in-out infinite;animation-delay:var(--ocw-sync,0s)}
+.ocw-dot[data-motion=attention]::after{content:'';position:absolute;inset:0;border-radius:50%;background:inherit;
+  animation:ocw-ring 2.4s ease-out infinite;animation-delay:var(--ocw-sync,0s)}
+@keyframes ocw-spin{to{transform:rotate(1turn)}}
+@keyframes ocw-pulse{0%,100%{opacity:.4}50%{opacity:1}}
+@keyframes ocw-ring{0%{transform:scale(1);opacity:.6}70%,100%{transform:scale(2.6);opacity:0}}
+/* Reduced motion: the system setting, unless OpenCode's own motion setting
+   (copied onto .ocw as data-host-motion) says full; or OpenCode's own. */
+@media (prefers-reduced-motion:reduce){.ocw:not([data-host-motion=full]) .ocw-dot[data-motion],.ocw:not([data-host-motion=full]) .ocw-dot[data-motion]::before,
+  .ocw:not([data-host-motion=full]) .ocw-dot[data-motion]::after{animation:none}}
+.ocw[data-host-motion=reduce] .ocw-dot[data-motion],.ocw[data-host-motion=reduce] .ocw-dot[data-motion]::before,.ocw[data-host-motion=reduce] .ocw-dot[data-motion]::after{animation:none}
 .ocw-tabs{display:flex;gap:2px;border-bottom:1px solid var(--oc-line)}
 .ocw-tab{background:none;border:0;border-bottom:2px solid transparent;padding:5px 10px 6px;cursor:pointer;color:var(--oc-mute);font-weight:550}
 .ocw-tab[aria-pressed=true]{color:inherit;border-bottom-color:currentColor}
@@ -399,7 +426,6 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 // ---- labels --------------------------------------------------------------
 
 const STATE_LABELS = { running: 'Working', idle: 'Idle', archived: 'Archived', unknown: 'Unknown' };
-const STATE_TONES = { running: 'green', idle: 'gray', archived: 'gray', unknown: 'gray' };
 
 // What a task is doing, in words. An unknown phase from a newer server is
 // shown as "Check status", never guessed.
@@ -496,6 +522,7 @@ module.exports.default = gui.Plugin.define({
           crewFilter: '',          // one group shown alone, from a count chip
           crewQuery: '',           // crew search text
           rowOpen: new Map(),      // worker rows the person opened or shut
+          seenNeeds: new Set(),    // needs the person has opened, so they stop pulsing
           groupShut: new Map(),    // groups the person folded or unfolded
           seq: 0,
           busy: false,
@@ -982,7 +1009,7 @@ module.exports.default = gui.Plugin.define({
             return h('div', { cls: 'ocw-sub-row', 'data-crew-sub-worker': member.sessionID }, [
               h('div', { cls: 'ocw-row' }, [
                 h('div', { cls: 'ocw-name' }, [
-                  h('span', { cls: 'ocw-dot', 'data-tone': STATE_TONES[member.state] || 'gray' }),
+                  statusDot(member, true),
                   h('span', { text: member.name, title: member.sessionID }),
                 ]),
                 h('div', { cls: 'ocw-mini-row' }, [
@@ -1302,6 +1329,40 @@ module.exports.default = gui.Plugin.define({
           return 'idle';
         }
 
+        // How a worker's status mark moves, and its colour. It follows the
+        // crew groups: working spins (or pulses while its task waits to
+        // start), with the manager pulses, needs you rings until the person
+        // opens the row, and the rest stand still. A sub-crew worker's needs
+        // are its lead's, so they do not call for the person.
+        function motionOf(worker, lead) {
+          const task = worker.task;
+          switch (groupOf(worker)) {
+            case 'needs': {
+              const tone = task.needs === 'delivery' ? 'red' : 'amber';
+              return [lead || state.seenNeeds.has(needKey(worker)) ? 'still' : 'attention', tone];
+            }
+            case 'working':
+              if (worker.state === 'running') return ['spin', 'green'];
+              return ['pulse', task && task.phase === 'working' ? 'green' : 'gray'];
+            case 'manager': return ['pulse', 'blue'];
+            default: return ['still', 'gray'];
+          }
+        }
+
+        function needKey(worker) {
+          const task = worker.task || {};
+          return [worker.sessionID, task.assignmentID, task.attemptID, task.needs].join('|');
+        }
+
+        function statusDot(worker, lead) {
+          const [motion, tone] = motionOf(worker, lead);
+          const dot = h('span', { cls: 'ocw-dot', 'data-tone': tone, 'data-motion': motion, 'data-crew-motion': motion, 'aria-hidden': 'true' });
+          if (motion !== 'still' && dot.style && typeof dot.style.setProperty === 'function') {
+            dot.style.setProperty('--ocw-sync', `-${Date.now() % MOTION_CYCLE_MS}ms`);
+          }
+          return dot;
+        }
+
         // A row is open when the person opened it, when it holds a form, or by
         // default when it needs them or the crew is small enough to show all.
         function rowIsOpen(worker, small) {
@@ -1316,6 +1377,17 @@ module.exports.default = gui.Plugin.define({
           const since = worker.state === 'running' ? worker.busySince : worker.state === 'idle' ? worker.idleSince : null;
           const open = rowIsOpen(worker, small);
           const phase = task ? phaseOf(task) : null;
+          const dot = statusDot(worker, false);
+          // Touching a row that needs you (opening, closing, any button in
+          // it) means it has been seen: its mark stops ringing.
+          let ringing = motionOf(worker, false)[0] === 'attention';
+          const seen = () => {
+            if (!ringing) return;
+            ringing = false;
+            state.seenNeeds.add(needKey(worker));
+            dot.setAttribute('data-motion', 'still');
+            dot.setAttribute('data-crew-motion', 'still');
+          };
           const card = h('article', {
             cls: 'ocw-card', 'data-crew-worker': worker.sessionID, 'data-open': open ? 'true' : 'false',
             'data-needs': task && task.needs ? task.needs : null, 'data-retired': worker.retired ? 'true' : null,
@@ -1325,12 +1397,13 @@ module.exports.default = gui.Plugin.define({
               type: 'button', cls: 'ocw-rowhead', 'data-crew-row': worker.sessionID, 'aria-expanded': open ? 'true' : 'false',
               title: `${worker.name}: ${worker.retired ? 'Fired · ' : ''}${stateLabel}${since ? ` ${span(since, now)}` : ''}`,
               onclick: () => {
+                seen();
                 state.rowOpen.set(worker.sessionID, !open);
                 if (open && state.form && state.form.worker === worker.sessionID) state.form = null;
                 draw();
               },
             }, [
-              h('span', { cls: 'ocw-dot', 'data-tone': STATE_TONES[worker.state] || 'gray' }),
+              dot,
               h('span', { cls: 'ocw-rowname', text: worker.name }),
               phase
                 ? h('span', { cls: 'ocw-badge', 'data-tone': phase[1], 'data-crew-phase': text(task.phase), text: phase[0] })
@@ -1339,6 +1412,10 @@ module.exports.default = gui.Plugin.define({
               h('span', { cls: 'ocw-rowago', text: task ? ago(task.updatedAt, now).replace(' ago', '') : '' }),
             ]),
           ]);
+          if (task && task.needs) {
+            card.addEventListener('pointerdown', seen);
+            card.addEventListener('keydown', seen);
+          }
           if (!open) return card;
 
           const detail = h('div', { cls: 'ocw-rowbody' }, [
@@ -1478,6 +1555,9 @@ module.exports.default = gui.Plugin.define({
           const counts = result.counts || {};
           const groups = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
           for (const worker of workers) groups[groupOf(worker)].push(worker);
+          // Forget seen needs that are over, so a new one rings again.
+          const openNeeds = new Set(groups.needs.map(needKey));
+          for (const key of state.seenNeeds) if (!openNeeds.has(key)) state.seenNeeds.delete(key);
           drawCrewBar(result, groups, counts);
           if (state.form && state.form.kind === 'hire') body.appendChild(hireForm());
 
@@ -1779,9 +1859,18 @@ module.exports.default = gui.Plugin.define({
           } catch (error) { /* keep the fallback */ }
         }
 
+        // OpenCode's own motion setting, if any, sits on its root element.
+        function matchMotion() {
+          const host = typeof document !== 'undefined' && document.documentElement
+            && typeof document.documentElement.getAttribute === 'function' ? document.documentElement.getAttribute('data-motion') : null;
+          if (host === 'reduce' || host === 'full') root.setAttribute('data-host-motion', host);
+          else if (typeof root.removeAttribute === 'function') root.removeAttribute('data-host-motion');
+        }
+
         function draw() {
           if (state.disposed) return;
           matchBackground();
+          matchMotion();
           state.held = false;
           for (const name of VIEWS) tabs.get(name).setAttribute('aria-pressed', name === state.view ? 'true' : 'false');
           const board = state.notes && state.notes.status === 'ok' && state.notes.counts ? state.notes.counts.active
@@ -1831,6 +1920,16 @@ module.exports.default = gui.Plugin.define({
           if (debounceTimer) clearTimeout(debounceTimer);
           if (searchTimer) clearTimeout(searchTimer);
           for (const id of timers) clearInterval(id);
+          if (motionWatch) motionWatch.disconnect();
+        }
+
+        // Follow OpenCode's own motion setting as soon as it changes.
+        let motionWatch = null;
+        if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.documentElement) {
+          try {
+            motionWatch = new MutationObserver(() => { if (!state.disposed) matchMotion(); });
+            motionWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
+          } catch (error) { motionWatch = null; /* each draw still copies it */ }
         }
 
         every(WATCH_MS, () => {

@@ -27,8 +27,23 @@ The Crew tab groups workers by what is happening:
 | **With the manager** | A report the manager session has and is reviewing. |
 | **Idle and done** | Everyone else. For a crew of more than five it starts folded. |
 
-Click a group's title to fold or unfold it. Each worker is one line: its
-name, where its task stands, the task, and how long ago it changed. Click the
+Click a group's title to fold or unfold it. Each worker is one line: a
+status mark, its name, where its task stands, the task, and how long ago it
+changed.
+
+The status mark moves only when something is happening, so you can tell at a
+glance:
+
+| Mark | Means |
+| --- | --- |
+| Green dots turning, like OpenCode's busy mark | A model turn is running. |
+| Soft pulse (gray, or green between turns) | The task is on its way, not started yet, or in progress between turns. |
+| Soft blue pulse | The report is with the manager. |
+| Amber (red for a failed delivery) dot sending out a ring | The worker needs you. It stops once you open, shut or use the row, and starts again for a new problem. |
+| Still dot | Idle, done or fired. |
+
+The marks stand still when your system asks for reduced motion, or when
+OpenCode's own motion setting says so. Click the
 line to open it. Rows that need you start open, and so does every row in a
 crew of three or fewer. An open row shows:
 

@@ -17,6 +17,7 @@ const guiCode = readFileSync(new URL('../../src/messaging/gui-experimental.cjs',
 function makeDocument() {
   const make = (tag) => ({
     tag, children: [], attrs: {}, listeners: {}, _text: '', value: '', checked: false,
+    style: { props: {}, setProperty(key, value) { this.props[key] = String(value); }, getPropertyValue(key) { return this.props[key] ?? ''; } },
     setAttribute(key, value) { this.attrs[key] = String(value); },
     removeAttribute(key) { delete this.attrs[key]; },
     appendChild(child) { this.children.push(child); return child; },
@@ -95,9 +96,9 @@ function notesPage(list, extra = {}) {
 }
 
 // Mount the panel. rpc maps method -> async (input, options, manager) => reply.
-function mount({ rpc = {}, solid = true, events = true, session = 'routed' } = {}) {
+function mount({ rpc = {}, solid = true, events = true, session = 'routed', doc = null } = {}) {
   const previous = globalThis.document;
-  globalThis.document = makeDocument();
+  globalThis.document = doc || makeDocument();
   const calls = [];
   const listeners = [];
   const effects = [];
@@ -1087,4 +1088,160 @@ test('count chips filter the crew, search narrows it, and + Hire opens the hire 
 test('the top bar sticks while the crew scrolls', () => {
   const rule = /\n\.ocw-top\{([^}]*)\}/.exec(guiCode)?.[1] ?? '';
   for (const part of ['position:sticky', 'top:0', 'background:var(--ocw-bg']) assert(rule.includes(part), `.ocw-top has ${part}`);
+});
+
+// The status mark of each row, by worker session.
+const marks = (root) => Object.fromEntries(findAll(root, el => el.tag === 'article' && 'data-crew-worker' in el.attrs).map(card => {
+  const dot = find(card, el => 'data-crew-motion' in el.attrs);
+  return [card.attrs['data-crew-worker'], `${dot.attrs['data-motion']} ${dot.attrs['data-tone']}`];
+}));
+
+test('status marks move by what is happening: working spins, waiting pulses, needs you rings, the rest stand still', async () => {
+  const queued = worker({ sessionID: 'ses_queue001', name: 'queued', state: 'idle', busySince: null, idleSince: Date.now() - 1000,
+    task: { ...worker().task, assignmentID: 'asg_0005', status: 'queued', workState: 'queued', phase: 'queued' } });
+  const between = worker({ sessionID: 'ses_between1', name: 'between', state: 'idle', busySince: null, idleSince: Date.now() - 1000 });
+  const lost = worker({ sessionID: 'ses_lost0001', name: 'lost', state: 'idle', busySince: null, idleSince: Date.now() - 1000,
+    task: { ...worker().task, assignmentID: 'asg_0006', phase: 'undelivered', needs: 'delivery' } });
+  const fired = worker({ sessionID: 'ses_fired001', name: 'fired', state: 'running', retired: true, task: null, reply: null });
+  const m = mount({ rpc: { crewOverview: async () => overview([...bigCrew(), queued, between, lost, fired]) } });
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-group', 'idle'));
+    const got = marks(m.root);
+    assert.equal(got.ses_work0001, 'spin green', 'a running worker spins');
+    assert.equal(got.ses_queue001, 'pulse gray', 'a task waiting to start pulses');
+    assert.equal(got.ses_between1, 'pulse green', 'a task in progress between turns pulses');
+    assert.equal(got.ses_review01, 'pulse blue', 'a report with the manager pulses');
+    assert.equal(got.ses_stuck001, 'attention amber', 'a worker that needs you rings');
+    assert.equal(got.ses_lost0001, 'attention red', 'an undelivered task rings red');
+    assert.equal(got.ses_idle0001, 'still gray', 'idle stands still');
+    assert.equal(got.ses_fired001, 'still gray', 'fired stands still, even mid-turn');
+    const dot = find(m.root, el => el.attrs['data-crew-motion'] === 'spin');
+    assert.equal(dot.attrs['aria-hidden'], 'true', 'the mark is decoration; the badge and title say the status');
+  } finally { m.restore(); }
+});
+
+test('a live redraw continues each animation on the wall clock instead of restarting it', async () => {
+  const m = mount({ rpc: { crewOverview: async () => overview(bigCrew()) } });
+  const cycle = Number(/const MOTION_CYCLE_MS = ([\d_]+);/.exec(guiCode)[1].replace(/_/g, ''));
+  const phaseOk = (dot, before, after) => {
+    const sync = dot.style.props['--ocw-sync'];
+    assert.match(sync, /^-\d+ms$/);
+    const ms = -Number.parseInt(sync, 10);
+    assert(ms < cycle);
+    assert((ms - (before % cycle) + cycle) % cycle <= after - before, `phase ${ms} is the wall clock at the draw`);
+  };
+  try {
+    const before = Date.now();
+    await settle();
+    const after = Date.now();
+    for (const dot of findAll(m.root, el => ['spin', 'pulse', 'attention'].includes(el.attrs['data-crew-motion']))) phaseOk(dot, before, after);
+    const still = find(m.root, el => el.attrs['data-crew-motion'] === 'still');
+    assert.equal(still?.style.props['--ocw-sync'], undefined, 'a still mark has no clock');
+    // Every period divides the cycle, so the phase lines up for all of them.
+    const css = guiCode.slice(guiCode.indexOf('.ocw-dot[data-motion]'), guiCode.indexOf('@keyframes ocw-spin'));
+    const periods = [...css.matchAll(/animation:ocw-\w+ ([\d.]+)s/g)].map(match => Math.round(Number(match[1]) * 1000));
+    assert.deepEqual(periods, [1000, 2000, 2400]);
+    for (const period of periods) assert.equal(cycle % period, 0, `${period} ms divides the cycle`);
+    for (const rule of css.split('}').filter(rule => rule.includes('animation:ocw-'))) assert(rule.includes('animation-delay:var(--ocw-sync'), rule);
+  } finally { m.restore(); }
+});
+
+test('a row that needs you stops ringing once it is opened, clicked or used, until a new need comes', async () => {
+  let crew = bigCrew();
+  const other = worker({ sessionID: 'ses_stuck002', name: 'epsilon', state: 'idle', busySince: null, idleSince: Date.now() - 60_000,
+    task: { ...worker().task, assignmentID: 'asg_0007', phase: 'stalled', needs: 'stalled', canRetry: true, summary: 'Rotate keys' } });
+  crew.push(other);
+  const m = mount({ rpc: { crewOverview: async () => overview(crew) } });
+  const card = id => find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === id);
+  try {
+    await settle();
+    assert.equal(marks(m.root).ses_stuck001, 'attention amber');
+    // Shutting the open row is opening it, as far as the person seeing it goes.
+    click(byAttr(card('ses_stuck001'), 'data-crew-row', 'ses_stuck001'));
+    assert.equal(marks(m.root).ses_stuck001, 'still amber');
+    assert.equal(marks(m.root).ses_stuck002, 'attention amber', 'the other need still rings');
+    // Any press in the row counts, and the dot stops at once, before a redraw.
+    const dot = () => find(card('ses_stuck002'), el => 'data-crew-motion' in el.attrs);
+    card('ses_stuck002').listeners.pointerdown();
+    assert.equal(dot().attrs['data-motion'], 'still');
+    m.emit();
+    await settle();
+    assert.equal(marks(m.root).ses_stuck001, 'still amber', 'seen stays seen across a live refresh');
+    assert.equal(marks(m.root).ses_stuck002, 'still amber');
+    // A new attempt that gets stuck again rings again.
+    crew = crew.map(w => w.sessionID === 'ses_stuck001' ? { ...w, task: { ...w.task, attemptID: 'att_0002' } } : w);
+    m.emit();
+    await settle();
+    assert.equal(marks(m.root).ses_stuck001, 'attention amber');
+    card('ses_stuck001').listeners.keydown();
+    assert.equal(marks(m.root).ses_stuck001, 'still amber', 'a key press in the row counts too');
+  } finally { m.restore(); }
+});
+
+test('a sub-crew worker\'s marks move too, but its needs are its lead\'s and do not ring', async () => {
+  const lead = worker({
+    sessionID: 'ses_lead0001', name: 'lead',
+    crew: { teamSize: 3, more: 0, members: [
+      { sessionID: 'ses_sub00001', name: 'sub-a', state: 'running', busySince: Date.now() - 1000, task: { ...worker().task, assignmentID: 'asg_s1' } },
+      { sessionID: 'ses_sub00002', name: 'sub-b', state: 'idle', idleSince: Date.now() - 1000, task: { ...worker().task, assignmentID: 'asg_s2', phase: 'blocked', needs: 'blocked' } },
+    ] },
+  });
+  const m = mount({ rpc: { crewOverview: async () => overview([lead]) } });
+  const sub = id => find(find(m.root, el => el.attrs['data-crew-sub-worker'] === id), el => 'data-crew-motion' in el.attrs).attrs;
+  try {
+    await settle();
+    assert.deepEqual([sub('ses_sub00001')['data-motion'], sub('ses_sub00001')['data-tone']], ['spin', 'green']);
+    assert.deepEqual([sub('ses_sub00002')['data-motion'], sub('ses_sub00002')['data-tone']], ['still', 'amber']);
+  } finally { m.restore(); }
+});
+
+test('motion stops for reduced motion: the system setting, or OpenCode\'s own', async () => {
+  const css = guiCode.slice(guiCode.indexOf('/* Reduced motion'), guiCode.indexOf('`;', guiCode.indexOf('/* Reduced motion')));
+  const reduceMedia = /@media \(prefers-reduced-motion:reduce\)\{([\s\S]*?\{animation:none\})\}/.exec(css)?.[1] ?? '';
+  for (const part of ['.ocw:not([data-host-motion=full]) .ocw-dot[data-motion],', '[data-motion]::before', '[data-motion]::after']) assert(reduceMedia.includes(part), part);
+  assert.match(css, /\.ocw\[data-host-motion=reduce\] \.ocw-dot\[data-motion\]::after\{animation:none\}/);
+  // The panel copies OpenCode's own motion setting onto its root on each draw.
+  const m = mount({ rpc: { crewOverview: async () => overview(bigCrew()) } });
+  try {
+    await settle();
+    assert.equal(m.root.attrs['data-host-motion'], undefined);
+    globalThis.document.documentElement = { getAttribute: name => (name === 'data-motion' ? 'reduce' : null) };
+    m.emit();
+    await settle();
+    assert.equal(m.root.attrs['data-host-motion'], 'reduce');
+    globalThis.document.documentElement = { getAttribute: () => null };
+    m.emit();
+    await settle();
+    assert.equal(m.root.attrs['data-host-motion'], undefined);
+  } finally { m.restore(); }
+});
+
+test('a change to OpenCode\'s motion setting reaches the panel at once, without a redraw', async () => {
+  const watchers = [];
+  const previous = globalThis.MutationObserver;
+  globalThis.MutationObserver = class {
+    constructor(fn) { this.fn = fn; watchers.push(this); }
+    observe(target, options) { this.target = target; this.options = options; }
+    disconnect() { this.off = true; }
+  };
+  let setting = null;
+  const doc = makeDocument();
+  doc.documentElement = { getAttribute: name => (name === 'data-motion' ? setting : null) };
+  const m = mount({ doc, rpc: { crewOverview: async () => overview(bigCrew()) } });
+  try {
+    await settle();
+    assert.equal(watchers.length, 1);
+    assert.equal(watchers[0].target, doc.documentElement);
+    assert.deepEqual(watchers[0].options.attributeFilter, ['data-motion']);
+    const loads = m.calls.length;
+    setting = 'reduce';
+    watchers[0].fn();
+    assert.equal(m.root.attrs['data-host-motion'], 'reduce');
+    setting = 'full';
+    watchers[0].fn();
+    assert.equal(m.root.attrs['data-host-motion'], 'full');
+    assert.equal(m.calls.length, loads, 'nothing is reloaded');
+  } finally { m.restore(); globalThis.MutationObserver = previous; }
+  assert.equal(watchers[0].off, true, 'the watch stops with the panel');
 });
