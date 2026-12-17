@@ -9,6 +9,16 @@ The first version to be published to npm.
 
 ### Changed
 
+- In OpenCode Desktop, a worker's tab now shows the worker's own model and
+  effort in the chat box. Workers run as subagents, which the chat box cannot
+  show, so it used to show OpenCode's default model, and a message typed there
+  moved the worker onto that default. Its agent chip still says Build (no
+  plugin can set it), so such a message still moves the worker to the Build
+  agent.
+- The panel keeps the rows you open or shut and the groups you fold when you
+  switch session tabs or restart OpenCode, instead of opening every row again.
+- The panel's **Idle and done** group starts folded for every crew, not only
+  for crews of more than five.
 - The manager skill tells the manager to call the crew tools directly. On
   OpenCode 2.5 a manager often first tried to hire through a Code Mode
   `execute` script, which can only call OpenCode's own tools, so the hire

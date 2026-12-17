@@ -25,11 +25,12 @@ The Crew tab groups workers by what is happening:
 | **Needs you** | A report the manager did not review after its reminder, a blocker, a stall, a failed delivery or requested changes. |
 | **Working** | A model turn is running, or a task is on its way or not started yet. |
 | **With the manager** | A report the manager session has and is reviewing. |
-| **Idle and done** | Everyone else. For a crew of more than five it starts folded. |
+| **Idle and done** | Everyone else. It starts folded. |
 
 Click a group's title to fold or unfold it. Each worker is one line: a
 status mark, its name, where its task stands, the task, and how long ago it
-changed.
+changed. The rows you open or shut and the groups you fold stay that way when
+you switch session tabs and when you restart OpenCode.
 
 The status mark moves only when something is happening, so you can tell at a
 glance:
@@ -104,7 +105,7 @@ The **Runs** tab lists review runs recorded by the run controller.
 | Close task | Closes the task without finishing it. | `opencrew_assignment` close |
 | Stop | Interrupts the worker's current model turn. Work already done and programs it started are not undone. | `opencrew_stop_worker` |
 | Fire | Retires the worker. Its session and transcript are kept. | `opencrew_fire` |
-| Open chat | Opens the worker's own session tab. | |
+| Open chat | Opens the worker's own session tab. Its chat box shows the worker's model and effort (see below). | |
 | + Goal / Sub-goal (Plan tab) | Creates a goal (title, optional brief, optional parent goal). | `opencrew_goal` create |
 | Done / Drop | Marks a goal done, or drops it after a confirmation. Either one cancels tasks still queued for it; assigned work keeps going. | `opencrew_goal` update |
 | Counts toward (Assign) | Links the new task to a goal, so it counts toward its progress. | `opencrew_assign` with `goal` |
@@ -135,6 +136,22 @@ on the OpenCrew entry (see [Plugin options](install.md#plugin-options)):
   "plugins": [{ "package": "file:///home/you/.config/opencode/plugins/opencrew", "options": { "panelActions": false } }],
 }
 ```
+
+## A worker's chat box
+
+Workers run as subagents (OpenCode's `general` agent, or one of the
+[role agents](agents.md)). OpenCode Desktop's chat box can only show agents
+from its Build/Plan picker, so in a worker's tab it used to show OpenCode's
+default model and effort instead of the worker's, and a message you typed
+there switched the worker to that default. OpenCrew now puts the worker's own
+model and effort in the chat box when you open its tab, so a message you type
+runs on the worker's model. If you pick another model there, that one stays,
+and the worker switches to it when you send. When the worker's model changes
+(for example `opencrew_set_model` or a budget step-down), the chat box follows.
+
+The agent chip still says **Build**: OpenCode offers plugins no way to set it,
+so a message you type in a worker's tab also moves that worker to the Build
+agent. Its model and effort stay.
 
 ## How it stays live
 

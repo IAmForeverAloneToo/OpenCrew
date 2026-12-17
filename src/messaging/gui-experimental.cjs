@@ -479,6 +479,99 @@ function reviewLine(task, now) {
   return 'On its way to the manager for review.';
 }
 
+// ---- what the person opened or folded ------------------------------------
+
+// Desktop mounts a new panel for each session tab, so the rows the person
+// opened or shut and the groups they folded live here, shared by every panel
+// in the window and kept in the window's storage across restarts. Rows go by
+// worker session ID, groups by group, the same for every crew.
+const UI_KEY = 'opencrew.panel.v1';
+const UI_ROW_LIMIT = 500;
+const GROUP_IDS = ['needs', 'working', 'manager', 'idle', 'fired'];
+
+function windowStorage() {
+  try {
+    const storage = globalThis.localStorage;
+    return storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function' ? storage : null;
+  } catch (error) {
+    return null; // storage turned off for this window
+  }
+}
+
+function loadUiMemory() {
+  const rows = new Map();
+  const groups = new Map();
+  const storage = windowStorage();
+  try {
+    const saved = storage ? JSON.parse(storage.getItem(UI_KEY) || 'null') : null;
+    if (saved && typeof saved === 'object') {
+      for (const [id, open] of Object.entries(saved.rows || {})) {
+        if (typeof open === 'boolean' && id.length <= 128) rows.set(id, open);
+      }
+      for (const [id, shut] of Object.entries(saved.groups || {})) {
+        if (typeof shut === 'boolean' && GROUP_IDS.includes(id)) groups.set(id, shut);
+      }
+    }
+  } catch (error) { /* unreadable: start from the defaults */ }
+  const save = () => {
+    while (rows.size > UI_ROW_LIMIT) rows.delete(rows.keys().next().value);
+    if (!storage) return;
+    try {
+      storage.setItem(UI_KEY, JSON.stringify({ rows: Object.fromEntries(rows), groups: Object.fromEntries(groups) }));
+    } catch (error) { /* full or turned off: still kept for this window */ }
+  };
+  return {
+    rows,
+    groups,
+    // The newest choice goes last, so the oldest is dropped first.
+    setRow(id, open) { rows.delete(id); rows.set(id, open); save(); },
+    setGroup(id, shut) { groups.set(id, shut); save(); },
+  };
+}
+
+// ---- the chat box's model ------------------------------------------------
+
+// Desktop's chat box shows a session's own model only while the session runs
+// as an agent the box can pick. Workers run as subagents (general, the role
+// agents), so the box shows OpenCode's default model instead, and a message
+// typed there would switch the worker to it. When the routed session runs as
+// such an agent and has a model of its own, put that model in the box, once
+// for each model: one the person then picks there stays.
+function composerModelSync(ctx) {
+  const applied = new Map(); // server and session -> model put in the box
+  const call = (target, name, ...args) => (target && typeof target[name] === 'function' ? target[name](...args) : undefined);
+  const effort = (value) => (typeof value === 'string' && value && value !== 'default' ? value : undefined);
+  return function sync() {
+    try {
+      const session = call(ctx.sessions, 'current');
+      const screen = call(ctx.screen, 'current');
+      const composer = screen && screen.composer;
+      if (!session || typeof session.id !== 'string' || !composer || typeof composer.setModel !== 'function') return;
+      const data = session.server && session.server.data;
+      const info = call(data && data.session, 'get', session.id);
+      const pin = info && info.model;
+      if (!pin || typeof pin.providerID !== 'string' || typeof pin.id !== 'string' || typeof info.agent !== 'string') return;
+      const directory = typeof session.directory === 'string' && session.directory ? session.directory
+        : info.location && typeof info.location.directory === 'string' ? info.location.directory : '';
+      const agents = call(data.location && data.location.agent, 'list', { directory });
+      if (!Array.isArray(agents)) return; // not loaded yet; the next check tries again
+      const agent = agents.find((item) => item && (item.id || item.name) === info.agent);
+      if (agent && agent.mode !== 'subagent' && !agent.hidden) return; // the box shows this one itself
+      const variant = effort(pin.variant);
+      const want = `${pin.providerID}/${pin.id}#${variant || 'default'}`;
+      const key = `${session.server && session.server.id}\n${session.id}`;
+      if (applied.get(key) === want) return;
+      const shown = call(composer, 'model');
+      if (shown && shown.providerID === pin.providerID && shown.modelID === pin.id && effort(shown.variant) === variant) {
+        applied.set(key, want);
+        return;
+      }
+      // False while the box's model list is still loading: tried again.
+      if (composer.setModel({ providerID: pin.providerID, modelID: pin.id, ...(variant ? { variant } : {}) }) === true) applied.set(key, want);
+    } catch (error) { /* an older Desktop without these APIs: the box stays as it was */ }
+  };
+}
+
 // ---- plugin ----------------------------------------------------------------
 
 const gui = sdk();
@@ -487,6 +580,7 @@ module.exports.default = gui.Plugin.define({
   setup(ctx) {
     const tab = { id: 'main', title: 'OpenCrew', closable: 'compact' };
     const solid = optionalSolid();
+    const ui = loadUiMemory();
 
     ctx.add(gui.Panel, {
       id: 'main',
@@ -521,9 +615,9 @@ module.exports.default = gui.Plugin.define({
           retired: false,
           crewFilter: '',          // one group shown alone, from a count chip
           crewQuery: '',           // crew search text
-          rowOpen: new Map(),      // worker rows the person opened or shut
+          rowOpen: ui.rows,        // worker rows the person opened or shut (shared, kept)
           seenNeeds: new Set(),    // needs the person has opened, so they stop pulsing
-          groupShut: new Map(),    // groups the person folded or unfolded
+          groupShut: ui.groups,    // groups the person folded or unfolded (shared, kept)
           seq: 0,
           busy: false,
           dirty: false,
@@ -1398,7 +1492,7 @@ module.exports.default = gui.Plugin.define({
               title: `${worker.name}: ${worker.retired ? 'Fired · ' : ''}${stateLabel}${since ? ` ${span(since, now)}` : ''}`,
               onclick: () => {
                 seen();
-                state.rowOpen.set(worker.sessionID, !open);
+                ui.setRow(worker.sessionID, !open);
                 if (open && state.form && state.form.worker === worker.sessionID) state.form = null;
                 draw();
               },
@@ -1489,7 +1583,6 @@ module.exports.default = gui.Plugin.define({
           ['needs', 'Needs you'], ['working', 'Working'], ['manager', 'With the manager'], ['idle', 'Idle and done'], ['fired', 'Fired'],
         ];
         const SMALL_CREW = 3;   // up to this many workers, every row starts open
-        const FOLD_IDLE = 5;    // above this many, Idle and done starts folded
 
         // Is the overview loaded and usable? Otherwise says why in the body.
         function overviewReady() {
@@ -1575,11 +1668,11 @@ module.exports.default = gui.Plugin.define({
             if (!list.length) continue;
             shown += list.length;
             const folded = !query && !state.crewFilter &&
-              (state.groupShut.has(id) ? state.groupShut.get(id) : id === 'idle' && active.length > FOLD_IDLE);
+              (state.groupShut.has(id) ? state.groupShut.get(id) : id === 'idle');
             body.appendChild(h('section', { cls: 'ocw-section', 'data-crew-section': id, 'data-folded': folded ? 'true' : 'false' }, [
               h('button', {
                 type: 'button', cls: 'ocw-group-head', 'data-crew-group': id, 'aria-expanded': folded ? 'false' : 'true',
-                onclick: () => { state.groupShut.set(id, !folded); draw(); },
+                onclick: () => { ui.setGroup(id, !folded); draw(); },
               }, [h('span', { cls: 'ocw-caret', 'aria-hidden': 'true', text: folded ? '▸' : '▾' }), h('span', { cls: 'ocw-section-title', text: `${title} (${list.length})` })]),
               folded ? null : h('div', { cls: 'ocw-group' },
                 list.map((worker) => workerCard(worker, active.filter((other) => other.sessionID !== worker.sessionID), actionsOn, now, small))),
@@ -1970,5 +2063,18 @@ module.exports.default = gui.Plugin.define({
     ctx.add(gui.Command, { id: 'open', title: 'OpenCrew: open panel', keywords: 'opencrew crew workers hire assign', run: openPanel });
     // The icon is one of the desktop's own icon names, like Review's and Terminal's.
     ctx.add(gui.MenuItem, { menu: 'session.panel', id: 'open', title: 'OpenCrew', icon: MENU_ICON, order: 40, run: openPanel });
+
+    // Keep the chat box on a worker's own model, whether or not the panel is
+    // open. The effect reacts as the routed session, its model or the box's
+    // model list change; the one-second check covers a Desktop without Solid.
+    const syncComposer = composerModelSync(ctx);
+    const syncTimer = setInterval(syncComposer, WATCH_MS);
+    if (syncTimer && typeof syncTimer.unref === 'function') syncTimer.unref();
+    if (ctx.signal && typeof ctx.signal.addEventListener === 'function') ctx.signal.addEventListener('abort', () => clearInterval(syncTimer), { once: true });
+    if (solid) {
+      try { solid.createEffect(syncComposer); } catch (error) { /* the one-second check still runs */ }
+    } else {
+      syncComposer();
+    }
   },
 });

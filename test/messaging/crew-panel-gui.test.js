@@ -96,8 +96,11 @@ function notesPage(list, extra = {}) {
 }
 
 // Mount the panel. rpc maps method -> async (input, options, manager) => reply.
-function mount({ rpc = {}, solid = true, events = true, session = 'routed', doc = null } = {}) {
+function mount({ rpc = {}, solid = true, events = true, session = 'routed', doc = null, storage = null, screen = null } = {}) {
   const previous = globalThis.document;
+  const hadStorage = Object.hasOwn(globalThis, 'localStorage');
+  const previousStorage = hadStorage ? Object.getOwnPropertyDescriptor(globalThis, 'localStorage') : null;
+  Object.defineProperty(globalThis, 'localStorage', { value: storage ?? undefined, configurable: true, writable: true });
   globalThis.document = doc || makeDocument();
   const calls = [];
   const listeners = [];
@@ -143,6 +146,7 @@ function mount({ rpc = {}, solid = true, events = true, session = 'routed', doc 
     signal: abort.signal,
     add: (registry, item) => added.push({ registry: registry.id, item }),
     sessions: { current: () => props.session },
+    screen: { current: () => screen },
     layout: { open: () => {} },
     client: { rpc: () => assert.fail('the renderer-global client must not be used for a session-scoped request') },
     tabs: { open: (...args) => tabCalls.push(args) },
@@ -156,7 +160,13 @@ function mount({ rpc = {}, solid = true, events = true, session = 'routed', doc 
     emit(data = { reason: 'mailbox', at: Date.now() }, location = { directory: DIRECTORY }) {
       for (const l of [...listeners]) if (l.name === 'changed') l.fn({ type: `rpc.${CREW_PANEL_ID}.changed`, data, location });
     },
-    restore() { abort.abort(); for (const fn of cleanups) fn(); globalThis.document = previous; },
+    restore() {
+      abort.abort();
+      for (const fn of cleanups) fn();
+      globalThis.document = previous;
+      if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+      else delete globalThis.localStorage;
+    },
   };
 }
 
@@ -683,6 +693,7 @@ test('assign can count toward a goal, and a paused queue offers resume', async (
   } });
   try {
     await settle();
+    click(byAttr(m.root, 'data-crew-group', 'idle'));
     click(byAttr(m.root, 'data-crew-act', 'assign'));
     type(m.root, 'text', 'Write the README');
     type(m.root, 'goal', 'goal_a');
@@ -747,6 +758,7 @@ test('model tiers: cards show the tier, and hire and assign offer a tier picker'
   } });
   try {
     await settle();
+    click(byAttr(m.root, 'data-crew-group', 'idle'));
     assert.match(allText(m.root), /Model model-a · high \(standard tier, agent default\)/);
     assert.match(allText(m.root), /stepped down from strong to save budget/);
     assert(byAttr(m.root, 'data-crew-model', 'standard'));
@@ -1030,7 +1042,7 @@ test('the crew is grouped by what is happening, and rows open on click', async (
     click(byAttr(card('ses_work0002'), 'data-crew-row', 'ses_work0002'));
     assert.equal(card('ses_work0002').attrs['data-open'], 'false');
 
-    // Idle and done starts folded for a big crew, and unfolds on click.
+    // Idle and done starts folded, and unfolds on click.
     const idle = () => byAttr(m.root, 'data-crew-section', 'idle');
     assert.equal(idle().attrs['data-folded'], 'true');
     assert.equal(card('ses_idle0001'), undefined);
@@ -1083,6 +1095,134 @@ test('count chips filter the crew, search narrows it, and + Hire opens the hire 
     assert.equal(m.root.attrs['data-crew-current-view'], 'crew');
     assert(byAttr(m.root, 'data-crew-submit', 'hire'), '+ Hire opens the hire form on the Crew tab');
   } finally { m.restore(); }
+});
+
+function memoryStorage() {
+  const items = new Map();
+  return { items, getItem: key => (items.has(key) ? items.get(key) : null), setItem: (key, value) => { items.set(key, String(value)); } };
+}
+
+test('Idle and done starts folded in a small crew too, while working rows start open', async () => {
+  const done = worker({ sessionID: 'ses_done0001', name: 'done', state: 'idle', busySince: null, idleSince: Date.now() - 60_000,
+    task: { ...worker().task, assignmentID: 'asg_done', status: 'accepted', workState: 'accepted', phase: 'done' } });
+  const m = mount({ rpc: { crewOverview: async () => overview([worker(), done]) } });
+  const card = id => find(m.root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === id);
+  try {
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-section', 'idle').attrs['data-folded'], 'true');
+    assert.match(allText(m.root), /Idle and done \(1\)/);
+    assert.equal(card('ses_done0001'), undefined, 'a done worker is tucked away');
+    assert.equal(card('ses_worker0001').attrs['data-open'], 'true', 'a small crew still shows its working rows open');
+  } finally { m.restore(); }
+});
+
+test('rows and groups stay as the person left them across another session tab and a restart', async () => {
+  const storage = memoryStorage();
+  const crew = () => overview([worker(), worker({ sessionID: 'ses_worker0002', name: 'beta' }),
+    worker({ sessionID: 'ses_idle0001', name: 'idle-1', state: 'idle', busySince: null, idleSince: Date.now() - 1000, task: null, reply: null })]);
+  const card = (root, id) => find(root, el => el.tag === 'article' && el.attrs['data-crew-worker'] === id);
+  const m = mount({ storage, rpc: { crewOverview: async () => crew() } });
+  try {
+    await settle();
+    assert.equal(card(m.root, 'ses_worker0001').attrs['data-open'], 'true');
+    click(byAttr(card(m.root, 'ses_worker0001'), 'data-crew-row', 'ses_worker0001'));
+    click(byAttr(m.root, 'data-crew-group', 'idle'));
+    assert.equal(card(m.root, 'ses_worker0001').attrs['data-open'], 'false');
+
+    // Desktop mounts a new panel for another session tab: same choices.
+    const again = m.panel.render(m.props);
+    await settle();
+    assert.equal(card(again, 'ses_worker0001').attrs['data-open'], 'false', 'a shut row stays shut');
+    assert.equal(card(again, 'ses_worker0002').attrs['data-open'], 'true');
+    assert.equal(byAttr(again, 'data-crew-section', 'idle').attrs['data-folded'], 'false', 'an unfolded group stays unfolded');
+    // Switching the routed session in place keeps them too.
+    m.switchTo(OTHER_MANAGER);
+    await settle();
+    m.switchTo(MANAGER);
+    await settle();
+    assert.equal(card(m.root, 'ses_worker0001').attrs['data-open'], 'false');
+  } finally { m.restore(); }
+
+  const saved = JSON.parse(storage.items.get('opencrew.panel.v1'));
+  assert.deepEqual(saved, { rows: { ses_worker0001: false }, groups: { idle: false } }, 'only the choices are stored');
+  const later = mount({ storage, rpc: { crewOverview: async () => crew() } });
+  try {
+    await settle();
+    assert.equal(card(later.root, 'ses_worker0001').attrs['data-open'], 'false', 'kept across a restart');
+    assert.equal(byAttr(later.root, 'data-crew-section', 'idle').attrs['data-folded'], 'false');
+  } finally { later.restore(); }
+
+  storage.items.set('opencrew.panel.v1', '{not json');
+  const broken = mount({ storage, rpc: { crewOverview: async () => crew() } });
+  try {
+    await settle();
+    assert.equal(card(broken.root, 'ses_worker0001').attrs['data-open'], 'true', 'unreadable storage falls back to the defaults');
+  } finally { broken.restore(); }
+});
+
+// A routed worker session as Desktop's data store and chat box hold it.
+function chatBox({ agent = 'general', mode = 'subagent', model = { providerID: 'deep', id: 'flash', variant: 'max' }, catalog = true } = {}) {
+  const state = { shown: { providerID: 'glm', modelID: 'glm-5', variant: 'max' }, sets: [], ready: catalog, model, agent };
+  const composer = {
+    model: () => state.shown,
+    setModel(next) {
+      state.sets.push(next);
+      if (!state.ready) return false;
+      state.shown = { variant: undefined, ...next };
+      return true;
+    },
+  };
+  const data = {
+    session: { get: id => (id === 'ses_worker0001' ? { id, agent: state.agent, model: state.model, location: { directory: DIRECTORY } } : undefined) },
+    location: { agent: { list: ({ directory }) => (directory === DIRECTORY ? [{ id: 'build', mode: 'primary' }, { id: 'general', mode: 'subagent' }, { id: 'custom', mode }] : undefined) } },
+  };
+  return { state, screen: { composer }, data };
+}
+
+test('the chat box shows a subagent worker\'s own model and effort, once per model', async () => {
+  const box = chatBox();
+  const m = mount({ screen: box.screen });
+  try {
+    m.props.session = { id: 'ses_worker0001', directory: DIRECTORY, location: { directory: DIRECTORY }, server: { id: 'srv_panel', data: box.data, client: m.routed().server.client } };
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.deepEqual(box.state.sets, [{ providerID: 'deep', modelID: 'flash', variant: 'max' }]);
+    assert.equal(box.state.shown.modelID, 'flash');
+
+    // The person picks another model in the box: it stays.
+    box.state.shown = { providerID: 'glm', modelID: 'glm-5', variant: undefined };
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.equal(box.state.sets.length, 1, 'the person\'s own pick is not overridden');
+
+    // The worker's model changes (set_model, a tier step-down): the box follows.
+    box.state.model = { providerID: 'deep', id: 'pro', variant: 'default' };
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.deepEqual(box.state.sets.at(-1), { providerID: 'deep', modelID: 'pro' }, 'the default effort sends no variant');
+  } finally { m.restore(); }
+});
+
+test('the chat box is left alone for an agent it can show, and retried while its model list loads', async () => {
+  const primary = chatBox({ agent: 'custom', mode: 'primary' });
+  const m = mount({ screen: primary.screen });
+  try {
+    m.props.session = { id: 'ses_worker0001', directory: DIRECTORY, server: { id: 'srv_panel', data: primary.data, client: m.routed().server.client } };
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.deepEqual(primary.state.sets, [], 'Desktop already shows a primary agent\'s session model');
+  } finally { m.restore(); }
+
+  const loading = chatBox({ catalog: false });
+  const later = mount({ screen: loading.screen });
+  try {
+    later.props.session = { id: 'ses_worker0001', directory: DIRECTORY, server: { id: 'srv_panel', data: loading.data, client: later.routed().server.client } };
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert(loading.state.sets.length >= 1);
+    assert.equal(loading.state.shown.modelID, 'glm-5');
+    loading.state.ready = true;
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.equal(loading.state.shown.modelID, 'flash', 'set once the list has the model');
+    const count = loading.state.sets.length;
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.equal(loading.state.sets.length, count, 'and not again');
+  } finally { later.restore(); }
 });
 
 test('the top bar sticks while the crew scrolls', () => {
