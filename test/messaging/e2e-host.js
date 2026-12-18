@@ -86,6 +86,10 @@ class SimHost {
     // agent ID, and the project default. Empty by default.
     this.models = [];
     this.agentModels = {};
+    // Agent modes by agent ID, as OpenCode's agent list has them. Built-in
+    // build and plan are primary; any other agent is a subagent unless set.
+    this.agentModes = { build: 'primary', plan: 'primary' };
+    this.agentSwitches = [];     // [{ sessionID, agent }] from session.switchAgent
     this.defaultModel = null;
     this.modelSwitches = [];     // [{ sessionID, model }] from session.switchModel
     this.turnEvents = false;     // also emit session.execution.succeeded after each turn
@@ -103,6 +107,13 @@ class SimHost {
     for (const [name, def] of instance.tools) input.tools[name] = { description: def.description, input: def.input };
     for (const hook of this.sessionHooks) if (hook.name === kind) await hook.callback(input);
     return input.tools;
+  }
+
+  // A message reaching a session (OpenCode's prompt hook, which runs before
+  // the turn's first model call). Returns the session's agent afterwards.
+  async prompt(sessionID, text = 'typed in the tab') {
+    for (const hook of this.sessionHooks) if (hook.name === 'prompt') await hook.callback({ sessionID, messageID: `msg_${sessionID}`, prompt: { text }, delivery: 'steer' });
+    return this.session(sessionID).info.agent;
   }
 
   // Push a host event (for example session.execution.started) to every
@@ -172,6 +183,10 @@ class SimHost {
       async get({ sessionID }) {
         const s = host.sessions.get(sessionID);
         return s ? structuredClone(s.info) : undefined;
+      },
+      async switchAgent({ sessionID, agent }) {
+        host.agentSwitches.push({ sessionID, agent });
+        host.session(sessionID).info.agent = agent;
       },
       async switchModel({ sessionID, model }) {
         host.modelSwitches.push({ sessionID, model });
@@ -260,7 +275,7 @@ class SimHost {
           // host.missingAgents simulates a plugin (oh-my-opencode-slim) that removed an agent.
           if (host.missingAgents?.has(agentID)) throw new Error(`Agent not found: ${agentID}`);
           const model = host.agentModels[agentID];
-          return { location, data: { id: agentID, permissions: [{ action: '*', resource: '*', effect: 'allow' }], ...(model ? { model: structuredClone(model) } : {}) } };
+          return { location, data: { id: agentID, mode: host.agentModes[agentID] ?? 'subagent', permissions: [{ action: '*', resource: '*', effect: 'allow' }], ...(model ? { model: structuredClone(model) } : {}) } };
         } },
         session: sessionApi,
         tool: { transform(edit) { edit({ add: def => tools.set(def.name, def) }); } },

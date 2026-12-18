@@ -64,11 +64,20 @@ unchanged copies. The install report says what it did with each one.
 `agent: "opencrew-reviewer"`. The role agents allow every `opencrew_*` tool,
 so a worker hired as the explorer or the reviewer can still report its work.
 
-With no `agent`, a hire uses OpenCode's built-in `general` agent. Some plugins
-remove `general` (oh-my-opencode-slim does by default); the hire then runs as
-`opencrew-fixer`, or as `build` if that is missing too, and its reply says so.
-A named agent that the project does not have is refused before anything is
-created.
+With no `agent`, a hire runs as OpenCode's `build` agent with the limits of
+OpenCode's `general` agent: it asks you no questions and starts no subagents.
+Build is the agent OpenCode Desktop's chat box can show, so the worker's tab
+shows the agent it really runs as. Without `build`, the hire runs as `general`,
+or as `opencrew-fixer` if a plugin removed that too (oh-my-opencode-slim does
+by default), and its reply says so. A named agent that the project does not
+have is refused before anything is created.
+
+A worker hired as a role agent keeps it when you type in its tab. Desktop's
+chat box can't show a subagent, so it says **Build** there and switches the
+worker to Build before your message. OpenCrew switches it back before the
+message runs, so the reply still comes from the role agent. The same goes for
+any other subagent a worker was hired as. To see a role agent's name in that
+chip, set its `mode` to `all`: it then shows in the Build/Plan picker too.
 
 ## Tool-loop guard
 
@@ -96,9 +105,8 @@ stay when you remove it. The role agents cover its explorer, fixer and oracle
 roles, and the loop guard covers its tool-loop guard. While both are
 installed:
 
-- Hiring without an `agent` works: OpenCrew falls back as described above.
-  Setting `"replaceBuiltinSubagents": false` in `oh-my-opencode-slim.json`
-  keeps `general` available.
+- Hiring without an `agent` works: plain workers run as `build`, which it
+  leaves in place.
 - Its Orchestrator becomes the default agent and has its own delegation rules.
   Start manager sessions on `build`, or set `"setDefaultAgent": false`.
 - Both plugins warn about tool loops. Turn one guard off: `loopGuard: false`

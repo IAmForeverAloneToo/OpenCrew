@@ -1161,7 +1161,7 @@ test('rows and groups stay as the person left them across another session tab an
 });
 
 // A routed worker session as Desktop's data store and chat box hold it.
-function chatBox({ agent = 'general', mode = 'subagent', model = { providerID: 'deep', id: 'flash', variant: 'max' }, catalog = true } = {}) {
+function chatBox({ agent = 'general', mode = 'subagent', model = { providerID: 'deep', id: 'flash', variant: 'max' }, catalog = true, line } = {}) {
   const state = { shown: { providerID: 'glm', modelID: 'glm-5', variant: 'max' }, sets: [], ready: catalog, model, agent };
   const composer = {
     model: () => state.shown,
@@ -1174,7 +1174,7 @@ function chatBox({ agent = 'general', mode = 'subagent', model = { providerID: '
   };
   const data = {
     session: { get: id => (id === 'ses_worker0001' ? { id, agent: state.agent, model: state.model, location: { directory: DIRECTORY } } : undefined) },
-    location: { agent: { list: ({ directory }) => (directory === DIRECTORY ? [{ id: 'build', mode: 'primary' }, { id: 'general', mode: 'subagent' }, { id: 'custom', mode }] : undefined) } },
+    location: { agent: { list: ({ directory }) => (directory === DIRECTORY ? [{ id: 'build', mode: 'primary' }, { id: 'general', mode: 'subagent' }, { id: 'custom', mode, ...(line ? { model: line } : {}) }] : undefined) } },
   };
   return { state, screen: { composer }, data };
 }
@@ -1197,7 +1197,32 @@ test('the chat box shows a subagent worker\'s own model and effort, once per mod
     box.state.model = { providerID: 'deep', id: 'pro', variant: 'default' };
     await new Promise(resolve => setTimeout(resolve, 1100));
     assert.deepEqual(box.state.sets.at(-1), { providerID: 'deep', modelID: 'pro' }, 'the default effort sends no variant');
+
+    // After a message is sent there Desktop drops the choice and the box shows
+    // what it showed at first again: the worker's model goes back in.
+    box.state.shown = { providerID: 'glm', modelID: 'glm-5', variant: 'max' };
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.deepEqual(box.state.sets.at(-1), { providerID: 'deep', modelID: 'pro' });
+    assert.equal(box.state.shown.modelID, 'pro');
   } finally { m.restore(); }
+});
+
+test('the chat box shows a role worker\'s agent model line when the worker has no model of its own', async () => {
+  const box = chatBox({ agent: 'custom', model: null, line: { providerID: 'deep', id: 'pro', variant: 'high' } });
+  const m = mount({ screen: box.screen });
+  try {
+    m.props.session = { id: 'ses_worker0001', directory: DIRECTORY, server: { id: 'srv_panel', data: box.data, client: m.routed().server.client } };
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.deepEqual(box.state.sets, [{ providerID: 'deep', modelID: 'pro', variant: 'high' }], 'a message typed there keeps the worker on the model it runs on');
+  } finally { m.restore(); }
+
+  const none = chatBox({ agent: 'general', model: null });
+  const bare = mount({ screen: none.screen });
+  try {
+    bare.props.session = { id: 'ses_worker0001', directory: DIRECTORY, server: { id: 'srv_panel', data: none.data, client: bare.routed().server.client } };
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.deepEqual(none.state.sets, [], 'no model anywhere: the box stays as it is');
+  } finally { bare.restore(); }
 });
 
 test('the chat box is left alone for an agent it can show, and retried while its model list loads', async () => {

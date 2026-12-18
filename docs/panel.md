@@ -139,19 +139,25 @@ on the OpenCrew entry (see [Plugin options](install.md#plugin-options)):
 
 ## A worker's chat box
 
-Workers run as subagents (OpenCode's `general` agent, or one of the
-[role agents](agents.md)). OpenCode Desktop's chat box can only show agents
-from its Build/Plan picker, so in a worker's tab it used to show OpenCode's
-default model and effort instead of the worker's, and a message you typed
-there switched the worker to that default. OpenCrew now puts the worker's own
-model and effort in the chat box when you open its tab, so a message you type
-runs on the worker's model. If you pick another model there, that one stays,
-and the worker switches to it when you send. When the worker's model changes
-(for example `opencrew_set_model` or a budget step-down), the chat box follows.
+A plain worker runs as OpenCode's Build agent, so its tab's chat box shows
+Build and the worker's model and effort, as for any session.
 
-The agent chip still says **Build**: OpenCode offers plugins no way to set it,
-so a message you type in a worker's tab also moves that worker to the Build
-agent. Its model and effort stay.
+A worker hired as a [role agent](agents.md) (or another subagent) is
+different: OpenCode Desktop's chat box can only show agents from its
+Build/Plan picker, so in that worker's tab it used to show Build with
+OpenCode's default model and effort, and a message you typed there moved the
+worker onto both. OpenCrew now puts the worker's model and effort in the chat
+box when you open its tab (its own, or its agent's model line), so a message
+you type runs on the worker's model. If you pick another model there, that one
+stays, and the worker switches to it when you send. When the worker's model
+changes (for example `opencrew_set_model` or a budget step-down), the chat box
+follows.
+
+The agent chip still says **Build** for such a worker, because the chat box
+can't show an agent that isn't in the picker. When you send, Desktop switches
+the worker to Build, and OpenCrew switches it back to its own agent before your
+message runs, so the reply comes from the worker's role. Pick Plan or another
+agent the chip lists and the worker moves to that one, as you chose.
 
 ## How it stays live
 

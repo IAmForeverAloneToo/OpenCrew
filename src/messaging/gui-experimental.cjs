@@ -532,13 +532,16 @@ function loadUiMemory() {
 // ---- the chat box's model ------------------------------------------------
 
 // Desktop's chat box shows a session's own model only while the session runs
-// as an agent the box can pick. Workers run as subagents (general, the role
-// agents), so the box shows OpenCode's default model instead, and a message
-// typed there would switch the worker to it. When the routed session runs as
-// such an agent and has a model of its own, put that model in the box, once
-// for each model: one the person then picks there stays.
+// as an agent the box can pick. Role workers run as subagents (the role
+// agents, general), so the box shows OpenCode's default model instead, and a
+// message typed there would switch the worker to it. When the routed session
+// runs as such an agent, put its model in the box (its own, else its agent's
+// model line), once for each model: one the person then picks there stays.
+// The box still says Build for such a worker; the server keeps the worker's
+// agent when a message is sent there (worker-agent.js).
 function composerModelSync(ctx) {
   const applied = new Map(); // server and session -> model put in the box
+  const fallbacks = new Map(); // server and session -> what the box showed before
   const call = (target, name, ...args) => (target && typeof target[name] === 'function' ? target[name](...args) : undefined);
   const effort = (value) => (typeof value === 'string' && value && value !== 'default' ? value : undefined);
   return function sync() {
@@ -549,23 +552,30 @@ function composerModelSync(ctx) {
       if (!session || typeof session.id !== 'string' || !composer || typeof composer.setModel !== 'function') return;
       const data = session.server && session.server.data;
       const info = call(data && data.session, 'get', session.id);
-      const pin = info && info.model;
-      if (!pin || typeof pin.providerID !== 'string' || typeof pin.id !== 'string' || typeof info.agent !== 'string') return;
+      if (!info || typeof info.agent !== 'string') return;
       const directory = typeof session.directory === 'string' && session.directory ? session.directory
         : info.location && typeof info.location.directory === 'string' ? info.location.directory : '';
       const agents = call(data.location && data.location.agent, 'list', { directory });
       if (!Array.isArray(agents)) return; // not loaded yet; the next check tries again
       const agent = agents.find((item) => item && (item.id || item.name) === info.agent);
       if (agent && agent.mode !== 'subagent' && !agent.hidden) return; // the box shows this one itself
+      // A worker with no model of its own runs on its agent's model line.
+      const pin = info.model || (agent && agent.model);
+      if (!pin || typeof pin.providerID !== 'string' || typeof pin.id !== 'string') return;
       const variant = effort(pin.variant);
       const want = `${pin.providerID}/${pin.id}#${variant || 'default'}`;
       const key = `${session.server && session.server.id}\n${session.id}`;
-      if (applied.get(key) === want) return;
       const shown = call(composer, 'model');
-      if (shown && shown.providerID === pin.providerID && shown.modelID === pin.id && effort(shown.variant) === variant) {
+      const shownKey = shown ? `${shown.providerID}/${shown.modelID}#${effort(shown.variant) || 'default'}` : '';
+      if (shownKey === want) {
         applied.set(key, want);
         return;
       }
+      // Once put there, a model the person picks stays. Desktop drops it again
+      // after a message is sent in the tab (the worker's agent is not Build),
+      // and the box goes back to what it showed before: put the model back.
+      if (applied.get(key) === want && shownKey !== fallbacks.get(key)) return;
+      if (!fallbacks.has(key)) fallbacks.set(key, shownKey);
       // False while the box's model list is still loading: tried again.
       if (composer.setModel({ providerID: pin.providerID, modelID: pin.id, ...(variant ? { variant } : {}) }) === true) applied.set(key, want);
     } catch (error) { /* an older Desktop without these APIs: the box stays as it was */ }

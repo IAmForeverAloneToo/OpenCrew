@@ -513,25 +513,28 @@ test('a worker may submit without a separate picked_up, but not without results'
   assert.match(reportsTo(host, MANAGER, 'submitted')[0].text, /the result/);
 });
 
-test('with OpenCode\'s general agent removed (as oh-my-opencode-slim does), a hire falls back to a role agent and says so', async t => {
+test('with OpenCode\'s build agent removed, a hire falls back to general, then to a role agent, and says so', async t => {
   const { host } = await setup(t);
-  host.missingAgents = new Set(['general']);
-  host.session(MANAGER).info.agent = 'build';
-  const content = await host.call('opencrew_hire', { name: 'fallback', mission: 'You are fallback.' }, { sessionID: MANAGER, agent: 'build' });
+  host.missingAgents = new Set(['build']);
+  host.session(MANAGER).info.agent = 'plan';
+  host.agentModes.general = 'subagent';
+  const general = await host.call('opencrew_hire', { name: 'general', mission: 'You are general.' }, { sessionID: MANAGER, agent: 'plan' });
+  assert.match(general, /agent general/);
+  assert.match(general, /build agent is not available/);
+
+  // Without general either (oh-my-opencode-slim removes it), the fixer stands in.
+  host.missingAgents = new Set(['build', 'general']);
+  const content = await host.call('opencrew_hire', { name: 'fallback', mission: 'You are fallback.' }, { sessionID: MANAGER, agent: 'plan' });
   const id = /\((ses_worker\d+),/.exec(content)?.[1];
   assert(id, content);
   assert.match(content, /agent opencrew-fixer/);
-  assert.match(content, /general agent is not available/);
+  assert.match(content, /build agent is not available/);
   assert.equal(host.session(id).info.agent, 'opencrew-fixer');
-
-  // Without the role agents either, build stands in.
-  host.missingAgents = new Set(['general', 'opencrew-fixer']);
-  const second = await host.call('opencrew_hire', { name: 'second', mission: 'You are second.' }, { sessionID: MANAGER, agent: 'build' });
-  assert.match(second, /agent build/);
+  assert(!host.session(id).info.permissions?.some(rule => rule.action === 'subagent'), 'the limits are only for plain workers on Build');
 
   // A named agent that is missing is refused with a clear message and creates nothing.
   const before = host.nextWorker;
-  const refused = await host.call('opencrew_hire', { name: 'third', mission: 'x', agent: 'general' }, { sessionID: MANAGER, agent: 'build' });
+  const refused = await host.call('opencrew_hire', { name: 'third', mission: 'x', agent: 'general' }, { sessionID: MANAGER, agent: 'plan' });
   assert.match(refused, /Agent general is not available in this project/);
   assert.equal(host.nextWorker, before, 'no session was created');
 
@@ -540,11 +543,66 @@ test('with OpenCode\'s general agent removed (as oh-my-opencode-slim does), a hi
   await host.until(() => assignmentStatus(host, assignmentId) === 'submitted', { what: 'submission' });
 });
 
-test('with the general agent present, a hire without an agent still uses general and adds no note', async t => {
+test('a hire without an agent runs as Build with general\'s limits and adds no note', async t => {
   const { host } = await setup(t);
   const content = await host.call('opencrew_hire', { name: 'plain', mission: 'You are plain.' }, { sessionID: MANAGER });
-  assert.match(content, /agent general/);
+  assert.match(content, /agent build/);
   assert.doesNotMatch(content, /not available/);
+  const id = /\((ses_worker\d+),/.exec(content)?.[1];
+  assert.deepEqual(host.session(id).info.permissions.slice(-2), [
+    { action: 'question', resource: '*', effect: 'deny' },
+    { action: 'subagent', resource: '*', effect: 'deny' },
+  ], 'it asks no questions and starts no subagents, like general, and these come last so they win');
+
+  // Named, Build keeps its own rules: whoever names it chose it.
+  const named = await host.call('opencrew_hire', { name: 'named', mission: 'You are named.', agent: 'build' }, { sessionID: MANAGER });
+  const namedID = /\((ses_worker\d+),/.exec(named)?.[1];
+  assert(!host.session(namedID).info.permissions?.some(rule => rule.action === 'subagent'));
+});
+
+test('a worker keeps the agent it was hired as when a message typed in its tab moved it to Build', async t => {
+  const { host } = await setup(t);
+  const hire = async (name, agent) => /\((ses_worker\d+),/.exec(await host.call('opencrew_hire', { name, mission: `You are ${name}.`, ...(agent ? { agent } : {}) }, { sessionID: MANAGER }))?.[1];
+  const explorer = await hire('explorer', 'opencrew-explorer');
+  const plain = await hire('plain');
+  const planner = await hire('planner', 'plan');
+  assert.equal(host.session(explorer).info.agent, 'opencrew-explorer');
+
+  // OpenCrew's own messages leave every worker as it is.
+  for (const id of [explorer, plain, planner]) assert.equal(await host.prompt(id, 'a task'), host.session(id).info.agent);
+  assert.deepEqual(host.agentSwitches, []);
+
+  // Desktop's chat box can't show a subagent: it says Build and switches the
+  // worker to Build before the message. The worker goes back to its role.
+  host.session(explorer).info.agent = 'build';
+  assert.equal(await host.prompt(explorer), 'opencrew-explorer');
+  assert.deepEqual(host.agentSwitches, [{ sessionID: explorer, agent: 'opencrew-explorer' }]);
+
+  // A pick the box can show was made on purpose and stays.
+  host.session(explorer).info.agent = 'plan';
+  assert.equal(await host.prompt(explorer), 'plan');
+  host.session(planner).info.agent = 'build';
+  assert.equal(await host.prompt(planner), 'build', 'a worker hired as a primary agent shows in the box, so a switch from it is deliberate');
+  host.session(plain).info.agent = 'plan';
+  assert.equal(await host.prompt(plain), 'plan');
+  assert.equal(host.agentSwitches.length, 1);
+
+  // The manager is not a worker: nothing is kept for it.
+  host.session(MANAGER).info.agent = 'build';
+  assert.equal(await host.prompt(MANAGER), 'build');
+
+  // A worker hired before agents were kept: its agent is recorded the first
+  // time a message reaches it, then kept like any other.
+  host.mailbox.prepare('DELETE FROM worker_agents WHERE session_id=?').run(explorer);
+  host.session(explorer).info.agent = 'opencrew-explorer';
+  await host.prompt(explorer, 'a task');
+  host.session(explorer).info.agent = 'build';
+  assert.equal(await host.prompt(explorer), 'opencrew-explorer');
+
+  // An agent removed since the hire: the worker stays where it is.
+  host.missingAgents = new Set(['opencrew-explorer']);
+  host.session(explorer).info.agent = 'build';
+  assert.equal(await host.prompt(explorer), 'build');
 });
 
 test('a hire whose mission is the whole job is told the mission is untracked; a short mission is not', async t => {

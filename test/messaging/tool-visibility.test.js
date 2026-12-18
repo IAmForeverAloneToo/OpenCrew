@@ -120,7 +120,7 @@ test('tools stay shown after the reason goes away, also across a restart', async
 test('toolVisibility "all" shows every tool to every session, as before', async t => {
   const host = await setup(t, { options: { toolVisibility: 'all' } });
   assert.equal((await names(host, PEER)).length, host.instances[0].tools.size);
-  assert.equal(host.sessionHooks.length, 0, 'no context hook is registered');
+  assert.deepEqual(host.sessionHooks.map(hook => hook.name), ['prompt'], 'no context hook is registered (only the worker agent keeper)');
 });
 
 test('a lead keeps opencrew_hire; its own workers and a manager do not lose or gain it', async t => {

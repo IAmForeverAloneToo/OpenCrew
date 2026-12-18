@@ -10,11 +10,18 @@ The first version to be published to npm.
 ### Changed
 
 - In OpenCode Desktop, a worker's tab now shows the worker's own model and
-  effort in the chat box. Workers run as subagents, which the chat box cannot
+  effort in the chat box. Workers ran as subagents, which the chat box cannot
   show, so it used to show OpenCode's default model, and a message typed there
-  moved the worker onto that default. Its agent chip still says Build (no
-  plugin can set it), so such a message still moves the worker to the Build
-  agent.
+  moved the worker onto that default.
+- A worker hired without an agent now runs as Build, with `general`'s limits
+  (it asks no questions and starts no subagents), instead of `general`. The
+  chat box in its tab now shows the agent it really runs as. Without Build,
+  hires fall back to `general`, then `opencrew-fixer`.
+- A worker hired as a role agent (or another subagent) keeps it when you type
+  in its tab. The chat box there still says Build and Desktop switches the
+  worker to Build before the message; OpenCrew now switches it back before the
+  message runs, so the reply comes from the worker's role. A worker with no
+  model of its own also gets its agent's model line in the chat box.
 - The panel keeps the rows you open or shut and the groups you fold when you
   switch session tabs or restart OpenCode, instead of opening every row again.
 - The panel's **Idle and done** group starts folded for every crew, not only

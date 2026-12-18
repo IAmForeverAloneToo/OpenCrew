@@ -21,6 +21,7 @@ import { createCrewNotes } from "./crew-notes.js";
 import { createWorkerFailures } from "./worker-failures.js";
 import { TURN_EVENTS, createTurnEndAccept, readAcceptOnTurnEnd } from "./turn-end-accept.js";
 import { createKeepWarm } from "./keep-warm.js";
+import { createWorkerAgents, registerWorkerAgentKeeper, PLAIN_WORKER_LIMITS } from "./worker-agent.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
 import { LEGACY_PLUGIN_ID, LEGACY_POLLERS_GLOBAL, defaultDataDirName, readEnv } from './legacy-names.js';
@@ -743,6 +744,9 @@ async function setup(context, attachSupervision) {
       log(`[${instanceTag}] crew notes were not started: ${e?.message ?? e}`);
     }
   }
+
+  // The agent each worker was hired as (worker-agent.js).
+  const workerAgents = createWorkerAgents({ db });
 
   // Keep-warm for managers waiting on tracked work. Plugin option
   // keepWarmMs: 0 turns it off.
@@ -1469,7 +1473,10 @@ async function setup(context, attachSupervision) {
     let agent, agentNote, workerID, placement, model, missionRow, route = null, routeNote = '';
     try {
       ({ agent, note: agentNote } = await chooseWorkerAgent({ getScope: modelScope, manager: parentInfo, requested: requestedAgent }));
-      const verifiedPermissions = await resolveHirePermissions({ getScope: modelScope, caller: mine, callerAgent: call.agent, manager: parentInfo, workerAgent: agent });
+      const resolvedPermissions = await resolveHirePermissions({ getScope: modelScope, caller: mine, callerAgent: call.agent, manager: parentInfo, workerAgent: agent });
+      // A plain worker runs as Build, which the chat box can show, with
+      // general's limits: no questions, no subagents (worker-agent.js).
+      const verifiedPermissions = !requestedAgent && agent === 'build' ? [...resolvedPermissions, ...PLAIN_WORKER_LIMITS] : resolvedPermissions;
       let selection;
       if (routing) {
         ({ selection, route, note: routeNote } = await routing.planHire({ input, agent, manager: parent, directory: parentInfo.location?.directory ?? parentInfo.directory }));
@@ -1506,6 +1513,7 @@ async function setup(context, attachSupervision) {
               .run(id, name, `worker: ${name}`, role || '(no role description)', parent, nowMs(), parent, name).changes === 1;
             if (inserted) {
               recordLead(db, { session: id, manager: parent, teamSize: crew.teamSize, depth: crew.depth, now: nowMs() });
+              workerAgents.record(id, agent);
               insertMail(db, candidate);
               if (holding) db.prepare(`UPDATE mail SET next_retry_at=? WHERE id=?`).run(nowMs() + MISSION_HOLD_MS, candidate.id);
             }
@@ -1894,7 +1902,7 @@ async function setup(context, attachSupervision) {
           role: { type: "string", description: "What the worker does" },
           mission: { type: "string", description: "First instructions" },
           task: { type: "string", description: "First tracked task; assigned in this call" },
-          agent: { type: "string", description: "Agent ID (default general; else opencrew-fixer, then build)" },
+          agent: { type: "string", description: "Agent ID (default build; else general, then opencrew-fixer)" },
           model: { type: "string", description: "providerID/modelID (default: the configured model)" },
           ...(routing?.config.enabled ? { tier: tierProperty({ brief: true }) } : {}),
           effort: { type: "string", description: "Variant such as high; 'default' for none" },
@@ -2046,6 +2054,9 @@ async function setup(context, attachSupervision) {
   }
   const unregisterModelScope = registerWorkerModelScope(MODEL_SCOPES, context);
   const disposeLoopGuard = await registerLoopGuard({ context, enabled: context.options?.loopGuard !== false, log: (message) => log(`[${instanceTag}] ${message}`) });
+  const disposeAgentKeeper = await registerWorkerAgentKeeper({ context, store: workerAgents,
+    readAgent: async (directory, agentID) => (await (await modelScope(directory))?.agent?.get({ agentID }))?.data,
+    log: (message) => log(`[${instanceTag}] ${message}`) });
   let disposePanel;
 
   // A worker that starts or finishes a turn changes the panel without any
@@ -2189,6 +2200,7 @@ async function setup(context, attachSupervision) {
     try { stopModelCheck?.(); } catch {}
     unregisterModelScope();
     try { await disposeLoopGuard(); } catch {}
+    try { await disposeAgentKeeper(); } catch {}
     try { await supervisor?.dispose(); } catch {}
     try {
       if (typeof disposePanel === "function") await disposePanel();

@@ -81,10 +81,12 @@ export async function resolveHirePermissions({ getScope, caller, callerAgent, ma
   ]);
 }
 
-// Agents a hire falls back to, in order, when the caller names none. OpenCode's
-// built-in `general` comes first, but some plugins (oh-my-opencode-slim) remove
-// it; OpenCrew's own role agents and then `build` stand in for it.
-export const DEFAULT_WORKER_AGENTS = Object.freeze(['general', 'opencrew-fixer', 'build']);
+// Agents a hire falls back to, in order, when the caller names none. Build
+// comes first: OpenCode Desktop's chat box can show it, so a worker's tab
+// shows the agent it really runs as (the hire adds general's limits to it, see
+// worker-agent.js). OpenCode's `general`, then OpenCrew's fixer, stand in when
+// a project has no Build agent.
+export const DEFAULT_WORKER_AGENTS = Object.freeze(['build', 'general', 'opencrew-fixer']);
 
 async function agentExists(scope, directory, id) {
   try {
@@ -97,7 +99,7 @@ async function agentExists(scope, directory, id) {
 
 // The agent a new worker runs as. A named agent must exist at the manager's
 // location. With none named, the first available default is used, and `note`
-// says when that is not `general`.
+// says when that is not `build`.
 export async function chooseWorkerAgent({ getScope, manager, requested }) {
   const directory = sessionDirectory(manager);
   const scope = await getScope(directory);
@@ -107,8 +109,8 @@ export async function chooseWorkerAgent({ getScope, manager, requested }) {
   }
   for (const id of DEFAULT_WORKER_AGENTS) {
     if (!(await agentExists(scope, directory, id))) continue;
-    const note = id === 'general' ? ''
-      : ` OpenCode's general agent is not available in this project (another plugin may have removed it), so the worker runs as ${id}. Pass agent to choose another.`;
+    const note = id === DEFAULT_WORKER_AGENTS[0] ? ''
+      : ` OpenCode's build agent is not available in this project (another plugin may have removed it), so the worker runs as ${id}. Pass agent to choose another.`;
     return { agent: id, note };
   }
   throw new Error(`None of the default worker agents (${DEFAULT_WORKER_AGENTS.join(', ')}) is available in this project. Pass agent with an agent this project has.`);

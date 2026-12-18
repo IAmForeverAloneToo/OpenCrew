@@ -24,10 +24,12 @@ turn) and optionally `task`, `agent`, `model`, `effort`, `directory`,
   worker whose model cannot be read is never offered, so the check never
   blocks a hire on a guess.
 
-- **Agent.** With no `agent`, the worker runs as OpenCode's built-in
-  `general` agent. If a plugin removed `general` (oh-my-opencode-slim does),
-  it runs as `opencrew-fixer`, or `build` if that is missing too, and the
-  reply says so. A named agent the project does not have is refused. See
+- **Agent.** With no `agent`, the worker runs as OpenCode's `build` agent
+  with `general`'s limits (no questions to you, no subagents), so OpenCode
+  Desktop's chat box shows its real agent. Without `build` it runs as
+  `general`, then `opencrew-fixer`, and the reply says so. A named agent the
+  project does not have is refused. A worker keeps the agent it was hired as
+  when a message typed in its tab would move it to Build. See
   [role agents](agents.md) for the explorer, fixer and reviewer agents that
   OpenCrew installs.
 
