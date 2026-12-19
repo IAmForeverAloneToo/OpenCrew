@@ -28,8 +28,9 @@ const EVIDENCE_PREVIEW = 400;
 const SAFETY_REFRESH_MS = 30_000;
 const WATCH_MS = 1_000;
 const CLOCK_MS = 15_000;
-// Every status animation period (1 s, 2 s, 2.4 s) divides this, so a mark
-// drawn now picks up its animation where the one it replaced had got to.
+// Every status animation period (1 s, 2 s, 2.4 s) and Kit's (0.6 s, 0.8 s,
+// 2 s) divides this, so a mark drawn now picks up its animation where the one
+// it replaced had got to.
 const MOTION_CYCLE_MS = 60_000;
 const MENU_ICON = 'checklist';
 
@@ -423,6 +424,155 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 @media (prefers-reduced-motion:no-preference){.ocw-card{transition:border-color .2s}}
 `;
 
+// ---- Kit, the crew cat -------------------------------------------------------
+// The panel's mascot sits left of the title and follows the crew: it naps when
+// all is quiet, types on its laptop while the crew works, raises a paw when a
+// worker needs the person, and jumps when a report has just been accepted.
+// Each mood is two frames of a 22 by 22 pixel grid (rows below 19 are empty),
+// frame A on the left of each line and frame B on the right; a letter is a
+// colour and a dot is clear. Shown at 2x, so 44 px, with crisp pixels.
+const KIT_COLORS = {
+  k: '#1b1e24', c: '#a9b8cc', C: '#7f91a8', w: '#f2f4f7', v: '#dfe4eb', p: '#f7a8b8', n: '#e2788f',
+  g: '#dfe4ea', K: '#6b7480', B: '#9fd0ff', N: '#1d2b45', e: '#5ef0b4', z: '#8b96a3', a: '#f0a020',
+  1: '#3b7ddd', 2: '#2f9e5f', 3: '#e05a7a',
+};
+const KIT_MOODS = {
+  idle: { seconds: 2, frames: `
+    ......................  .................zzzz.
+    .................zzzz.  ...................z..
+    ...................z..  ..................z...
+    ..................z...  ...............z.zzzz.
+    .....k.........k.zzzz.  .....k.........k......
+    ....kpk.......kpk.....  ....kpk.......kpk.....
+    ....kppkkkkkkkppk.....  ....kppkkkkkkkppk.....
+    ....kccccCCCccccCk....  ....kccccCCCccccCk....
+    ....kcccccCcccccCk....  ....kcccccCcccccCk....
+    ....kckkcccccckkCk....  ....kckkcccccckkCk....
+    ....kpccccnncccpCk....  ....kpccccnncccpCk....
+    ....kcccccccccccCk....  ....kcccccccccccCk....
+    .....kkcccccccckk.....  .....kkcccccccckk.....
+    .....kcwwwwwwwvCk.....  .....kcwwwwwwwvCk.....
+    ....kccwwwwwwwvcCk....  ....kccwwwwwwwvcCk....
+    ....kccwwwwwwwvcCk....  ....kccwwwwwwwvcCk....
+    ....kcccwwwwwvccCk...C  ....kcccwwwwwvccCk...C
+    ....kcwvckkkkcwvckCCC.  ....kcwvckkkkcwvckCCC.
+    ....kkkkkkkkkkkkkk....  ....kkkkkkkkkkkkkk....
+  ` },
+  working: { seconds: 0.6, frames: `
+    ......................  ......................
+    ......................  ......................
+    ......................  ......................
+    ......................  ......................
+    .....k.........k......  .....k.........k......
+    ....kpk.......kpk.....  ....kpk.......kpk.....
+    ....kppkkkkkkkppk.....  ....kppkkkkkkkppk.....
+    ....kccccCCCccccCk....  ....kccccCCCccccCk....
+    ....kcccccccccccCk....  ....kcccccCcccccCk....
+    ....kcckkcccckkcCk....  ....kcckkcccckkcCk....
+    ....kpccccnncccpCk....  ....kpccccnncccpCk....
+    ....kcccccccccccCk....  ....kcccccccccccCk....
+    .....kkcccccccckk.C...  .....kkcccccccckk.....
+    .....kcwwwwwwwvCk..C..  .....kcwwwwwwwvCk....C
+    ....kckkkkkkkkkkCk.C..  ....kckkkkkkkkkkCk..C.
+    ....kCkgBBBNNNgkCk.C..  ....kCkgBBBNNNgkCk..C.
+    ....kCkgeeeeNNgkckC...  ....kCkgeeeeeNgkckCC..
+    ....kCkggggggggkCk....  ....kCkggggggggkCk....
+    ...kgKgKgKgKgKgKgKk...  ...kgKgKgKgKgKgKgKk...
+  ` },
+  needs: { seconds: 0.6, frames: `
+    ...................aa.  ...................aa.
+    ...................aa.  ...................aa.
+    ...................aa.  ...................aa.
+    ......................  ......................
+    .....k.........k...aa.  .....k.........k......
+    ....kpk.......kpk.....  ....kpk.......kpk.....
+    ....kppkkkkkkkppk.....  ....kppkkkkkkkppk.....
+    ....kcckkcccckkcCk....  ....kcckkcccckkcCk....
+    ....kcckkcccckkcCk....  ....kcckkcccckkcCk....
+    ....kcccccccccccCk....  ....kcccccccccccCk....
+    .cC.kpccccnncccpCk....  ....kpccccnncccpCk....
+    .cC.kcccccnnccccCk....  cC..kcccccnnccccCk....
+    ..C..kkcccccccckk.C...  cC...kkcccccccckk.C...
+    ...C.kcwwwwwwwvCk..C..  ..CC.kcwwwwwwwvCk..C..
+    ....kccwwwwwwwvcCk.C..  ....kccwwwwwwwvcCk.C..
+    ....kccwwwwwwwvcCk.C..  ....kccwwwwwwwvcCk.C..
+    ....kcccwwwwwvccckC...  ....kcccwwwwwvccckC...
+    ....kcwvckkkkcwvCk....  ....kcwvckkkkcwvCk....
+    ....kkkkkkkkkkkkkk....  ....kkkkkkkkkkkkkk....
+  ` },
+  celebrate: { seconds: 0.8, frames: `
+    ...3......2...........  .............3........
+    ....................a.  ..3..a................
+    .1....................  .....k.........k...1..
+    ......................  ....kpk.......kpk.....
+    .....k.........k..2...  ....kppkkkkkkkppk.....
+    ....kpk.......kpk.....  ....kccccCCCccccCk..a.
+    ....kppkkkkkkkppk.....  ....kccckccccckcCk...2
+    a...kccccCCCccccCk....  ....kcckckccckckCk....
+    ....kccckccccckcCk...3  .2C.kpccccnncccpCk.cC.
+    ....kcckckccckckCk....  .cC.kccccknnkcccCk.cC.
+    .cC.kpccccnncccpCk.cC.  ..C..kkcccccccckk..C..
+    .cC.kccccknnkcccCk.cC.  ...C.kcwwwwwwwvCk.C...
+    ..C..kkcccccccckk..C..  ....kccwwwwwwwvcCk....
+    ...C.kcwwwwwwwvCk.C...  ....kccwwwwwwwvcCk....
+    ....kccwwwwwwwvcCk....  ....kcccwwwwwvccCk....
+    ....kccwwwwwwwvcCk....  ....kcwvckkkkcwvCk....
+    ....kcccwwwwwvccCk....  ....kkkkkkkkkkkkkk....
+    ....kcwvckkkkcwvCk....  ......................
+    ....kkkkkkkkkkkkkk....  ......................
+  ` },
+};
+// How long Kit celebrates an accepted report. A whole number of jumps.
+const KIT_CHEER_MS = 8_000;
+
+// One frame as an SVG data URI: a path per colour, one run of pixels per step.
+function kitImage(rows) {
+  const paths = new Map();
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length;) {
+      const ch = row[x];
+      let end = x + 1;
+      while (end < row.length && row[end] === ch) end += 1;
+      if (ch !== '.') paths.set(ch, `${paths.get(ch) || ''}M${x} ${y}h${end - x}v1h-${end - x}z`);
+      x = end;
+    }
+  });
+  const body = [...paths].map(([ch, d]) => `<path fill='${KIT_COLORS[ch]}' d='${d}'/>`).join('');
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22' shape-rendering='crispEdges'>${body}</svg>`;
+  return `url("data:image/svg+xml,${svg.replace(/#/g, '%23').replace(/</g, '%3C').replace(/>/g, '%3E')}")`;
+}
+
+function kitFrames(text) {
+  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => line.split(/\s+/));
+  return [lines.map((pair) => pair[0]), lines.map((pair) => pair[1])];
+}
+
+// Frame A shows for the first half of each period and frame B for the second.
+// Reduced motion stops on frame A, like the status marks stop.
+const KIT_CSS = `
+.ocw-brand{display:flex;align-items:center;gap:8px;min-width:0}
+.ocw-brandtext{display:grid;min-width:0}
+.ocw-say{font-size:12px;color:var(--oc-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ocw-say:empty{display:none}
+.ocw-kit[data-mood=needs]+.ocw-brandtext>.ocw-say{color:var(--oc-amber)}
+.ocw-kit[data-mood=celebrate]+.ocw-brandtext>.ocw-say{color:var(--oc-green)}
+.ocw-kit{position:relative;flex:none;width:44px;height:44px;margin:-4px 0 -6px -6px}
+.ocw-kit::before{content:'';position:absolute;left:10px;top:40px;width:24px;height:2px;background:currentColor;opacity:.12}
+.ocw-kit>span{position:absolute;inset:0;background:center/100% 100% no-repeat;image-rendering:pixelated;
+  animation:ocw-kit-a var(--ocw-kit-t,2s) steps(1,end) infinite;animation-delay:var(--ocw-sync,0s)}
+.ocw-kit>.ocw-kit-b{opacity:0;animation-name:ocw-kit-b}
+@keyframes ocw-kit-a{0%{opacity:1}50%,100%{opacity:0}}
+@keyframes ocw-kit-b{0%{opacity:0}50%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.ocw:not([data-host-motion=full]) .ocw-kit>span{animation:none}}
+.ocw[data-host-motion=reduce] .ocw-kit>span{animation:none}
+${Object.entries(KIT_MOODS).map(([mood, { seconds, frames }]) => {
+  const [a, b] = kitFrames(frames);
+  return `.ocw-kit[data-mood=${mood}]{--ocw-kit-t:${seconds}s}\n`
+    + `.ocw-kit[data-mood=${mood}]>.ocw-kit-a{background-image:${kitImage(a)}}\n`
+    + `.ocw-kit[data-mood=${mood}]>.ocw-kit-b{background-image:${kitImage(b)}}`;
+}).join('\n')}
+`;
+
 // ---- labels --------------------------------------------------------------
 
 const STATE_LABELS = { running: 'Working', idle: 'Idle', archived: 'Archived', unknown: 'Unknown' };
@@ -638,9 +788,17 @@ module.exports.default = gui.Plugin.define({
           form: null,              // { kind, worker?, requestID, values }
           pending: false,
           disposed: false,
+          kitPhases: null,         // sessionID -> task phase at the last draw, to spot an accepted report
+          kitCheerUntil: 0,
         };
 
-        const style = h('style', { text: CSS });
+        const style = h('style', { text: CSS + KIT_CSS });
+        // Kit, the mascot, and the line under the title that says what the crew is doing.
+        const kit = h('span', { cls: 'ocw-kit', 'data-mood': 'idle', 'data-crew-mascot': 'idle', 'aria-hidden': 'true' }, [
+          h('span', { cls: 'ocw-kit-a' }), h('span', { cls: 'ocw-kit-b' }),
+        ]);
+        if (kit.style && typeof kit.style.setProperty === 'function') kit.style.setProperty('--ocw-sync', `-${Date.now() % MOTION_CYCLE_MS}ms`);
+        const kitSay = h('span', { cls: 'ocw-say', 'data-crew-mascot-say': '' });
         const liveDot = h('span', { cls: 'ocw-dot', 'data-tone': 'gray' });
         const liveText = h('span', { text: 'Connecting' });
         const refreshButton = h('button', { type: 'button', cls: 'ocw-icon', title: 'Refresh now', 'aria-label': 'Refresh now', 'data-crew-action': 'refresh', text: '⟳', onclick: () => requestLoad('manual') });
@@ -690,7 +848,7 @@ module.exports.default = gui.Plugin.define({
         // The head, tabs and the view's bar stay on top while the list scrolls.
         const topBar = h('div', { cls: 'ocw-top' }, [
           h('div', { cls: 'ocw-head' }, [
-            h('h2', { cls: 'ocw-title', text: 'OpenCrew' }),
+            h('div', { cls: 'ocw-brand' }, [kit, h('div', { cls: 'ocw-brandtext' }, [h('h2', { cls: 'ocw-title', text: 'OpenCrew' }), kitSay])]),
             h('div', { cls: 'ocw-live', 'data-crew-live': 'indicator' }, [liveDot, liveText, refreshButton]),
           ]),
           h('div', { cls: 'ocw-tabs', role: 'tablist' }, VIEWS.map((name) => tabs.get(name))),
@@ -1970,6 +2128,45 @@ module.exports.default = gui.Plugin.define({
           else if (typeof root.removeAttribute === 'function') root.removeAttribute('data-host-motion');
         }
 
+        // Kit's mood follows the top crew: someone needs the person, a report
+        // was just accepted, someone is working, or all is quiet. A report
+        // counts as just accepted when a task seen at the last draw turned
+        // done, or a worker new since then shows up with a task done just now
+        // (hired, done and accepted between two refreshes).
+        let kitTimer = null;
+        function drawKit() {
+          const overview = state.overview && state.overview.status === 'ok' ? state.overview : null;
+          const workers = overview && Array.isArray(overview.workers) ? overview.workers.filter((worker) => !worker.retired) : [];
+          const now = Date.now();
+          if (overview) {
+            const phases = new Map(workers.map((worker) => [worker.sessionID, worker.task ? worker.task.phase : null]));
+            const accepted = state.kitPhases && workers.some((worker) => phases.get(worker.sessionID) === 'done'
+              && (state.kitPhases.has(worker.sessionID) ? state.kitPhases.get(worker.sessionID) !== 'done'
+                : typeof worker.task.updatedAt === 'number' && now - worker.task.updatedAt < KIT_CHEER_MS));
+            state.kitPhases = phases;
+            if (accepted) {
+              state.kitCheerUntil = now + KIT_CHEER_MS;
+              if (kitTimer) clearTimeout(kitTimer);
+              kitTimer = setTimeout(() => { kitTimer = null; if (!state.disposed) drawKit(); }, KIT_CHEER_MS + 50);
+              if (kitTimer && typeof kitTimer.unref === 'function') kitTimer.unref();
+            }
+          }
+          const count = (group) => workers.filter((worker) => groupOf(worker) === group).length;
+          const needs = count('needs');
+          const working = count('working');
+          const manager = count('manager');
+          let mood = 'idle';
+          let say = '';
+          if (needs) { mood = 'needs'; say = needs === 1 ? '1 needs you' : `${needs} need you`; }
+          else if (state.kitCheerUntil > now) { mood = 'celebrate'; say = 'Report accepted'; }
+          else if (working) { mood = 'working'; say = `${working} working`; }
+          else if (manager) say = manager === 1 ? '1 report with the manager' : `${manager} reports with the manager`;
+          else if (overview) say = workers.length ? 'All quiet' : 'No crew yet';
+          kit.setAttribute('data-mood', mood);
+          kit.setAttribute('data-crew-mascot', mood);
+          if (kitSay.textContent !== say) kitSay.textContent = say;
+        }
+
         function draw() {
           if (state.disposed) return;
           matchBackground();
@@ -1982,6 +2179,7 @@ module.exports.default = gui.Plugin.define({
           const overview = state.overview && state.overview.status === 'ok' ? state.overview : null;
           const crewSize = overview && Array.isArray(overview.workers) ? overview.workers.filter((worker) => !worker.retired).length : 0;
           tabs.get('crew').textContent = crewSize ? `Crew (${crewSize})` : 'Crew';
+          drawKit();
           // Plan shows only for a crew with goals, the queue or budgets on.
           const planOff = overview && !organization() && state.view !== 'plan';
           if (planOff) tabs.get('plan').setAttribute('hidden', 'hidden'); else tabs.get('plan').removeAttribute('hidden');
@@ -2022,6 +2220,7 @@ module.exports.default = gui.Plugin.define({
           unsubscribe();
           if (debounceTimer) clearTimeout(debounceTimer);
           if (searchTimer) clearTimeout(searchTimer);
+          if (kitTimer) clearTimeout(kitTimer);
           for (const id of timers) clearInterval(id);
           if (motionWatch) motionWatch.disconnect();
         }

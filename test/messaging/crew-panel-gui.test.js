@@ -1410,3 +1410,113 @@ test('a change to OpenCode\'s motion setting reaches the panel at once, without 
   } finally { m.restore(); globalThis.MutationObserver = previous; }
   assert.equal(watchers[0].off, true, 'the watch stops with the panel');
 });
+
+// ---- Kit, the mascot in the top bar ---------------------------------------
+
+const kitOf = (root) => {
+  const kit = byAttr(root, 'data-crew-mascot');
+  const say = byAttr(root, 'data-crew-mascot-say');
+  return [kit.attrs['data-mood'], say._text];
+};
+const idleWorker = (sessionID, name, task = null) => worker({ sessionID, name, state: 'idle', busySince: null, idleSince: Date.now() - 60_000, task });
+const taskIn = (phase, needs = null) => ({ ...worker().task, phase, needs, status: phase === 'done' ? 'accepted' : 'submitted' });
+
+test('Kit follows the crew: needs you first, then working, then all quiet', async () => {
+  let crew = [];
+  const m = mount({ rpc: { crewOverview: async () => overview(crew) } });
+  const next = async (list) => { crew = list; m.emit(); await settle(); };
+  try {
+    await settle();
+    assert.deepEqual(kitOf(m.root), ['idle', 'No crew yet']);
+    const kit = byAttr(m.root, 'data-crew-mascot');
+    assert.equal(kit.attrs['aria-hidden'], 'true', 'Kit is decoration; the line under the title says it in words');
+    assert.equal(kit.children.length, 2, 'two stacked frames');
+    await next([idleWorker('ses_a', 'alpha')]);
+    assert.deepEqual(kitOf(m.root), ['idle', 'All quiet']);
+    await next([worker(), worker({ sessionID: 'ses_b', name: 'beta' }), idleWorker('ses_c', 'gamma')]);
+    assert.deepEqual(kitOf(m.root), ['working', '2 working']);
+    await next([worker(), idleWorker('ses_c', 'gamma', taskIn('blocked', 'blocked'))]);
+    assert.deepEqual(kitOf(m.root), ['needs', '1 needs you'], 'a need outranks work');
+    await next([idleWorker('ses_c', 'gamma', taskIn('blocked', 'blocked')), idleWorker('ses_d', 'delta', taskIn('stalled', 'stalled'))]);
+    assert.deepEqual(kitOf(m.root), ['needs', '2 need you']);
+    await next([idleWorker('ses_e', 'eps', taskIn('review'))]);
+    assert.deepEqual(kitOf(m.root), ['idle', '1 report with the manager']);
+    await next([worker({ retired: true })]);
+    assert.deepEqual(kitOf(m.root), ['idle', 'No crew yet'], 'fired workers do not count');
+  } finally { m.restore(); }
+});
+
+test('Kit celebrates a report accepted while the panel is open, not one accepted before', async () => {
+  let crew = [idleWorker('ses_old', 'old', taskIn('done')), idleWorker('ses_e', 'eps', taskIn('review'))];
+  const m = mount({ rpc: { crewOverview: async () => overview(crew) } });
+  try {
+    await settle();
+    assert.deepEqual(kitOf(m.root), ['idle', '1 report with the manager'], 'a report accepted before the panel opened is old news');
+    crew = [crew[0], idleWorker('ses_e', 'eps', taskIn('done'))];
+    m.emit();
+    await settle();
+    assert.deepEqual(kitOf(m.root), ['celebrate', 'Report accepted']);
+    // A need still comes first.
+    crew = [...crew, idleWorker('ses_f', 'phi', taskIn('blocked', 'blocked'))];
+    m.emit();
+    await settle();
+    assert.deepEqual(kitOf(m.root), ['needs', '1 needs you']);
+    const cheer = Number(/const KIT_CHEER_MS = ([\d_]+);/.exec(guiCode)[1].replace(/_/g, ''));
+    const jump = Number(/celebrate: \{ seconds: ([\d.]+)/.exec(guiCode)[1]) * 1000;
+    assert.equal(cheer % jump, 0, 'Kit stops after a whole jump');
+  } finally { m.restore(); }
+});
+
+test('Kit\'s frames are whole 22 pixel rows of known colours, and its motion keeps the panel\'s rules', () => {
+  const block = guiCode.slice(guiCode.indexOf('const KIT_MOODS = {'), guiCode.indexOf('// How long Kit celebrates'));
+  const colors = guiCode.slice(guiCode.indexOf('const KIT_COLORS = {'), guiCode.indexOf('const KIT_MOODS = {'));
+  const known = new Set(['.', ...[...colors.matchAll(/(\w): '#[0-9a-f]{6}'/g)].map(match => match[1])]);
+  const moods = [...block.matchAll(/(\w+): \{ seconds: ([\d.]+), frames: `([^`]*)`/g)];
+  assert.deepEqual(moods.map(match => match[1]), ['idle', 'working', 'needs', 'celebrate']);
+  const cycle = Number(/const MOTION_CYCLE_MS = ([\d_]+);/.exec(guiCode)[1].replace(/_/g, ''));
+  for (const [, mood, seconds, frames] of moods) {
+    assert.equal(cycle % Math.round(Number(seconds) * 1000), 0, `${mood}: its period divides the motion cycle`);
+    const lines = frames.split('\n').map(line => line.trim()).filter(Boolean);
+    assert.equal(lines.length, 19, mood);
+    const pairs = lines.map(line => line.split(/\s+/));
+    for (const pair of pairs) {
+      assert.equal(pair.length, 2, `${mood}: frame A and frame B on each line`);
+      for (const row of pair) {
+        assert.equal(row.length, 22, `${mood}: ${row}`);
+        for (const ch of row) assert(known.has(ch), `${mood}: unknown colour ${ch}`);
+      }
+    }
+    assert.notDeepEqual(pairs.map(pair => pair[0]), pairs.map(pair => pair[1]), `${mood}: the two frames differ`);
+  }
+  const css = guiCode.slice(guiCode.indexOf('const KIT_CSS = `'), guiCode.indexOf('`;', guiCode.indexOf('const KIT_CSS = `')));
+  assert.match(css, /image-rendering:pixelated/);
+  assert.match(css, /animation-delay:var\(--ocw-sync/, 'Kit keeps time with the wall clock like the status marks');
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.ocw:not\(\[data-host-motion=full\]\) \.ocw-kit>span\{animation:none\}\}/);
+  assert.match(css, /\.ocw\[data-host-motion=reduce\] \.ocw-kit>span\{animation:none\}/);
+  const m = mount();
+  try {
+    const style = find(m.root, el => el.tag === 'style');
+    for (const mood of ['idle', 'working', 'needs', 'celebrate']) {
+      for (const frame of ['a', 'b']) {
+        assert.match(style._text, new RegExp(`\\.ocw-kit\\[data-mood=${mood}\\]>\\.ocw-kit-${frame}\\{background-image:url\\("data:image/svg\\+xml,%3Csvg [^"]*%3C/svg%3E"\\)\\}`), `${mood} ${frame}`);
+      }
+    }
+    assert.doesNotMatch(style._text, /url\("data:image\/svg\+xml,[^"]*[#<>]/, 'the images are escaped');
+  } finally { m.restore(); }
+});
+
+test('Kit celebrates a worker hired, done and accepted between two refreshes, but not an old report it had not seen', async () => {
+  let crew = [idleWorker('ses_a', 'alpha')];
+  const m = mount({ rpc: { crewOverview: async () => overview(crew) } });
+  try {
+    await settle();
+    crew = [...crew, idleWorker('ses_old', 'old', taskIn('done'))];
+    m.emit();
+    await settle();
+    assert.deepEqual(kitOf(m.root), ['idle', 'All quiet'], 'a report accepted minutes ago is not news');
+    crew = [...crew, idleWorker('ses_new', 'quick', { ...taskIn('done'), updatedAt: Date.now() })];
+    m.emit();
+    await settle();
+    assert.deepEqual(kitOf(m.root), ['celebrate', 'Report accepted']);
+  } finally { m.restore(); }
+});
