@@ -137,6 +137,62 @@ on the OpenCrew entry (see [Plugin options](install.md#plugin-options)):
 }
 ```
 
+## Settings
+
+The gear next to the refresh button opens **Settings**. Click it again, or a
+tab, to go back. Settings change only how the panel looks and how this
+session's crew is watched; nothing in them costs tokens.
+
+At the top, **This session** or **All sessions** says what you are changing.
+A change under This session applies to the session you are looking at; under
+All sessions it changes the default for every session that has not set its
+own. A session with settings of its own says so at the bottom, with
+**Use the defaults** to drop them.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Mascot** | On, Kit | The pixel mascot by the title shows what the crew is up to: it rests while all is quiet, works while the crew works, raises an alert when a worker needs you and celebrates an accepted report. Pick **Kit** (a cat on a laptop) or **Nox** (a night-watch owl), or turn it off. |
+| **Background** | Off | Restyles the whole panel. Picking one turns it on. See the list below. |
+| **Animations** | Auto | **Auto** follows OpenCode's own motion setting and your system's reduced-motion setting. **Off** stops the background, the mascot and the status marks; **On** runs them anyway. |
+| **Status line** | On | The line under the title, such as "2 working" or "1 needs you". |
+| **Show fired workers** | Off | The same as the switch at the end of the crew list. |
+
+The look settings are kept on this computer (in the window's local storage),
+not in the mailbox, so they survive a restart but do not follow you to
+another computer.
+
+The backgrounds:
+
+| Background | Look |
+| --- | --- |
+| Glyph rain | Green glyphs falling behind the crew, in a monospace font. |
+| CRT phosphor | A green screen with a glow, scanlines and a slow rolling bar. |
+| Amber terminal | An old amber monitor in a double frame, with F-key tabs. |
+| Hex stream | Calm and close to the plain panel: a faint hex dump drifting up. |
+| Incident console | A made-up security log scrolling behind the crew, with a red sweep line and a case tag by the title. |
+| Case file | Calm: graph paper, a case header, exhibit numbers and status stamps. |
+| Blueprint | A drawing sheet with a title block and numbered parts. Dashed lines wait. |
+| Synthwave | A neon sun over a moving grid floor. |
+| Pixel quest | Game menu windows, and a dialog box for the worker who needs you. |
+| Field notebook | Light: ruled paper, handwriting and paper tabs. |
+
+Everything a background draws is decoration: the log lines, addresses and
+case numbers in it are made up and never read from your crew. Status stays
+readable in every background by words and brightness, not by colour alone.
+The fonts some backgrounds use are embedded, so nothing is downloaded; see
+[font licenses](fonts-license.md).
+
+The **Crew** section changes four [plugin options](install.md#plugin-options) for
+this session's crew: **Stall reminder** (`stallAfterMs`), **Review
+reminder** (`reviewAfterMs`), **Keep warm** (`keepWarmMs`) and **Reuse idle
+workers** (`reuseIdleWorkers`). **Default** uses the value from
+`opencode.json`, shown in brackets. They are saved in the OpenCrew mailbox, so
+every OpenCode window on it uses them. A worker who leads its own
+[sub-crew](workers.md) passes its session's settings down: the nearest
+session up the chain that set a value wins. With `panelActions: false` they
+are read-only. Under All sessions the section shows the defaults; change those
+in `opencode.json`.
+
 ## A worker's chat box
 
 A plain worker runs as OpenCode's Build agent, so its tab's chat box shows

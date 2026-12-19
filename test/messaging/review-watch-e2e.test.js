@@ -175,3 +175,26 @@ test('a manager that reviews in its own turn is never reminded, and reviewAfterM
   assert.equal(reminders(off).length, 0);
   assert.equal(status(off, ignored.assignmentId), 'submitted');
 });
+
+test('a session can turn its review reminder off from the panel, and back to the default', async t => {
+  const host = await setup(t, { manager: forgetfulManager() });
+  const off = await host.panelCall('crewSettings', { manager: MANAGER, set: { reviewAfterMs: 0 } });
+  assert.equal(off.status, 'ok', JSON.stringify(off));
+  assert.deepEqual(off.own, { reviewAfterMs: 0 });
+  assert.equal(off.effective.reviewAfterMs, 0);
+  assert.equal(off.defaults.reviewAfterMs, 150, 'the default is the plugin option');
+  await hire(host, 'scout');
+  const work = await assign(host, 'scout', 'Check the auth logs.');
+  await host.until(() => status(host, work.assignmentId) === 'submitted', { what: 'the report' });
+  await managerIdle(host);
+  await delay(500);
+  assert.equal(reminders(host).length, 0, 'off for this session');
+
+  const back = await host.panelCall('crewSettings', { manager: MANAGER, reset: ['reviewAfterMs'] });
+  assert.deepEqual(back.own, {});
+  await managerIdle(host);
+  await host.until(() => reminders(host).length === 1, { what: 'the reminder with the default back' });
+  const bad = await host.panelCall('crewSettings', { manager: MANAGER, set: { reviewAfterMs: 5 } });
+  assert.notEqual(bad.status, 'ok');
+  assert.match(JSON.stringify(bad), /between 10 seconds and one day/);
+});

@@ -29,6 +29,7 @@ against the tools.
 | [Review runs](reference/review-runs.md) | The cross-review run engine and its pause mode |
 | [Panel RPC](reference/panel-rpc.md) | The panel's RPC methods and their replies |
 | [Automatic run supervision](reference/supervision.md) | The unwired supervisor and its signed grant format |
+| [Font licenses](fonts-license.md) | The fonts embedded for the panel's backgrounds and their license |
 
 [`plugin-readme.md`](plugin-readme.md) is the README that ships inside the
 built plugin folder.

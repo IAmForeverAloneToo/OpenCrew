@@ -107,6 +107,7 @@ test('release either contains both self-contained client assets or refuses incom
   assert.equal(release.manifest.profile, 'release');
   assert.equal(meta.exports['./gui-experimental'], './gui-experimental.cjs');
   assert.deepEqual(readFileSync(join(target, 'gui-experimental.cjs')), readFileSync(gui));
+  assert.match(readFileSync(join(target, 'FONTS-LICENSE.md'), 'utf8'), /SIL OPEN FONT LICENSE Version 1\.1/, 'the embedded fonts\' license ships with the panel');
   assert.deepEqual(readFileSync(join(target, 'skills/opencrew-manager/SKILL.md')), readFileSync(skill));
   assert.deepEqual(readFileSync(join(target, 'skills/opencrew-messaging/SKILL.md')),
     readFileSync(new URL('../../skills/opencrew-messaging/SKILL.md', import.meta.url)));

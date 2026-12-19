@@ -20,7 +20,8 @@ import { createModelRouting, tierProperty } from "./model-routing.js";
 import { createCrewNotes } from "./crew-notes.js";
 import { createWorkerFailures } from "./worker-failures.js";
 import { TURN_EVENTS, createTurnEndAccept, readAcceptOnTurnEnd } from "./turn-end-accept.js";
-import { createKeepWarm } from "./keep-warm.js";
+import { createKeepWarm, readKeepWarmMs } from "./keep-warm.js";
+import { createCrewSettings } from "./crew-settings.js";
 import { createWorkerAgents, registerWorkerAgentKeeper, PLAIN_WORKER_LIMITS } from "./worker-agent.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
@@ -748,11 +749,27 @@ async function setup(context, attachSupervision) {
   // The agent each worker was hired as (worker-agent.js).
   const workerAgents = createWorkerAgents({ db });
 
+  // Crew settings a manager session set from the panel (crew-settings.js),
+  // over the plugin options. A sub-crew follows its lead's.
+  let crewSettings = null;
+  try {
+    crewSettings = createCrewSettings({ db, defaults: {
+      stallAfterMs: loop.stallAfterMs, reviewAfterMs: loop.reviewAfterMs,
+      keepWarmMs: readKeepWarmMs(context.options ?? {}), reuseIdleWorkers: context.options?.reuseIdleWorkers !== false,
+    } });
+  } catch (e) {
+    log(`[${instanceTag}] crew settings are unavailable: ${e?.message ?? e}`);
+  }
+  const crewSetting = (manager, key, fallback) => {
+    try { return crewSettings ? crewSettings.value(manager, key, fallback) : fallback; } catch { return fallback; }
+  };
+
   // Keep-warm for managers waiting on tracked work. Plugin option
   // keepWarmMs: 0 turns it off.
   let keepWarm = null;
   try {
     keepWarm = createKeepWarm({ db, session, getSessionInfo, sessionState, options: context.options ?? {},
+      keepWarmFor: crewSettings ? (manager, fallback) => crewSetting(manager, 'keepWarmMs', fallback) : undefined,
       log: (line) => log(`[${instanceTag}] ${line}`) });
   } catch (e) {
     log(`[${instanceTag}] keep-warm was not started: ${e?.message ?? e}`);
@@ -788,6 +805,21 @@ async function setup(context, attachSupervision) {
     log(`[${instanceTag}] LEAK: previous poller for this location was never disposed (ticks=${prevPoller.ticks}); stopping it`);
     prevPoller.disposed = true;
     try { clearInterval(prevPoller.handle); } catch {}
+  }
+  // A session that set a shorter stall or review time from the panel, or
+  // turned one on that opencode.json has off, keeps the watch running often
+  // enough for it. Read at most once a minute.
+  let settingsWatch = { at: 0, every: 0 };
+  function settingsWatchEvery() {
+    if (!crewSettings) return 0;
+    if (settingsWatch.at && nowMs() - settingsWatch.at < 60_000) return settingsWatch.every;
+    let every = 0;
+    try {
+      const shortest = crewSettings.shortestWatch();
+      if (shortest < Infinity) every = Math.max(loop.pollIntervalMs, Math.min(30_000, Math.floor(shortest / 4)));
+    } catch { every = 0; }
+    settingsWatch = { at: nowMs(), every };
+    return every;
   }
   const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, organizing: false, lastWatch: 0, inflight: null, lastPrune: 0, lastKeepWarm: 0, delivering: new Map(), unrecorded: new Set() };
   POLLERS.set(pollerKey, pollerState);
@@ -862,14 +894,17 @@ async function setup(context, attachSupervision) {
     // ended its turn without reviewing a submitted report. Every decision is
     // recorded in the mailbox in the same transaction as its mail, so
     // restarts and several OpenCode windows on one mailbox never repeat it.
-    if (loop.watchEveryMs && !pollerState.watching && !pollerState.disposed && nowMs() - pollerState.lastWatch >= loop.watchEveryMs) {
+    const watchEveryMs = Math.min(...[loop.watchEveryMs, settingsWatchEvery()].filter(Boolean), Infinity);
+    if (watchEveryMs < Infinity && !pollerState.watching && !pollerState.disposed && nowMs() - pollerState.lastWatch >= watchEveryMs) {
       pollerState.watching = true;
       pollerState.lastWatch = nowMs();
       try {
-        const actions = await assignments.watchStalls({ stallAfterMs: loop.stallAfterMs });
+        const stallFor = (manager) => crewSetting(manager, 'stallAfterMs', loop.stallAfterMs);
+        const reviewFor = (manager) => crewSetting(manager, 'reviewAfterMs', loop.reviewAfterMs);
+        const actions = await assignments.watchStalls({ stallAfterMs: loop.stallAfterMs, stallFor });
         for (const action of actions) log(`[${instanceTag}] stall watch: ${action}`);
         if (!pollerState.disposed) {
-          for (const action of await assignments.watchReviews({ reviewAfterMs: loop.reviewAfterMs })) log(`[${instanceTag}] review watch: ${action}`);
+          for (const action of await assignments.watchReviews({ reviewAfterMs: loop.reviewAfterMs, reviewFor })) log(`[${instanceTag}] review watch: ${action}`);
         }
       } catch (e) {
         if (!pollerState.disposed) log(`[${instanceTag}] stall watch error: ${e?.message ?? e}`);
@@ -1486,7 +1521,7 @@ async function setup(context, attachSupervision) {
       }
       model = await selectWorkerModel({ selection, target: { location: parentInfo.location, directory: parentInfo.directory, agent }, getScope: modelScope });
       // Reuse before rehire: a free worker on this agent and model takes the work instead.
-      if (reuseIdleWorkers && fields.fresh !== true) {
+      if (crewSetting(parent, 'reuseIdleWorkers', reuseIdleWorkers) && fields.fresh !== true) {
         const free = await freeWorkersLike({ manager: parent, agent, model, parentInfo });
         if (free.length) return { content: reuseRefusalText(free, free[0].model) };
       }
@@ -2181,7 +2216,9 @@ async function setup(context, attachSupervision) {
         actions, actionsEnabled: context.options?.panelActions !== false, onAction: notePanelAction,
         readOrganization: organization ? (manager) => organization.overview(manager) : undefined,
         readRouting: routing ? (manager) => routing.overview(manager) : undefined,
-        readNotes: crewNotes ? { page: crewNotes.panelPage, summary: crewNotes.summary } : undefined });
+        readNotes: crewNotes ? { page: crewNotes.panelPage, summary: crewNotes.summary } : undefined,
+        settings: crewSettings ? { read: (manager) => ({ own: crewSettings.own(manager), defaults: crewSettings.defaults, effective: crewSettings.effective(manager) }),
+          write: (manager, change) => { const own = crewSettings.write(manager, change); settingsWatch.at = 0; return own; } } : undefined });
       if (typeof disposePanel?.notify === "function") {
         panelNotify = disposePanel.notify;
         mailboxVersion = readMailboxVersion();

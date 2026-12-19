@@ -2040,8 +2040,15 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     });
   }
 
-  async function watchStalls({ stallAfterMs, now = nowMs() } = {}) {
-    if (!Number.isSafeInteger(stallAfterMs) || stallAfterMs <= 0) return [];
+  // stallFor(manager) gives one crew's own stall time (crew-settings.js);
+  // 0 turns the watch off for that crew.
+  async function watchStalls({ stallAfterMs, stallFor, now = nowMs() } = {}) {
+    const fallback = Number.isSafeInteger(stallAfterMs) && stallAfterMs > 0 ? stallAfterMs : 0;
+    if (!fallback && typeof stallFor !== 'function') return [];
+    const limitFor = (manager) => {
+      const value = typeof stallFor === 'function' ? stallFor(manager) : fallback;
+      return Number.isSafeInteger(value) && value > 0 ? value : 0;
+    };
     const actions = [];
     const seen = new Set();
     const send = async (row, kind, detail) => {
@@ -2054,6 +2061,8 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       const attempt = attemptRow(db, row.attempt_id);
       if (!attempt) continue;
       seen.add(attempt.worker_session);
+      const stallAfterMs = limitFor(attempt.manager_session);
+      if (!stallAfterMs) continue;
       const task = assignmentOutbox(db, attempt.id);
       const nudge = watchOutbox(db, attempt.id, 'nudge');
       // A delivery that failed for good is never retried by the poller.
@@ -2189,8 +2198,9 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     });
   }
 
-  async function watchReviews({ reviewAfterMs, now = nowMs() } = {}) {
-    if (!Number.isSafeInteger(reviewAfterMs) || reviewAfterMs <= 0) return [];
+  async function watchReviews({ reviewAfterMs, reviewFor, now = nowMs() } = {}) {
+    const fallback = Number.isSafeInteger(reviewAfterMs) && reviewAfterMs > 0 ? reviewAfterMs : 0;
+    if (!fallback && typeof reviewFor !== 'function') return [];
     const byManager = new Map();
     for (const row of reviewCandidates()) {
       if (!Number.isFinite(row.admitted_at)) continue;
@@ -2199,13 +2209,15 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     }
     const actions = [];
     for (const [manager, rows] of byManager) {
+      const wait = typeof reviewFor === 'function' ? reviewFor(manager) : fallback;
+      if (!Number.isSafeInteger(wait) || wait <= 0) continue;
       if (managerHasWorkOut(manager)) continue;
       let info = null;
       try { info = await getSessionInfo(manager); } catch { info = null; }
       // Mid-turn, gone, or its last turn failed: a reminder would not help.
       if (!info || sessionState(info) !== 'idle' || info.outcome === 'failed') continue;
       const idleAt = info.time?.idle;
-      if (typeof idleAt !== 'number' || !Number.isFinite(idleAt) || now - idleAt < reviewAfterMs) continue;
+      if (typeof idleAt !== 'number' || !Number.isFinite(idleAt) || now - idleAt < wait) continue;
       // Only reports that reached the manager before its turn ended.
       const due = rows.filter(row => idleAt > row.admitted_at);
       if (!due.length) continue;

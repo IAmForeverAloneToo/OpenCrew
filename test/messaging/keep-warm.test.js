@@ -92,3 +92,22 @@ test('a failed keep-alive is logged and tried again at the next interval', async
   now += KEEP_WARM_EVERY_MS;
   assert.deepEqual(await warm.tick(), ['ses_m']);
 });
+
+test('a session\'s own keep-warm time wins, and turns keep-warm on for it while the option is off', async () => {
+  const own = new Map([['ses_short', 10 * MIN], ['ses_off', 0]]);
+  const keepWarmFor = (id, fallback) => (own.has(id) ? own.get(id) : fallback);
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE assignments (id TEXT PRIMARY KEY, manager_session TEXT, status TEXT)`);
+  const clock = { now: 1_000_000_000 };
+  const calls = [];
+  const session = { async generate(input) { calls.push(input.sessionID ?? input.path?.id ?? input); return { text: 'OK' }; } };
+  const idle = { time: { busy: clock.now - 10_000, idle: clock.now } };
+  const warm = createKeepWarm({ db, session, sessionState, options: { keepWarmMs: 0 }, keepWarmFor, now: () => clock.now, getSessionInfo: async () => idle });
+  assert.notEqual(warm, null, 'started for the sessions that turned it on');
+  for (const [i, id] of ['ses_short', 'ses_off', 'ses_plain'].entries()) db.prepare(`INSERT INTO assignments VALUES (?,?,?)`).run(`asg_${i}`, id, 'open');
+  clock.now += 5 * MIN;
+  assert.deepEqual(await warm.tick(), ['ses_short'], 'only the session with its own time; the option is off for the rest');
+  clock.now += 6 * MIN;
+  assert.deepEqual(await warm.tick(), [], 'and only for its own ten minutes');
+  assert.equal(createKeepWarm({ db, session, sessionState, options: { keepWarmMs: 0 }, now: () => clock.now, getSessionInfo: async () => idle }), null);
+});

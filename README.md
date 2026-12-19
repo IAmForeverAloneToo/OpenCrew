@@ -148,6 +148,10 @@ installer wrote and switch the entry to the object form:
 | `reuseIdleWorkers` | `true` | A hire is refused while a free worker on the same model could take the task, so follow-up work goes to the workers you have. `false` is off. |
 | `retentionDays` | `30` | How long delivered mail and finished conversations are kept. Workers and assignments are always kept. `0` keeps everything. |
 | `panelActions` | `true` | `false` makes the panel read-only. |
+
+A session can change `stallAfterMs`, `reviewAfterMs`, `keepWarmMs` and
+`reuseIdleWorkers` for its own crew in the panel's
+[Settings](docs/panel.md#settings); these options are the defaults.
 | `organization` | `true` | `false` turns off goals, the queue and budgets; `{ "budgets": false }` turns off one part. |
 | `budgetCheckMs` | `60000` | How often worker spend is read. |
 | `budgetInterrupt` | `false` | Also interrupt a worker's running turn when it reaches its budget. |

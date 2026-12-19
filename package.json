@@ -21,6 +21,7 @@
     "agents",
     "docs/install.md",
     "docs/plugin-readme.md",
+    "docs/fonts-license.md",
     "CHANGELOG.md"
   ],
   "scripts": {

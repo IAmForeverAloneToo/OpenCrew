@@ -113,6 +113,28 @@ export const DEFINITION = {
       },
       output: ANY_OBJECT,
     },
+    crewSettings: {
+      input: {
+        type: 'object',
+        properties: {
+          manager: { type: 'string', minLength: 4, maxLength: 128 },
+          set: {
+            type: 'object',
+            properties: {
+              stallAfterMs: { type: 'number', minimum: 0, maximum: 86400000 },
+              reviewAfterMs: { type: 'number', minimum: 0, maximum: 86400000 },
+              keepWarmMs: { type: 'number', minimum: 0, maximum: 86400000 },
+              reuseIdleWorkers: { type: 'boolean' },
+            },
+            additionalProperties: false,
+          },
+          reset: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers'] } },
+        },
+        required: ['manager'],
+        additionalProperties: false,
+      },
+      output: ANY_OBJECT,
+    },
     crewAct: {
       input: {
         type: 'object',
@@ -631,7 +653,7 @@ function actionSummary(db, act, message) {
 
 export function makePanelHandlers({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled = true, onAction, readOrganization, readRouting, readNotes,
+  actions, actionsEnabled = true, onAction, readOrganization, readRouting, readNotes, settings, onSettings,
 }) {
   if (!db || typeof db.prepare !== 'function') throw new TypeError('the crew panel requires the mailbox database');
   if (typeof getSessionInfo !== 'function') throw new TypeError('the crew panel requires getSessionInfo');
@@ -736,6 +758,43 @@ export function makePanelHandlers({
         if (replays.size > REPLAY_LIMIT) replays.delete(replays.keys().next().value);
       }
       return reply;
+    },
+
+    // The crew settings of this session (crew-settings.js): read them, or
+    // change some and read them back. A change counts as a panel action, so
+    // panelActions: false makes them read-only too.
+    async crewSettings(input) {
+      let manager;
+      let change = null;
+      try {
+        const value = requireInput(input, ['manager', 'set', 'reset'], 'crewSettings');
+        manager = readManagerID(value);
+        if (value.set !== undefined || value.reset !== undefined) {
+          if (value.set !== undefined && (!value.set || typeof value.set !== 'object' || Array.isArray(value.set))) throw new ManagerControlError('"set" must be an object');
+          if (value.reset !== undefined && !Array.isArray(value.reset)) throw new ManagerControlError('"reset" must be a list of setting names');
+          change = { set: value.set ?? {}, reset: value.reset ?? [] };
+        }
+      } catch (error) {
+        return failure('INVALID_INPUT', messageOf(error));
+      }
+      const managerInfo = await panelManager(manager);
+      if (!managerInfo) return { status: 'unavailable', reason: UNAVAILABLE_REASON };
+      if (!settings || typeof settings.read !== 'function') return { status: 'disabled', reason: 'Crew settings are not available in this install.' };
+      if (change) {
+        if (!canAct) return failure('DISABLED', 'Panel actions are turned off for this plugin (panelActions: false), so crew settings are read-only.');
+        if (managerInfo.time?.archived != null) return { status: 'unavailable', reason: UNAVAILABLE_REASON };
+        try {
+          settings.write(manager, change);
+        } catch (error) {
+          return failure('INVALID_INPUT', oneLineText(messageOf(error), 300));
+        }
+        try { await onSettings?.(manager); } catch { /* the change is saved */ }
+      }
+      try {
+        return { status: 'ok', actions: canAct, ...settings.read(manager) };
+      } catch {
+        return failure('UNAVAILABLE', 'the crew settings could not be read');
+      }
     },
 
     async crewNotes(input) {
@@ -876,7 +935,7 @@ export function makePanelHandlers({
 export const EMIT_GAP_MS = 250;
 export async function registerCrewPanel({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled, onAction, readOrganization, readRouting, readNotes,
+  actions, actionsEnabled, onAction, readOrganization, readRouting, readNotes, settings,
 } = {}) {
   if (!context || typeof context.rpc?.register !== 'function') {
     throw new Error('this OpenCode host does not provide plugin RPC; the crew panel was not registered');
@@ -884,6 +943,7 @@ export async function registerCrewPanel({
   let notify = () => {};
   const handlers = makePanelHandlers({
     context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled, readOrganization, readRouting, readNotes,
+    settings, onSettings: async () => { notify('settings'); },
     onAction: async (done) => {
       try { await onAction?.(done); } finally { notify('action'); }
     },

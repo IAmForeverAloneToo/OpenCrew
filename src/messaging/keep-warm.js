@@ -34,9 +34,16 @@ export function readKeepWarmMs(options) {
   return Number.isSafeInteger(value) && value >= 60_000 && value <= 86_400_000 ? value : DEFAULT_KEEP_WARM_MS;
 }
 
-export function createKeepWarm({ db, session, getSessionInfo, sessionState, options, log = () => {}, now = () => Date.now() }) {
+// keepWarmFor(manager, fallback) gives one manager's own keep-warm time
+// (crew-settings.js). With it the keep-warm runs even when the option is off,
+// for the managers that turned it on.
+export function createKeepWarm({ db, session, getSessionInfo, sessionState, options, keepWarmFor, log = () => {}, now = () => Date.now() }) {
   const keepWarmMs = readKeepWarmMs(options);
-  if (!keepWarmMs || typeof session?.generate !== 'function') return null;
+  if ((!keepWarmMs && typeof keepWarmFor !== 'function') || typeof session?.generate !== 'function') return null;
+  const limitFor = (sessionID) => {
+    const value = typeof keepWarmFor === 'function' ? keepWarmFor(sessionID, keepWarmMs) : keepWarmMs;
+    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  };
   db.exec(SCHEMA);
   const inflight = new Set();
 
@@ -57,12 +64,14 @@ export function createKeepWarm({ db, session, getSessionInfo, sessionState, opti
     const started = [];
     for (const sessionID of waiting()) {
       if (inflight.has(sessionID)) continue;
+      const limit = limitFor(sessionID);
+      if (!limit) continue;
       const info = await getSessionInfo(sessionID);
       if (sessionState(info) !== 'idle') continue;
       const idleAt = Number(info?.time?.idle);
       if (!Number.isFinite(idleAt) || idleAt <= 0) continue;
       const at = now();
-      if (at - idleAt > keepWarmMs) continue;
+      if (at - idleAt > limit) continue;
       if (!claim(sessionID, idleAt, at)) continue;
       inflight.add(sessionID);
       started.push(sessionID);

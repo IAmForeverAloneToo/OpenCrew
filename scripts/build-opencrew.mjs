@@ -10,7 +10,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 // Skill folders shipped with the release build and copied by the installer.
 export const SKILLS = Object.freeze(['opencrew-manager', 'opencrew-messaging']);
-const CORE_MODULES = Object.freeze(`assignments crew-board crew-notes crew-overview crew-panel crew-runs delivery
+const CORE_MODULES = Object.freeze(`assignments crew-board crew-notes crew-overview crew-panel crew-runs crew-settings delivery
   hire-policy keep-warm legacy-names loop-guard manager-controls model-routing organization peer-text release-profile requests run-mode server stage-mailbox standalone-hire
   store-utils sub-crews tool-visibility turn-end-accept worker-agent worker-failures worker-model worker-placement worker-reuse`.split(/\s+/).map(name => `${name}.js`));
 
@@ -42,7 +42,7 @@ export function buildOpenCrew(destination, { coreOnly = false, supervisionStage 
       description: 'OpenCrew: persistent workers and cross-session coordination for OpenCode',
       engines: { node: '>=24.20.0' }, main: './index.js',
       exports: { '.': './index.js', ...(withDesktop ? { './gui-experimental': './gui-experimental.cjs' } : {}) },
-      files: ['index.js', 'dist', 'LICENSE', 'opencrew-manifest.json', ...(withDesktop ? ['gui-experimental.cjs', 'skills', 'agents'] : [])],
+      files: ['index.js', 'dist', 'LICENSE', 'opencrew-manifest.json', ...(withDesktop ? ['gui-experimental.cjs', 'FONTS-LICENSE.md', 'skills', 'agents'] : [])],
     })],
   ]);
   const discovered = readdirSync(source).filter(name => /^[a-z][a-z0-9-]*\.js$/.test(name)).sort();
@@ -69,6 +69,8 @@ export default { ...core, setup };
     const skillDirs = SKILLS.map(name => join(root, 'skills', name));
     if (!existsSync(gui) || skillDirs.some(dir => !existsSync(join(dir, 'SKILL.md')))) throw new Error('Release sources are incomplete. Use --core-only for synthetic server qualification, not installation.');
     entries.set('gui-experimental.cjs', readFileSync(gui));
+    // The license of the fonts embedded in the panel travels with it.
+    entries.set('FONTS-LICENSE.md', readFileSync(join(root, 'docs', 'fonts-license.md')));
     // Each whole skill folder ships: SKILL.md plus the reference files it links.
     SKILLS.forEach((skill, i) => {
       for (const name of skillFiles(skillDirs[i])) entries.set(`skills/${skill}/${name}`, readFileSync(join(skillDirs[i], name)));

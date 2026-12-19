@@ -22,6 +22,7 @@ alongside the read methods below and adds:
 | `crewOverview` | `{manager, retired?}` | `{status:"ok", actions, now, counts, workers, more, notes}` |
 | `crewAct` | `{manager, action, requestID, ...}` | `{status:"ok"\|"error", action, message, summary?}` |
 | `crewNotes` | `{manager, q?, kind?, all?, cursor?, markdown?}` | `{status:"ok", actions, board, own, notes, counts, nextCursor, markdown?}`, or `{status:"disabled"}` with notes off |
+| `crewSettings` | `{manager, set?, reset?}` | `{status:"ok", actions, own, defaults, effective}` |
 
 A worker is `{sessionID, name, role, state, retired, hiredAt, busySince,
 idleSince, model, task, reply}`. `task` is `null` or `{assignmentID, attemptID,
@@ -56,6 +57,16 @@ organization actions `goal_create`, `goal_update`, `queue_add`,
 `_`, and becomes the tool call ID. `note_post` (`text`, optional `evidence`,
 `source`, `confidence`, `noteKind`) and `note_retract` (`noteID`, optional
 `reason`) run `opencrew_notes` post and retract.
+
+`crewSettings` reads, and with `set` or `reset` changes, one manager
+session's crew settings: `stallAfterMs`, `reviewAfterMs` and `keepWarmMs`
+(`0` is off, otherwise 60 seconds to one day; `reviewAfterMs` from 10
+seconds) and `reuseIdleWorkers` (`true` or `false`). `set` stores values,
+`reset` lists keys to go back to the default. `own` is what the session set,
+`defaults` the plugin options and `effective` what applies, including a value
+inherited from the lead of a sub-crew. A change needs panel actions on and
+emits `changed`. Stored in the `crew_settings` table; the panel's look
+settings are not sent to the server.
 
 `crewNotes` returns up to 50 notes of the crew's board, newest first: `board`
 is the top manager's session ID (`null` when the session has no crew) and

@@ -20,6 +20,7 @@ import {
 } from '../../src/messaging/crew-board.js';
 import { ManagerControlError } from '../../src/messaging/manager-controls.js';
 import { TMP_ROOT } from '../helpers.js';
+import { createCrewSettings } from '../../src/messaging/crew-settings.js';
 
 const PANEL_DIR = resolve('synthetic-crew-board-project');
 const OTHER_DIR = resolve('synthetic-crew-board-other');
@@ -203,8 +204,8 @@ function rowsByWorker(result) {
 
 // ---- wire schedule and defaults --------------------------------------------
 
-test('the panel keeps crewState and the two board reads, then the live overview, the notes and crewAct', () => {
-  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewNotes', 'crewAct']);
+test('the panel keeps crewState and the two board reads, then the live overview, the notes, the crew settings and crewAct', () => {
+  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewNotes', 'crewSettings', 'crewAct']);
   assert.deepEqual(DEFINITION.methods.crewWorkPage.input.required, ['manager']);
   assert.deepEqual(DEFINITION.methods.crewWorkPage.input.properties.view.enum, ['attention', 'active']);
   assert.equal(DEFINITION.methods.crewWorkPage.input.properties.limit.minimum, 1);
@@ -766,10 +767,45 @@ test('registration exposes the read methods and crewAct, and returns an idempote
     readRuns: () => ({ runs: [], nextCursor: null }),
   });
   assert.equal(registered.definition, DEFINITION);
-  assert.deepEqual(Object.keys(registered.handlers).sort(), ['crewAct', 'crewNotes', 'crewOverview', 'crewRunPage', 'crewState', 'crewWorkPage']);
-  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewNotes', 'crewAct']);
+  assert.deepEqual(Object.keys(registered.handlers).sort(), ['crewAct', 'crewNotes', 'crewOverview', 'crewRunPage', 'crewSettings', 'crewState', 'crewWorkPage']);
+  assert.deepEqual(Object.keys(DEFINITION.methods), ['crewState', 'crewWorkPage', 'crewRunPage', 'crewOverview', 'crewNotes', 'crewSettings', 'crewAct']);
   assert.equal(typeof cleanup, 'function');
   cleanup();
   cleanup();
   assert.equal(disposed, 1);
+});
+
+test('crewSettings reads and writes one manager\'s crew settings, read-only with actions off', async (t) => {
+  const h = makeBoard(t, { sessions: [sessionInfo(MANAGER), sessionInfo(MANAGER_2, { archived: true })] });
+  const settings = createCrewSettings({ db: h.db, defaults: { stallAfterMs: 600_000, reviewAfterMs: 60_000, keepWarmMs: 3_600_000, reuseIdleWorkers: true } });
+  const store = { read: (manager) => ({ own: settings.own(manager), defaults: settings.defaults, effective: settings.effective(manager) }), write: settings.write };
+  const notified = [];
+  const actions = Object.fromEntries(['hire', 'assign', 'assignment', 'stop', 'fire'].map(key => [key, async () => ({})]));
+  const on = makePanelHandlers({ context: CONTEXT, db: h.db, getSessionInfo: async (id) => (id === MANAGER ? sessionInfo(MANAGER) : id === MANAGER_2 ? sessionInfo(MANAGER_2, { archived: true }) : null),
+    actions, settings: store, onSettings: async (manager) => { notified.push(manager); } });
+  const read = await on.crewSettings({ manager: MANAGER });
+  assert.equal(read.status, 'ok');
+  assert.equal(read.actions, true);
+  assert.deepEqual(read.own, {});
+  assert.equal(read.effective.stallAfterMs, 600_000);
+  const wrote = await on.crewSettings({ manager: MANAGER, set: { stallAfterMs: 120_000 } });
+  assert.deepEqual(wrote.own, { stallAfterMs: 120_000 });
+  assert.deepEqual(notified, [MANAGER], 'open panels hear about it');
+  assert.equal((await on.crewSettings({ manager: MANAGER, set: { stallAfterMs: 1 } })).status, 'error');
+  assert.equal((await on.crewSettings({ manager: MANAGER, extra: 1 })).status, 'error', 'unknown input is refused');
+  assert.equal((await on.crewSettings({ manager: 'ses_nobody0001' })).status, 'unavailable');
+  assert.equal((await on.crewSettings({ manager: MANAGER_2, set: { stallAfterMs: 0 } })).status, 'unavailable', 'an archived session is not changed');
+
+  const off = makePanelHandlers({ context: CONTEXT, db: h.db, getSessionInfo: async () => sessionInfo(MANAGER), actions, actionsEnabled: false, settings: store });
+  const looked = await off.crewSettings({ manager: MANAGER });
+  assert.equal(looked.status, 'ok');
+  assert.equal(looked.actions, false);
+  assert.deepEqual(looked.own, { stallAfterMs: 120_000 });
+  const refused = await off.crewSettings({ manager: MANAGER, reset: ['stallAfterMs'] });
+  assert.equal(refused.status, 'error');
+  assert.match(JSON.stringify(refused), /read-only/);
+  assert.deepEqual(settings.own(MANAGER), { stallAfterMs: 120_000 });
+
+  const none = makePanelHandlers({ context: CONTEXT, db: h.db, getSessionInfo: async () => sessionInfo(MANAGER) });
+  assert.equal((await none.crewSettings({ manager: MANAGER })).status, 'disabled');
 });

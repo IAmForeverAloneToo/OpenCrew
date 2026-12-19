@@ -990,10 +990,18 @@ test('a submitted report waits for the manager session; only an ignored reminder
 });
 
 test('the panel is its own scroll container, so a long crew can be scrolled in the side panel', () => {
-  const rule = /\n\.ocw\{([^}]*)\}/.exec(guiCode)?.[1] ?? '';
-  for (const part of ['overflow-y:auto', 'min-height:0', 'height:100%', 'align-content:start']) {
-    assert(rule.includes(part), `.ocw has ${part}`);
-  }
+  // .ocw is a fixed frame the size of the side panel; .ocw-scroll inside it
+  // scrolls, so a background's decoration stays put behind the list.
+  const frame = /\n\.ocw\{([^}]*)\}/.exec(guiCode)?.[1] ?? '';
+  for (const part of ['height:100%', 'min-height:0', 'overflow:hidden', 'flex-direction:column']) assert(frame.includes(part), `.ocw has ${part}`);
+  const scroll = /\n\.ocw-scroll\{([^}]*)\}/.exec(guiCode)?.[1] ?? '';
+  for (const part of ['overflow-y:auto', 'min-height:0', 'flex:1 1 auto', 'align-content:start']) assert(scroll.includes(part), `.ocw-scroll has ${part}`);
+  const m = mount();
+  try {
+    const layers = m.root.children.map(el => el.attrs.class ?? el.tag);
+    assert.deepEqual(layers, ['style', 'style', 'ocw-fx', 'ocw-scroll', 'ocw-fx-over']);
+    assert(find(m.root.children[3], el => el.attrs.class === 'ocw-top'), 'the sticky top bar scrolls with the list');
+  } finally { m.restore(); }
 });
 
 // A crew big enough that rows start shut: one needs the person, two work,
@@ -1518,5 +1526,281 @@ test('Kit celebrates a worker hired, done and accepted between two refreshes, bu
     m.emit();
     await settle();
     assert.deepEqual(kitOf(m.root), ['celebrate', 'Report accepted']);
+  } finally { m.restore(); }
+});
+
+// ---- the settings view ---------------------------------------------------------
+
+const openSettings = async (m) => { click(byAttr(m.root, 'data-crew-action', 'settings')); await settle(); };
+const pick = (m, key, value) => click(byAttr(m.root, key, value));
+const flip = (m, key, on) => { const el = byAttr(m.root, 'data-crew-setting', key); assert(el, `switch ${key}`); el.checked = on; el.listeners.change(); };
+const crewReply = (own = {}, extra = {}) => ({
+  status: 'ok', actions: true, own,
+  defaults: { stallAfterMs: 600_000, reviewAfterMs: 60_000, keepWarmMs: 3_600_000, reuseIdleWorkers: true },
+  effective: { stallAfterMs: 600_000, reviewAfterMs: 60_000, keepWarmMs: 3_600_000, reuseIdleWorkers: true, ...own }, ...extra,
+});
+const kitEl = (root) => find(root, el => el.attrs.class === 'ocw-kit' && 'data-crew-mascot' in el.attrs);
+
+test('by default the background is off and the mascot is Kit, shown', async () => {
+  const m = mount();
+  try {
+    await settle();
+    assert.equal(m.root.attrs['data-theme'], undefined);
+    assert.equal(m.root.attrs['data-mascot'], 'kit');
+    assert.equal(kitEl(m.root).attrs['data-who'], 'kit');
+    assert.equal(kitEl(m.root).attrs.hidden, undefined);
+    assert.equal(byAttr(m.root, 'data-crew-fx', 'under').children.length, 0, 'no decoration without a background');
+    assert.equal(byAttr(m.root, 'data-crew-fonts')._text, '', 'no fonts without a background');
+    assert.equal(m.root.attrs['data-anim'], 'on');
+  } finally { m.restore(); }
+});
+
+test('the gear opens Settings with both mascots, every background and the crew settings, and closes back to the tab', async () => {
+  const m = mount({ rpc: { crewSettings: async () => crewReply() } });
+  try {
+    await settle();
+    await openSettings(m);
+    assert.equal(m.root.attrs['data-crew-current-view'], 'settings');
+    assert.equal(byAttr(m.root, 'data-crew-action', 'settings').attrs['aria-pressed'], 'true');
+    assert.deepEqual(findAll(m.root, el => 'data-crew-mascot-pick' in el.attrs).map(el => el.attrs['data-crew-mascot-pick']), ['kit', 'nox']);
+    assert.deepEqual(findAll(m.root, el => 'data-crew-theme-pick' in el.attrs).map(el => el.attrs['data-crew-theme-pick']),
+      ['rain', 'crt', 'amber', 'hex', 'incident', 'casefile', 'blueprint', 'synthwave', 'quest', 'notebook']);
+    assert.equal(byAttr(m.root, 'data-crew-setting', 'background').checked, false);
+    assert.equal(byAttr(m.root, 'data-crew-setting', 'mascot').checked, true);
+    assert.equal(byAttr(m.root, 'data-crew-mascot-pick', 'kit').attrs['aria-pressed'], 'true');
+    assert(m.calls.some(c => c.method === 'crewSettings' && c.input.manager === MANAGER && !('set' in c.input)), 'reads the crew settings');
+    for (const key of ['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers']) assert(byAttr(m.root, 'data-crew-crew-setting', key), key);
+    assert.match(allText(m.root), /Default \(10 min\)/);
+    assert.equal(m.root.attrs['data-crew-mascot'], undefined);
+    assert.notEqual(kitEl(m.root).attrs['data-crew-mascot'], undefined, 'Kit still follows the crew in Settings');
+    await openSettings(m);
+    assert.equal(m.root.attrs['data-crew-current-view'], 'crew', 'the gear goes back to the tab it came from');
+  } finally { m.restore(); }
+});
+
+test('a background or mascot picked for this session stays with it; other sessions keep the defaults', async () => {
+  const storage = memoryStorage();
+  const m = mount({ storage, rpc: { crewSettings: async () => crewReply() } });
+  try {
+    await settle();
+    await openSettings(m);
+    pick(m, 'data-crew-theme-pick', 'casefile');
+    await settle();
+    assert.equal(m.root.attrs['data-theme'], 'casefile', 'picking a background turns it on');
+    assert(byAttr(m.root, 'data-crew-fx', 'under').children.length > 0, 'the decoration is built');
+    assert.match(allText(byAttr(m.root, 'data-crew-strip')), /CASE[\s\S]*IR-ER01/, 'the case header shows this session');
+    pick(m, 'data-crew-mascot-pick', 'nox');
+    await settle();
+    assert.equal(kitEl(m.root).attrs['data-who'], 'nox');
+    assert.equal(m.root.attrs['data-mascot'], 'nox');
+    const saved = JSON.parse(storage.items.get('opencrew.settings.v1'));
+    assert.deepEqual(saved.sessions[MANAGER], { theme: 'casefile', background: true, mascotWho: 'nox' });
+    assert.deepEqual(saved.defaults, {});
+    assert.match(allText(byAttr(m.root, 'data-crew-set', 'own')), /This session has its own background, mascot/);
+
+    m.switchTo(OTHER_MANAGER);
+    await settle();
+    assert.equal(m.root.attrs['data-theme'], undefined, 'another session keeps the default: no background');
+    assert.equal(kitEl(m.root).attrs['data-who'], 'kit');
+    assert.equal(byAttr(m.root, 'data-crew-fx', 'under').children.length, 0, 'its decoration is taken down');
+
+    m.switchTo(MANAGER);
+    await settle();
+    assert.equal(m.root.attrs['data-theme'], 'casefile');
+    click(byAttr(m.root, 'data-crew-action', 'settings-reset'));
+    await settle();
+    assert.equal(m.root.attrs['data-theme'], undefined, 'Use the defaults drops the session\'s own choices');
+    assert.equal(JSON.parse(storage.items.get('opencrew.settings.v1')).sessions[MANAGER], undefined);
+  } finally { m.restore(); }
+
+  const later = mount({ storage });
+  try {
+    await settle();
+    assert.equal(later.root.attrs['data-theme'], undefined, 'kept across a restart');
+  } finally { later.restore(); }
+});
+
+test('All sessions changes the default, which a session follows unless it chose its own', async () => {
+  const storage = memoryStorage();
+  const m = mount({ storage, rpc: { crewSettings: async () => crewReply() } });
+  try {
+    await settle();
+    await openSettings(m);
+    pick(m, 'data-crew-scope', 'default');
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-settings').attrs['data-crew-settings'], 'default');
+    flip(m, 'mascot', false);
+    await settle();
+    pick(m, 'data-crew-theme-pick', 'notebook');
+    await settle();
+    assert.deepEqual(JSON.parse(storage.items.get('opencrew.settings.v1')).defaults, { mascot: false, theme: 'notebook', background: true });
+    assert.equal(kitEl(m.root).attrs.hidden, 'hidden', 'the mascot can be turned off');
+    assert.equal(m.root.attrs['data-mascot'], 'off');
+    assert.equal(m.root.attrs['data-theme'], 'notebook');
+    assert.match(byAttr(m.root, 'data-crew-fonts')._text, /@font-face\{font-family:'ocw-hand';src:url\(data:font\/woff2;base64,d09GMg/, 'its font is embedded');
+    assert.match(allText(m.root), /opencode\.json/, 'the crew defaults are shown read-only');
+    assert.equal(byAttr(m.root, 'data-crew-crew-setting', 'stallAfterMs'), undefined);
+
+    pick(m, 'data-crew-scope', 'session');
+    await settle();
+    flip(m, 'mascot', true);
+    await settle();
+    m.switchTo(OTHER_MANAGER);
+    await settle();
+    assert.equal(m.root.attrs['data-theme'], 'notebook', 'the default reaches another session');
+    assert.equal(m.root.attrs['data-mascot'], 'off');
+    m.switchTo(MANAGER);
+    await settle();
+    assert.equal(m.root.attrs['data-mascot'], 'kit', 'this session turned its mascot back on');
+  } finally { m.restore(); }
+});
+
+test('the crew settings write overrides for this session and Default clears one', async () => {
+  let own = {};
+  const m = mount({
+    rpc: {
+      crewSettings: async (input) => {
+        if (input.set) own = { ...own, ...input.set };
+        for (const key of input.reset ?? []) delete own[key];
+        return crewReply(own);
+      },
+    },
+  });
+  try {
+    await settle();
+    await openSettings(m);
+    const stall = byAttr(m.root, 'data-crew-crew-setting', 'stallAfterMs');
+    assert.equal(stall.value, '');
+    stall.value = '300000';
+    stall.listeners.change();
+    await settle();
+    assert.deepEqual(m.calls.filter(c => c.method === 'crewSettings' && c.input.set).map(c => c.input), [{ manager: MANAGER, set: { stallAfterMs: 300000 } }]);
+    assert.equal(byAttr(m.root, 'data-crew-crew-setting', 'stallAfterMs').value, '300000', 'the reply is drawn');
+    const reuse = byAttr(m.root, 'data-crew-crew-setting', 'reuseIdleWorkers');
+    reuse.value = 'false';
+    reuse.listeners.change();
+    await settle();
+    assert.deepEqual(own, { stallAfterMs: 300000, reuseIdleWorkers: false });
+    const again = byAttr(m.root, 'data-crew-crew-setting', 'stallAfterMs');
+    again.value = '';
+    again.listeners.change();
+    await settle();
+    assert.deepEqual(m.calls.filter(c => c.method === 'crewSettings').at(-1).input, { manager: MANAGER, reset: ['stallAfterMs'] });
+    assert.deepEqual(own, { reuseIdleWorkers: false });
+  } finally { m.restore(); }
+});
+
+test('the crew settings are read-only with panel actions off, and an older OpenCrew still shows the look settings', async () => {
+  const off = mount({ rpc: { crewSettings: async () => crewReply({}, { actions: false }) } });
+  try {
+    await settle();
+    await openSettings(off);
+    assert.equal(byAttr(off.root, 'data-crew-crew-setting', 'stallAfterMs').attrs.disabled, 'disabled');
+    assert.match(allText(off.root), /Read-only: panel actions are off/);
+  } finally { off.restore(); }
+  const old = mount({ rpc: { crewSettings: undefined } });
+  try {
+    delete old.methods.crewSettings;
+    await settle();
+    await openSettings(old);
+    assert(byAttr(old.root, 'data-crew-theme-pick', 'rain'), 'the look settings work without the server');
+    assert.match(allText(byAttr(old.root, 'data-crew-set', 'crew')), /Unexpected crewSettings/i);
+  } finally { old.restore(); }
+});
+
+test('Animations: Off stops every animation, On runs them over a reduced-motion setting, Auto follows OpenCode', async () => {
+  const m = mount({ rpc: { crewSettings: async () => crewReply() } });
+  const host = { getAttribute: (key) => (key === 'data-motion' ? 'reduce' : null) };
+  try {
+    await settle();
+    await openSettings(m);
+    pick(m, 'data-crew-motion', 'off');
+    await settle();
+    assert.equal(m.root.attrs['data-host-motion'], 'reduce');
+    assert.equal(m.root.attrs['data-anim'], 'off');
+    pick(m, 'data-crew-motion', 'on');
+    await settle();
+    globalThis.document.documentElement = host;
+    m.emit();
+    await settle();
+    assert.equal(m.root.attrs['data-host-motion'], 'full', 'On wins over OpenCode\'s reduced motion');
+    assert.equal(m.root.attrs['data-anim'], 'on');
+    pick(m, 'data-crew-motion', 'auto');
+    await settle();
+    assert.equal(m.root.attrs['data-host-motion'], 'reduce');
+    assert.equal(m.root.attrs['data-anim'], 'off');
+  } finally { m.restore(); }
+});
+
+test('Show fired workers and the status line are settings too', async () => {
+  const m = mount({ rpc: { crewSettings: async () => crewReply() } });
+  try {
+    await settle();
+    await openSettings(m);
+    flip(m, 'fired', true);
+    await settle();
+    assert(m.calls.some(c => c.method === 'crewOverview' && c.input.retired === true), 'fired workers are asked for');
+    flip(m, 'caption', false);
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-mascot-say').attrs.hidden, 'hidden');
+    await openSettings(m);
+    assert.equal(byAttr(m.root, 'data-crew-all', 'input').checked, true, 'the crew list\'s own toggle shows the setting');
+  } finally { m.restore(); }
+});
+
+test('the pixel quest background docks the worker who needs you in a dialog', async () => {
+  const storage = memoryStorage();
+  storage.setItem('opencrew.settings.v1', JSON.stringify({ defaults: { background: true, theme: 'quest' }, sessions: {} }));
+  const stuck = worker({ sessionID: 'ses_stuck001', name: 'gamma', state: 'idle', busySince: null, idleSince: Date.now() - 60_000,
+    task: { ...worker().task, assignmentID: 'asg_0003', status: 'blocked', workState: 'blocked', phase: 'blocked', needs: 'blocked', canRetry: true, summary: 'Deploy the API' } });
+  const m = mount({ storage, rpc: { crewOverview: async () => overview([worker(), stuck]) } });
+  try {
+    await settle();
+    const box = byAttr(m.root, 'data-crew-quest');
+    assert.equal(box.attrs.hidden, undefined);
+    assert.match(allText(box), /gamma:[\s\S]*Deploy the API/);
+    click(byAttr(box, 'data-crew-quest-open', 'ses_stuck001'));
+    assert.equal(m.tabCalls.at(-1)[0].id, 'ses_stuck001');
+    assert.match(byAttr(m.root, 'data-crew-fonts')._text, /'ocw-pixel'[\s\S]*'ocw-silk'/);
+  } finally { m.restore(); }
+});
+
+test('every background and mascot is complete: CSS, a preview, decorations that stay inert, and Nox\'s frames', () => {
+  const ids = [...guiCode.matchAll(/\{ id: '(\w+)', name: '[^']+', hint: '[^']+' \}/g)].map(match => match[1]);
+  assert.deepEqual(ids, ['rain', 'crt', 'amber', 'hex', 'incident', 'casefile', 'blueprint', 'synthwave', 'quest', 'notebook']);
+  for (const id of ids) {
+    assert.match(guiCode, new RegExp(`\\.ocw\\[data-theme=${id}\\]\\{--ocw-paper:`), `${id} has its colours`);
+    assert.match(guiCode, new RegExp(`\\.ocw-swatch\\[data-swatch=${id}\\]\\{`), `${id} has a preview`);
+  }
+  // Every animation of a background runs only under data-anim=on.
+  const themeCss = guiCode.slice(guiCode.indexOf('const THEME_CSS = `'), guiCode.indexOf('`;', guiCode.indexOf('const THEME_CSS = `')));
+  for (const rule of themeCss.match(/[^}\n]*\{[^{}]*animation:[^}]*\}/g) ?? []) assert.match(rule, /data-anim=on/, rule);
+  // Embedded fonts are WOFF2 and under the OFL; Orbitron's subset is renamed.
+  for (const [, family, data] of guiCode.matchAll(/'(ocw-[a-z]+)': '([A-Za-z0-9+/=]+)'/g)) {
+    assert(Buffer.from(data, 'base64').subarray(0, 4).equals(Buffer.from('wOF2')), family);
+  }
+  assert.match(guiCode, /Reserved Font Name "Orbitron"; this subset is renamed OCW Synth/);
+  // Nox: same grid rules as Kit.
+  const block = guiCode.slice(guiCode.indexOf('const NOX_MOODS = {'), guiCode.indexOf('const MASCOTS = {'));
+  const colors = guiCode.slice(guiCode.indexOf('const NOX_COLORS = {'), guiCode.indexOf('const NOX_MOODS = {'));
+  const known = new Set(['.', ...[...colors.matchAll(/(\w): '#[0-9a-f]{6}'/g)].map(match => match[1])]);
+  const moods = [...block.matchAll(/(\w+): \{ seconds: ([\d.]+), frames: `([^`]*)`/g)];
+  assert.deepEqual(moods.map(match => match[1]), ['idle', 'working', 'needs', 'celebrate']);
+  for (const [, mood, seconds, frames] of moods) {
+    assert.equal(60_000 % Math.round(Number(seconds) * 1000), 0, `${mood}: its period divides the motion cycle`);
+    for (const pair of frames.split('\n').map(line => line.trim()).filter(Boolean).map(line => line.split(/\s+/))) {
+      assert.equal(pair.length, 2, mood);
+      for (const row of pair) {
+        assert.equal(row.length, 22, `${mood}: ${row}`);
+        for (const ch of row) assert(known.has(ch), `${mood}: unknown colour ${ch}`);
+      }
+    }
+  }
+  const m = mount();
+  try {
+    const style = find(m.root, el => el.tag === 'style');
+    for (const mood of ['idle', 'working', 'needs', 'celebrate']) {
+      assert.match(style._text, new RegExp(`\\.ocw-kit\\[data-who=nox\\]\\[data-mood=${mood}\\]>\\.ocw-kit-a\\{background-image:url\\("data:image/svg\\+xml,%3Csvg `));
+    }
   } finally { m.restore(); }
 });

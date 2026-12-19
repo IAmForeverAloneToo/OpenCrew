@@ -126,3 +126,14 @@ test('a hire from the panel is the person\'s choice and is not refused', async t
   assert.equal(reply.status, 'ok', JSON.stringify(reply));
   assert.equal(workerCount(host), ids.length + 1);
 });
+
+test('a session can turn reuse off for its own crew from the panel', async t => {
+  const host = await setup(t, { panel: true });
+  await partA(host);
+  midTurn(host);
+  assert.match(await call(host, 'opencrew_hire', { name: 'before', model: 'acme/alpha', mission: 'x' }), /^Not hired/);
+  const reply = await host.panelCall('crewSettings', { manager: MANAGER, set: { reuseIdleWorkers: false } });
+  assert.equal(reply.status, 'ok', JSON.stringify(reply));
+  assert.equal(reply.effective.reuseIdleWorkers, false);
+  assert(idOf(await call(host, 'opencrew_hire', { name: 'after', model: 'acme/alpha', mission: 'x' })), 'hired once this session turned reuse off');
+});

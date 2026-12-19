@@ -613,3 +613,18 @@ test('a hire whose mission is the whole job is told the mission is untracked; a 
   assert.match(short, /Hired standalone worker "helper"/);
   assert.doesNotMatch(short, /mission is untracked/);
 });
+
+test('a session that turned its stall watch off from the panel gets no reminder or stall notice', async t => {
+  const { host } = await setup(t, { label: 'e2e-stall-off', panel: true });
+  const reply = await host.panelCall('crewSettings', { manager: MANAGER, set: { stallAfterMs: 0 } });
+  assert.equal(reply.status, 'ok', JSON.stringify(reply));
+  const quiet = await hire(host, 'quiet');
+  await host.settle();
+  host.session(quiet).brain = null;
+  await assign(host, 'quiet', 'Important work.');
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(host.inbox(quiet, 'assignment_nudge').length, 0, 'no reminder');
+  assert.equal(host.inbox(MANAGER, 'assignment_report').filter(m => /STALLED/.test(m.text)).length, 0, 'no stall notice');
+  await host.panelCall('crewSettings', { manager: MANAGER, reset: ['stallAfterMs'] });
+  await host.until(() => host.inbox(quiet, 'assignment_nudge').length === 1, { what: 'the reminder once the default is back' });
+});

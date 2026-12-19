@@ -114,6 +114,17 @@ The first version to be published to npm.
 
 ### Added
 
+- A **Settings** view in the panel, opened with the gear in the top bar. Per
+  session, or as the default for all sessions: the mascot (on or off, Kit the
+  cat or Nox the owl), a background (off by default; ten to pick from, from
+  glyph rain and a CRT screen to a blueprint, synthwave, a pixel game and a
+  field notebook), animations (auto, on or off), the status line under the
+  title, and showing fired workers. A Crew section sets this session's stall
+  reminder, review reminder, keep-warm time and reuse of idle workers over
+  the `opencode.json` options; a sub-crew follows its lead's. New panel RPC
+  method `crewSettings`, stored in a new `crew_settings` table.
+- Kit, a pixel cat by the panel's title, rests, works, raises a paw or jumps
+  with the crew.
 - Keep-warm: a manager that waits between turns with work out gets a short
   keep-alive request every four minutes, for up to an hour after its turn
   ended (`keepWarmMs`, `0` is off), so its prompt cache has not expired when
