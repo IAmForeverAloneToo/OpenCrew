@@ -429,6 +429,32 @@ function readLocalRelease() {
   return profile;
 }
 
+// A mailbox that cannot be opened would leave OpenCode with no OpenCrew tools
+// and no word why. opencrew_list (the tool the installer says to try first)
+// is registered alone and answers with the reason. Returns the disposer.
+async function registerStartupFailure(context, reason) {
+  const text = [
+    reason,
+    "OpenCrew stays off until OpenCode restarts. Usual causes: another program holds the mailbox file locked (a sync or backup tool, an antivirus scan), the folder is read-only, the disk is full, or the file is damaged.",
+    `Details are in ${LOG_PATH}. A copy of the mailbox from each install is in the opencrew-backups folder of the OpenCode config.`,
+  ].join("\n");
+  let registration = null;
+  try {
+    registration = await context.tool?.transform?.((editor) => {
+      editor.add?.({
+        name: "opencrew_list",
+        description: "OpenCrew did not start. Call this to see why.",
+        input: { type: "object", properties: {}, additionalProperties: true },
+        options: { codemode: false },
+        async execute() { return { content: text }; },
+      });
+    });
+  } catch (e) {
+    log(`startup failure tool was not registered: ${e?.message ?? e}`);
+  }
+  return async () => { try { await registration?.dispose?.(); } catch {} };
+}
+
 async function setup(context, attachSupervision) {
   if (attachSupervision && (!readEnv('OPENCREW_DATA_DIR') || !isSupervisorStageDirectory(DATA_DIR))) {
     throw new Error('Supervision builds require a dedicated stage mailbox. No mailbox was opened.');
@@ -456,7 +482,7 @@ async function setup(context, attachSupervision) {
     db = await openDatabase();
   } catch (e) {
     log(`[${instanceTag}] FATAL: cannot open mailbox db: ${e?.message ?? e}`);
-    return async () => {};
+    return registerStartupFailure(context, `OpenCrew did not start: it could not open its mailbox at ${DB_PATH} (${e?.message ?? e}).`);
   }
 
   try { expireTransientState(db); } catch (e) { log(`[${instanceTag}] expiry failed: ${e?.message ?? e}`); }
@@ -805,6 +831,9 @@ async function setup(context, attachSupervision) {
     log(`[${instanceTag}] LEAK: previous poller for this location was never disposed (ticks=${prevPoller.ticks}); stopping it`);
     prevPoller.disposed = true;
     try { clearInterval(prevPoller.handle); } catch {}
+    // Its mailbox connection too: on Windows an open handle keeps the
+    // mailbox from being moved, backed up by copy or deleted.
+    try { prevPoller.closeDb?.(); } catch {}
   }
   // A session that set a shorter stall or review time from the panel, or
   // turned one on that opencode.json has off, keeps the watch running often
@@ -821,7 +850,8 @@ async function setup(context, attachSupervision) {
     settingsWatch = { at: nowMs(), every };
     return every;
   }
-  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, organizing: false, lastWatch: 0, inflight: null, lastPrune: 0, lastKeepWarm: 0, delivering: new Map(), unrecorded: new Set() };
+  const pollerState = { handle: null, disposed: false, ticks: 0, watching: false, organizing: false, lastWatch: 0, inflight: null, lastPrune: 0, lastKeepWarm: 0, delivering: new Map(), unrecorded: new Set(),
+    closeDb: () => db.close() };
   POLLERS.set(pollerKey, pollerState);
   pollerState.handle = setInterval(() => {
     if (pollerState.disposed) {
@@ -852,7 +882,13 @@ async function setup(context, attachSupervision) {
       // one slow or hung host call never holds up mail to other sessions.
       await releaseHeldMissions();
       await releaseHeldReports();
-      const pending = db.prepare(`SELECT * FROM mail WHERE status='pending' AND next_retry_at <= ? ORDER BY created_at ASC LIMIT 50`).all(nowMs());
+      // The oldest ready message of each recipient, so a long queue for one
+      // busy session cannot fill the batch and hold up everyone else's mail.
+      const readyAt = nowMs();
+      const pending = db.prepare(`SELECT * FROM mail m WHERE m.status='pending' AND m.next_retry_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM mail o WHERE o.to_session=m.to_session AND o.status='pending' AND o.next_retry_at <= ?
+          AND (o.created_at < m.created_at OR (o.created_at = m.created_at AND o.rowid < m.rowid)))
+        ORDER BY m.created_at ASC LIMIT 50`).all(readyAt, readyAt);
       const blocked = new Set(pollerState.delivering.keys());
       for (const row of pending) {
         if (pollerState.disposed) return;
@@ -1150,8 +1186,17 @@ async function setup(context, attachSupervision) {
     return askTimeoutsReady() && Boolean(db.prepare(`SELECT 1 FROM crew_ask_timeouts WHERE request_id=?`).get(requestId));
   }
 
+  // A tool call that waits (ask, converse, broadcast) ends at once when the
+  // plugin stops, with a plain reason, instead of reading a closed mailbox.
+  const stopWaiters = new Set();
+  const stoppedWhileWaiting = () => new ManagerControlError("OpenCrew stopped while this call was waiting, because OpenCode closed or reloaded it. What was already sent stays sent and any answer is still recorded; after OpenCode is back, read it with the same tool and its request or conversation ID instead of asking again.");
   function sleep(ms) {
-    return new Promise((r) => setTimeout(r, ms));
+    if (pollerState.disposed) return Promise.reject(stoppedWhileWaiting());
+    return new Promise((resolve, reject) => {
+      const stop = () => { clearTimeout(timer); stopWaiters.delete(stop); reject(stoppedWhileWaiting()); };
+      const timer = setTimeout(() => { stopWaiters.delete(stop); resolve(); }, ms);
+      stopWaiters.add(stop);
+    });
   }
 
   // Look often at first, when a quick answer is likely, then less often.
@@ -2255,6 +2300,7 @@ async function setup(context, attachSupervision) {
     pollerState.disposed = true;
     try { clearInterval(pollerState.handle); } catch {}
     if (POLLERS.get(pollerKey) === pollerState) POLLERS.delete(pollerKey);
+    for (const stop of [...stopWaiters]) stop();
 
     for (const hook of disposeVisibility) { try { await hook?.dispose?.(); } catch {} }
     try { await disposeTool?.dispose?.(); } catch {}

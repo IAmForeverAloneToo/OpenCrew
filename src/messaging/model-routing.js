@@ -207,20 +207,29 @@ export function createModelRouting({ db, options, getScope, getSessionInfo, chan
     let timer = null;
     let stopped = false;
     let last = '[]';
+    const again = attempt => {
+      if (stopped || attempt >= delays.length) return;
+      timer = setTimeout(() => { void run(attempt + 1); }, delays[attempt]);
+      timer.unref?.();
+    };
     const run = async attempt => {
       timer = null;
       if (stopped) return;
-      const result = await checkModels(listModels, { final: attempt >= delays.length });
-      if (stopped || !result) return;
+      let result = null;
+      try {
+        result = await checkModels(listModels, { final: attempt >= delays.length });
+      } catch (e) {
+        log(`routing: the model check failed: ${e?.message ?? e}`);
+      }
+      if (stopped) return;
+      // OpenCode may not list its models yet at startup: try again later.
+      if (!result) { again(attempt); return; }
       const now = JSON.stringify(result.problems);
       if (now !== last) {
         last = now;
         try { onChange(result.problems); } catch { /* the panel refresh is best effort */ }
       }
-      if (result.pending.length && attempt < delays.length) {
-        timer = setTimeout(() => { void run(attempt + 1); }, delays[attempt]);
-        timer.unref?.();
-      }
+      if (result.pending.length) again(attempt);
     };
     void run(0);
     return () => {

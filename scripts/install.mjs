@@ -18,12 +18,14 @@
 // plugin entry keeps its options, session_link_* tool names in the config are
 // renamed, and its mailbox is reused where it is. Everything that is replaced
 // is moved to <config>/opencrew-backups/<time>/ first, including a copy of the
-// mailbox. Nothing is deleted. The mailbox itself is never opened by install.
+// mailbox. Nothing is deleted. The mailbox is only opened read-only, to take
+// that copy.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ROLE_AGENTS, SKILLS, buildOpenCrew } from './build-opencrew.mjs';
 import { DATA_DIR_NAME, LEGACY_DATA_DIR_NAME, LEGACY_PLUGIN_ID, readEnv } from '../src/messaging/legacy-names.js';
@@ -442,6 +444,28 @@ function hiddenRoleAgent(text, shippedText) {
   return changed === front[1] ? null : text.slice(0, start) + changed + text.slice(start + front[1].length);
 }
 
+// The mailbox copy in the backup. SQLite writes it as one consistent file,
+// even while OpenCode is still writing the mailbox (install --force). Copying
+// mailbox.db and its WAL one after the other could catch them mid-write. A
+// plain file copy is the fallback if SQLite cannot read it.
+function backupMailbox(dir, copyDir) {
+  const snapshot = path.join(copyDir, 'mailbox.db');
+  try {
+    const db = new DatabaseSync(path.join(dir, 'mailbox.db'), { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout = 5000');
+      db.prepare('VACUUM INTO ?').run(snapshot);
+    } finally {
+      db.close();
+    }
+    return 'snapshot';
+  } catch {
+    fs.rmSync(snapshot, { force: true });
+    for (const name of MAILBOX_FILES) if (exists(path.join(dir, name))) fs.copyFileSync(path.join(dir, name), path.join(copyDir, name));
+    return 'files';
+  }
+}
+
 function writeAtomic(file, text) {
   const temp = `${file}.opencrew-${randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(temp, text, { flag: 'wx' });
@@ -527,8 +551,7 @@ export function install({ home, env = process.env, dryRun = false, force = false
     if (mailbox.state === 'existing') {
       const copyDir = path.join(backupDir, 'mailbox');
       fs.mkdirSync(copyDir);
-      for (const name of MAILBOX_FILES) if (exists(path.join(mailbox.dir, name))) fs.copyFileSync(path.join(mailbox.dir, name), path.join(copyDir, name));
-      record.mailboxCopy = { from: mailbox.dir, to: copyDir };
+      record.mailboxCopy = { from: mailbox.dir, to: copyDir, how: backupMailbox(mailbox.dir, copyDir) };
     }
     for (const [dir, label] of [[paths.pluginDir, 'plugins/opencrew'], [paths.legacyPluginDir, `plugins/${LEGACY_PLUGIN_ID}`],
       ...skillEntries(paths), [paths.legacySkillDir, `skills/${LEGACY_SKILL_NAME}`]]) {

@@ -259,5 +259,19 @@ test('a routing model whose provider has not loaded yet is checked again, and on
   stop();
   assert.equal(changes.length, 1, JSON.stringify(changes));
   assert.match(changes[0][0], /routing\.strong is "nowhere\/model"/);
+  // OpenCode cannot list its models at first: the check tries again.
+  const later = [];
+  let reads = 0;
+  const slow = createModelRouting({ db, options: { routing: { light: 'acme/cheep' } } });
+  const stopSlow = slow.watchModels(async () => {
+    reads += 1;
+    if (reads < 3) throw new Error('the model list is not ready');
+    return { data: [CHEAP] };
+  }, { delays: [5, 5, 5], onChange: problems => later.push(problems) });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  stopSlow();
+  assert.equal(reads, 3);
+  assert.equal(later.length, 1, JSON.stringify(later));
+  assert.match(later[0][0], /did you mean acme\/cheap/);
   db.close();
 });

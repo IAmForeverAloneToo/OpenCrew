@@ -43,6 +43,16 @@ function isPlainFile(node) {
 
 const pathKey = file => process.platform === 'win32' ? resolve(file).toLowerCase() : resolve(file);
 
+// A file is in place when its real path is its folder's real path plus its
+// own name. The folder may itself be reached another way (a junction, a
+// symlinked or redirected profile, a Windows 8.3 short name such as
+// C:\Users\FIRSTN~1): only a link at the file itself, or inside the package,
+// is refused.
+function inPlace(file, packageDirectory, relativePath) {
+  const realPackage = realpathSync.native(packageDirectory);
+  return pathKey(realpathSync.native(file)) === pathKey(join(realPackage, ...relativePath.split('/')));
+}
+
 /**
  * Read and validate the release manifest adjacent to a dist directory
  * (defaults to this module's own dist directory). Returns null when no
@@ -61,7 +71,7 @@ export function readReleaseProfile(distDirectory = DIST_DIRECTORY) {
     if (error?.code === 'ENOENT') return null;
     fail('RELEASE_MANIFEST_UNREADABLE', `The release manifest ${manifestPath} could not be inspected.`, { cause: error });
   }
-  if (!isPlainFile(node) || pathKey(realpathSync(manifestPath)) !== pathKey(manifestPath) || node.size > 256 * 1024) {
+  if (!isPlainFile(node) || !inPlace(manifestPath, dirname(manifestPath), MANIFEST_NAME) || node.size > 256 * 1024) {
     fail('RELEASE_MANIFEST_NOT_PLAIN', `The release manifest ${manifestPath} is not a plain regular file.`);
   }
   let bytes;
@@ -138,7 +148,7 @@ export function verifyManifestFiles(manifest) {
     } catch (error) {
       fail('RELEASE_MANIFEST_FILE', `The packaged file ${entry.path} is missing; the package is incomplete.`, { cause: error });
     }
-    if (!isPlainFile(node) || pathKey(realpathSync(path)) !== pathKey(path)) {
+    if (!isPlainFile(node) || !inPlace(path, manifest.packageDirectory, entry.path)) {
       fail('RELEASE_MANIFEST_FILE', `The packaged file ${entry.path} is not a plain regular file.`);
     }
     let bytes;

@@ -224,6 +224,24 @@ The first version to be published to npm.
 
 ### Fixed
 
+- If OpenCrew cannot open its mailbox at startup, `opencrew_list` now says
+  why (for example a locked or damaged file) instead of OpenCrew's tools
+  silently missing.
+- The startup check of the `routing` models tries again when OpenCode cannot
+  list its models yet, instead of giving up for the session.
+- `opencrew install --force` with OpenCode still open backs up the mailbox
+  as one consistent SQLite copy, not a file copy that could catch it
+  mid-write.
+- An install reached through a junction, a symlinked or redirected profile
+  folder or a Windows short path (`C:\Users\FIRSTN~1`) passes the release
+  check. Links inside the plugin folder are still refused.
+- A long mail queue for one busy session no longer holds up mail to every
+  other session.
+- `opencrew_ask`, `opencrew_converse` and `opencrew_broadcast` end with a
+  plain message when OpenCode closes or reloads mid-wait, instead of a
+  database error.
+- A plugin instance that OpenCode never shut down closes its mailbox
+  connection when a new one starts for the same folder.
 - On Windows, `opencrew install` no longer fails when the virus scanner or
   an Explorer window holds a fresh file for a moment: moves are retried for
   about 10 seconds. An install that still stops part way now puts the

@@ -81,7 +81,7 @@ test('initializing the packaged server adds tracking without changing retained l
   assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('crew_runs','crew_run_steps','crew_run_claims')").get().n,3);
 });
 
-test('a newer mailbox schema refuses to register tools without rewriting data or the schema version', async t => {
+test('a newer mailbox schema registers only a tool that says why, without rewriting data or the schema version', async t => {
   const root = mkdtempSync(join(TMP_ROOT, 'crew-newer-schema-'));
   const db = new DatabaseSync(join(root, 'mailbox.db'));
   const oldEnv = process.env.OPENCREW_DATA_DIR;
@@ -92,9 +92,12 @@ test('a newer mailbox schema refuses to register tools without rewriting data or
   let setup;
   try { ({ setup } = await import('../../src/messaging/server.js?newer-schema-fixture')); }
   finally { if (oldEnv === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = oldEnv; }
-  let registrations = 0;
-  dispose = await setup({ location: { directory: root }, session: { hook() {} }, tool: { transform() { registrations++; } } });
-  assert.equal(registrations, 0);
+  const added = [];
+  dispose = await setup({ location: { directory: root }, session: { hook() {} }, tool: { transform(edit) { edit({ add: def => added.push(def) }); } } });
+  assert.deepEqual(added.map(def => def.name), ['opencrew_list']);
+  const { content } = await added[0].execute({}, {});
+  assert.match(content, /OpenCrew did not start: it could not open its mailbox/);
+  assert.match(content, /Unsupported OpenCrew mailbox schema version 3/);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   assert.equal(db.prepare('SELECT text FROM sentinel').get().text, 'retain');
   assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table'").get().n, 1);

@@ -5,7 +5,7 @@
 // and driven through a full hire -> assign -> report loop.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,6 +13,7 @@ import test from 'node:test';
 import { TMP_ROOT, removeDir } from '../helpers.js';
 import { ASSIGNMENT, createHost, diligentWorker, recordingManager } from './e2e-host.js';
 import fs from 'node:fs';
+import { readReleaseProfile, verifyManifestFiles } from '../../src/messaging/release-profile.js';
 import { busyRetry, editConfig, install, installPaths, mailboxPlan, parseJsonc, plainValue, runs, status, uninstall } from '../../scripts/install.mjs';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
@@ -221,6 +222,25 @@ test('a fresh install builds the plugin, copies the skill, writes the config and
   assert.equal(status({ home, env: ENV }).installed, true);
 });
 
+test('reinstall with OpenCode still running takes a whole, consistent copy of the mailbox', async t => {
+  const home = fakeHome(t, 'install-live');
+  run(home);
+  const host = await startInstalled(t, home, 'install-live-run');
+  await hireAndAssign(host, 'busy');
+  // The plugin still has the mailbox open, with recent writes in its WAL.
+  const report = run(home, { running: ['opencode'], force: true });
+  const record = JSON.parse(read(join(report.backupDir, 'install-record.json')));
+  assert.equal(record.mailboxCopy.how, 'snapshot');
+  assert.deepEqual(readdirSync(join(report.backupDir, 'mailbox')), ['mailbox.db'], 'one self-contained file');
+  const copy = new DatabaseSync(join(report.backupDir, 'mailbox', 'mailbox.db'), { readOnly: true });
+  try {
+    assert.equal(copy.prepare("SELECT name FROM workers WHERE status='active'").get().name, 'busy');
+    assert.equal(copy.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  } finally {
+    copy.close();
+  }
+});
+
 test('reinstalling upgrades in place, keeps the mailbox and backs up the previous install', async t => {
   const home = fakeHome(t, 'install-again');
   const paths = installPaths({ home, env: ENV });
@@ -374,6 +394,30 @@ test('an install that stops part way puts the previous install back and leaves n
   // The same install works once the folder is free again.
   run(home, { force: true });
   assert(!existsSync(join(paths.pluginDir, 'marker.txt')));
+});
+
+test('an install reached through a junction or symlinked profile folder passes the release check', async t => {
+  const home = fakeHome(t, 'install-alias');
+  run(home);
+  // The same home under another path, as with a junction, a redirected
+  // profile or a Windows short name. Node resolves links when it imports a
+  // module, but OpenCode's runtime may load the plugin by the path as given.
+  const alias = `${home}-alias`;
+  try { symlinkSync(home, alias, process.platform === 'win32' ? 'junction' : 'dir'); }
+  catch { t.skip('links are unavailable here'); return; }
+  t.after(() => { try { removeDir(alias); } catch {} });
+  const dist = join(installPaths({ home: alias, env: ENV }).pluginDir, 'dist');
+  const profile = readReleaseProfile(dist);
+  assert.equal(profile.profile, 'release');
+  assert.equal(verifyManifestFiles(profile), true);
+  // A link inside the package is still refused.
+  const real = installPaths({ home, env: ENV }).pluginDir;
+  const moved = join(home, 'elsewhere.js');
+  writeFileSync(moved, read(join(real, 'dist', 'delivery.js')));
+  removeDir(join(real, 'dist', 'delivery.js'));
+  // File links need extra rights on Windows.
+  try { symlinkSync(moved, join(real, 'dist', 'delivery.js'), 'file'); } catch { return; }
+  assert.throws(() => verifyManifestFiles(readReleaseProfile(dist)), /delivery\.js is not a plain regular file/);
 });
 
 test('an installed package whose files were changed refuses to start and opens no mailbox', async t => {
