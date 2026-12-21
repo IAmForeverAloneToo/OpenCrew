@@ -2232,6 +2232,9 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       const wait = typeof reviewFor === 'function' ? reviewFor(manager) : fallback;
       if (!Number.isSafeInteger(wait) || wait <= 0) continue;
       if (managerHasWorkOut(manager)) continue;
+      // A report (or any other mail) still on its way wakes the manager
+      // anyway; remind after that turn, covering that report too.
+      if (wakeOnTheWay(manager)) continue;
       let info = null;
       try { info = await getSessionInfo(manager); } catch { info = null; }
       // Mid-turn, gone, or its last turn failed: a reminder would not help.

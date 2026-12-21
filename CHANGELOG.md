@@ -250,6 +250,8 @@ The first version to be published to npm.
 - A worker that waited on its own dispatch or sub-crew for longer than the
   stall window is no longer reminded the moment the answer arrives, before
   the notice that wakes it reaches its inbox.
+- A manager is no longer sent a review reminder while another report is
+  still on its way to it; the one reminder after that turn names both.
 - The live panel, worker failure notices and the accept at turn end keep
   working after the host's event stream drops: OpenCrew subscribes again.
 - The test suite passes on Windows: the install tests no longer delete a

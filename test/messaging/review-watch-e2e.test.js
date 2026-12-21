@@ -149,6 +149,30 @@ test('no reminder while the manager still has work out; then one reminder covers
   assert.equal(reminders(host).length, 1);
 });
 
+test('no reminder while a report is still on its way to the manager', async t => {
+  const host = await setup(t, { manager: forgetfulManager(), worker: async (ctx, messages) => {} });
+  const a = await hire(host, 'alpha');
+  const b = await hire(host, 'beta');
+  const first = await assign(host, 'alpha', 'Part one.');
+  const second = await assign(host, 'beta', 'Part two.');
+  await host.settle();
+  await host.call('opencrew_report', { attempt_id: first.attemptId, state: 'submitted', text: 'one done' }, { sessionID: a });
+  await managerIdle(host);
+  // Beta is done, but its report cannot reach the manager for now.
+  host.fault(input => input.metadata?.kind === 'assignment_report', 'refuse', Infinity);
+  await host.call('opencrew_report', { attempt_id: second.attemptId, state: 'submitted', text: 'two done' }, { sessionID: b });
+  await delay(600);
+  assert.equal(reminders(host).length, 0, 'the report on its way wakes the manager anyway');
+
+  host.faults.length = 0;
+  host.skipBackoff();
+  await managerIdle(host);
+  await host.until(() => reminders(host).length === 1, { what: 'the reminder' });
+  const [reminder] = reminders(host);
+  assert.match(reminder.text, /2 submitted report\(s\)/);
+  assert.match(reminder.text, new RegExp(second.attemptId));
+});
+
 test('a manager that reviews in its own turn is never reminded, and reviewAfterMs 0 turns the reminder off', async t => {
   const prompt = async (ctx, messages) => {
     for (const message of messages) {
