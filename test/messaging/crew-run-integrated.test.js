@@ -13,7 +13,7 @@ import { TMP_ROOT } from '../helpers.js';
 test('a reopened run derives progress from the actual assignment and mail tables, not a second task ledger', async t => {
   const root = mkdtempSync(join(TMP_ROOT, 'crew-real-run-'));
   let db;
-  t.after(() => { db?.close(); rmSync(root, { recursive: true }); });
+  t.after(() => { db?.close(); rmSync(root, { recursive: true, maxRetries: 10 }); });
   const manager = 'ses_test_manager';
   const actors = ['ses_worker1', 'ses_worker2', 'ses_worker3'];
   const projectID = 'synthetic-project';
@@ -121,7 +121,7 @@ for (const boundary of ['inside-assignment', 'after-assignment']) {
     const manager = 'ses_manager';
     const workers = ['ses_author1', 'ses_author2', 'ses_author3'];
     const db = new DatabaseSync(file);
-    t.after(() => { db.close(); rmSync(root, { recursive: true }); });
+    t.after(() => { db.close(); rmSync(root, { recursive: true, maxRetries: 10 }); });
     db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE mail (id TEXT PRIMARY KEY,status TEXT,last_error TEXT,delivered_at INTEGER);
       CREATE TABLE workers (session_id TEXT PRIMARY KEY, name TEXT, manager TEXT, status TEXT, hired_at INTEGER, fired_at INTEGER);`);
@@ -167,7 +167,7 @@ test('adopting older run proof columns holds the actual SQLite write lock during
   const file = join(root, 'database.db');
   const db = new DatabaseSync(file);
   const competingLocation = new DatabaseSync(file);
-  t.after(() => { competingLocation.close(); db.close(); rmSync(root, { recursive: true }); });
+  t.after(() => { competingLocation.close(); db.close(); rmSync(root, { recursive: true, maxRetries: 10 }); });
   db.exec('PRAGMA journal_mode=WAL;');
   competingLocation.exec('PRAGMA busy_timeout=0;');
   const adapter = { checkWorkers: async () => {}, submit: () => assert.fail('migration cannot send'), lookup: () => null };

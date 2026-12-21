@@ -12,11 +12,11 @@
 //
 // The plugin is loaded as a fresh module for every start(), so a restart drops
 // all in-memory state exactly like a new OpenCode process would.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { TMP_ROOT } from '../helpers.js';
+import { TMP_ROOT, removeDir } from '../helpers.js';
 
 let moduleCopy = 0;
 
@@ -38,7 +38,7 @@ export async function createHost(t, { label = 'e2e', pollIntervalMs = 25, stallA
   t.after(async () => {
     await host.stopAll();
     host.closeDb();
-    rmSync(scratch, { recursive: true, force: true });
+    removeDir(scratch);
   });
   return host;
 }
@@ -120,6 +120,12 @@ class SimHost {
   // plugin instance subscribed through context.event.subscribe.
   emitHostEvent(event) {
     this.eventQueue.push(event);
+    for (const wake of this.eventWaiters.splice(0)) wake();
+  }
+
+  // Every open event stream fails, as when the host restarts its event bus.
+  breakEventStreams() {
+    this.eventEpoch = (this.eventEpoch ?? 0) + 1;
     for (const wake of this.eventWaiters.splice(0)) wake();
   }
 
@@ -231,9 +237,12 @@ class SimHost {
       event: {
         subscribe({ types, signal } = {}) {
           let index = host.eventQueue.length;
+          const epoch = host.eventEpoch ?? 0;
+          host.subscriptions = (host.subscriptions ?? 0) + 1;
           return {
             async *[Symbol.asyncIterator]() {
               while (!signal?.aborted) {
+                if ((host.eventEpoch ?? 0) !== epoch) throw new Error('simulated event stream failure');
                 if (index < host.eventQueue.length) {
                   const event = host.eventQueue[index++];
                   if (!types || types.includes(event.type)) yield event;

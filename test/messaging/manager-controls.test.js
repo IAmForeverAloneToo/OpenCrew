@@ -151,7 +151,7 @@ async function harness(t, options = {}) {
     try { await dispose?.(); } catch {}
     // A short retry covers Windows releasing the SQLite WAL handles.
     for (let attempt = 0; attempt < 5; attempt++) {
-      try { rmSync(root, { recursive: true, force: true }); break; }
+      try { rmSync(root, { recursive: true, force: true, maxRetries: 10 }); break; }
       catch (error) { if (attempt === 4) throw error; await new Promise(resolve => setTimeout(resolve, 50)); }
     }
   });

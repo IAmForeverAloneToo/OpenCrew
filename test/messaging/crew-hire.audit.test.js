@@ -9,7 +9,7 @@ import { TMP_ROOT } from '../helpers.js';
 test('initial mission is durable across an ambiguous native receipt and retries with the same ID', async t => {
   const directory = mkdtempSync(join(TMP_ROOT, 'crew-hire-audit-'));
   let db, dispose;
-  t.after(async () => { db?.close(); await dispose?.(); rmSync(directory, { recursive: true }); });
+  t.after(async () => { db?.close(); await dispose?.(); rmSync(directory, { recursive: true, maxRetries: 10 }); });
   const previous = process.env.OPENCREW_DATA_DIR;
   process.env.OPENCREW_DATA_DIR = directory;
   let setup;

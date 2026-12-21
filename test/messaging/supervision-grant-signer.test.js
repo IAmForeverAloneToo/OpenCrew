@@ -14,7 +14,7 @@ function stage(t) {
   const base = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : join(tmpdir(), 'opencode');
   fs.mkdirSync(base, { recursive: true });
   const dir = fs.mkdtempSync(join(base, 'supervision-grant-signer-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   return dir;
 }
 

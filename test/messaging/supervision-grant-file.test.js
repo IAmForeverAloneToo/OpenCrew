@@ -11,7 +11,7 @@ test('local file reader is read-only, bounded, exact, and refuses a linked or mi
   const parent = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : join(tmpdir(), 'opencode');
   mkdirSync(parent, { recursive: true });
   const dir = mkdtempSync(join(parent, 'crew-grant-file-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   const file = join(dir, GRANT_NAME), alias = join(dir, 'unexpected-alias');
   assert.equal(readLocalSupervisionGrant(dir), null);
   const bytes = Buffer.from('exact bytes; signature parsing belongs to the grant authority');
@@ -32,7 +32,7 @@ test('grant replaced during the descriptor read supplies no authority', t => {
   const parent = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : join(tmpdir(), 'opencode');
   mkdirSync(parent, { recursive: true });
   const dir = mkdtempSync(join(parent, 'crew-grant-file-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   const file = join(dir, GRANT_NAME);
   writeFileSync(file, 'initial grant bytes');
   const source = new URL('../../src/messaging/supervision/grant-file.js', import.meta.url).href;
@@ -66,7 +66,7 @@ test('a directory alias cannot supply an otherwise readable grant', t => {
   const parent = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Temp', 'opencode') : join(tmpdir(), 'opencode');
   mkdirSync(parent, { recursive: true });
   const dir = mkdtempSync(join(parent, 'crew-grant-file-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   const target = join(dir, 'original'), alias = join(dir, 'alias');
   mkdirSync(target);
   const bytes = Buffer.from('file is plain; the parent is not');

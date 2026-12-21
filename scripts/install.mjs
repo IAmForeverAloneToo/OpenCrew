@@ -372,10 +372,36 @@ function makeBackupDir(paths) {
   return dir;
 }
 
+// Windows refuses to rename or delete a file that another process holds
+// open for a moment: the virus scanner reading the files the build just
+// wrote, the search indexer, an Explorer window on the folder. That passes
+// within seconds, so moves are retried for a while before the install gives
+// up. Tests may lower the attempts.
+const BUSY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+export const busyRetry = { attempts: process.platform === 'win32' ? 20 : 3, delayMs: 50 };
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function retryBusy(work) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return work();
+    } catch (error) {
+      if (attempt >= busyRetry.attempts || !BUSY_CODES.has(error?.code)) throw error;
+      sleepSync(Math.min(1000, busyRetry.delayMs * attempt));
+    }
+  }
+}
+
+const rename = (from, to) => retryBusy(() => fs.renameSync(from, to));
+const removeTree = target => fs.rmSync(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+
 function moveInto(source, backupDir, label) {
   const target = path.join(backupDir, label);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.renameSync(source, target);
+  rename(source, target);
   return target;
 }
 
@@ -419,7 +445,12 @@ function hiddenRoleAgent(text, shippedText) {
 function writeAtomic(file, text) {
   const temp = `${file}.opencrew-${randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(temp, text, { flag: 'wx' });
-  fs.renameSync(temp, file);
+  try {
+    rename(temp, file);
+  } catch (error) {
+    try { fs.rmSync(temp, { force: true }); } catch { /* keep the original error */ }
+    throw error;
+  }
 }
 
 function findConfig(paths) {
@@ -474,14 +505,24 @@ export function install({ home, env = process.env, dryRun = false, force = false
   try {
     built = buildOpenCrew(staging);
   } catch (error) {
-    fs.rmSync(staging, { recursive: true, force: true });
+    try { removeTree(staging); } catch { /* keep the build error */ }
     throw error;
   }
   report.version = built.manifest.version;
-  const backupDir = makeBackupDir(paths);
+  let backupDir;
+  try {
+    backupDir = makeBackupDir(paths);
+  } catch (error) {
+    try { removeTree(staging); } catch { /* keep the original error */ }
+    throw error;
+  }
   report.backupDir = backupDir;
   const record = { at: new Date().toISOString(), version: built.manifest.version, moved: [], mailboxCopy: null, config: null };
   const saveRecord = () => fs.writeFileSync(path.join(backupDir, 'install-record.json'), `${JSON.stringify(record, null, 2)}\n`);
+  // Each change pushes the step that takes it back. If the install stops part
+  // way, they run newest first, so the previous install is left as it was
+  // instead of a config that points at a plugin folder that is not there.
+  const undo = [];
   try {
     if (mailbox.state === 'existing') {
       const copyDir = path.join(backupDir, 'mailbox');
@@ -493,13 +534,18 @@ export function install({ home, env = process.env, dryRun = false, force = false
       ...skillEntries(paths), [paths.legacySkillDir, `skills/${LEGACY_SKILL_NAME}`]]) {
       if (!exists(dir)) continue;
       const to = moveInto(dir, backupDir, label);
+      undo.push(() => rename(to, dir));
       record.moved.push({ from: dir, to });
       saveRecord();
     }
-    fs.renameSync(staging, paths.pluginDir);
+    rename(staging, paths.pluginDir);
+    undo.push(() => removeTree(paths.pluginDir));
     // Copy each whole skill folder: SKILL.md links reference files beside it.
     fs.mkdirSync(path.dirname(paths.skillDir), { recursive: true });
-    SKILLS.forEach((name, i) => fs.cpSync(path.join(paths.pluginDir, 'skills', name), paths.skillDirs[i], { recursive: true }));
+    SKILLS.forEach((name, i) => {
+      undo.push(() => removeTree(paths.skillDirs[i]));
+      fs.cpSync(path.join(paths.pluginDir, 'skills', name), paths.skillDirs[i], { recursive: true });
+    });
     for (const agent of report.agents) {
       if (agent.action === 'current' || agent.action === 'kept') continue;
       if (agent.action === 'hide') {
@@ -509,14 +555,20 @@ export function install({ home, env = process.env, dryRun = false, force = false
         fs.copyFileSync(agent.target, path.join(backupDir, 'agents', agent.name));
         record.moved.push({ from: agent.target, to: path.join(backupDir, 'agents', agent.name) });
         saveRecord();
-        if (hidden !== null) writeAtomic(agent.target, hidden);
+        if (hidden !== null) {
+          writeAtomic(agent.target, hidden);
+          undo.push(() => writeAtomic(agent.target, text));
+        }
         continue;
       }
       if (agent.action === 'update') {
-        record.moved.push({ from: agent.target, to: moveInto(agent.target, backupDir, `agents/${agent.name}`) });
+        const to = moveInto(agent.target, backupDir, `agents/${agent.name}`);
+        undo.push(() => rename(to, agent.target));
+        record.moved.push({ from: agent.target, to });
         saveRecord();
       }
       fs.mkdirSync(paths.agentsDir, { recursive: true });
+      undo.push(() => fs.rmSync(agent.target, { force: true }));
       fs.copyFileSync(path.join(paths.pluginDir, 'agents', agent.name), agent.target);
     }
     if (configText !== null) {
@@ -525,12 +577,24 @@ export function install({ home, env = process.env, dryRun = false, force = false
     } else {
       record.config = { file: configFile, backup: null };
     }
-    if (config.text !== configText) writeAtomic(configFile, config.text);
+    if (config.text !== configText) {
+      writeAtomic(configFile, config.text);
+      undo.push(() => configText === null ? fs.rmSync(configFile, { force: true }) : writeAtomic(configFile, configText));
+    }
     saveRecord();
   } catch (error) {
-    fs.rmSync(staging, { recursive: true, force: true });
-    saveRecord();
-    throw new InstallError(`Install stopped part way: ${error.message}. Everything that was replaced is in ${backupDir} (see install-record.json).`);
+    try { removeTree(staging); } catch { /* keep the original error */ }
+    const stuck = [];
+    for (const step of undo.reverse()) {
+      try { step(); } catch (undoError) { stuck.push(undoError.message); }
+    }
+    record.failed = { error: error.message, rolledBack: stuck.length === 0, undoErrors: stuck };
+    try { saveRecord(); } catch { /* the message below still says where things are */ }
+    const busy = BUSY_CODES.has(error?.code)
+      ? ' A file was in use: close OpenCode and any window or editor open on that folder, then run install again.' : '';
+    throw new InstallError(stuck.length
+      ? `Install stopped part way: ${error.message}.${busy} Some changes could not be taken back (${stuck.join('; ')}). Everything that was replaced is in ${backupDir} (see install-record.json).`
+      : `Install stopped part way: ${error.message}.${busy} Your previous setup was put back as it was; copies are in ${backupDir}.`);
   }
   report.moved = record.moved;
   log(report);

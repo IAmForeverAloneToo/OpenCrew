@@ -8,7 +8,7 @@ import { TMP_ROOT } from '../helpers.js';
 test('development bootstrap refuses the default mailbox and staged path aliases before opening data', async t => {
   const base = TMP_ROOT;
   const root = mkdtempSync(join(base, 'crew-stage-safe-'));
-  t.after(() => rmSync(root, { recursive: true }));
+  t.after(() => rmSync(root, { recursive: true, maxRetries: 10 }));
   const override = process.env.OPENCREW_DATA_DIR;
   let setup, runStageMailboxAllowed;
   try {
@@ -33,7 +33,7 @@ test('initializing the packaged server adds tracking without changing retained l
   const db = new DatabaseSync(join(root, 'mailbox.db'));
   const oldEnv = process.env.OPENCREW_DATA_DIR;
   let dispose;
-  t.after(async () => { await dispose?.(); db.close(); rmSync(root, { recursive: true }); });
+  t.after(async () => { await dispose?.(); db.close(); rmSync(root, { recursive: true, maxRetries: 10 }); });
   db.exec(`
     CREATE TABLE mail(id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, from_session TEXT NOT NULL,
       from_agent TEXT, from_title TEXT, from_dir TEXT, to_session TEXT NOT NULL, to_title TEXT,
@@ -86,7 +86,7 @@ test('a newer mailbox schema refuses to register tools without rewriting data or
   const db = new DatabaseSync(join(root, 'mailbox.db'));
   const oldEnv = process.env.OPENCREW_DATA_DIR;
   let dispose;
-  t.after(async () => { await dispose?.(); db.close(); rmSync(root, { recursive: true }); });
+  t.after(async () => { await dispose?.(); db.close(); rmSync(root, { recursive: true, maxRetries: 10 }); });
   db.exec("PRAGMA user_version=3; CREATE TABLE sentinel(text TEXT); INSERT INTO sentinel VALUES ('retain');");
   process.env.OPENCREW_DATA_DIR = root;
   let setup;

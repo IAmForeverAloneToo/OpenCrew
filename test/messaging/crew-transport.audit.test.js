@@ -17,7 +17,7 @@ async function fixture(t) {
   const admitted = [];
   const info = id => ({ id, title: id, location: { directory }, projectID: 'test', time: id === archived ? { archived: 1 } : {} });
   let dispose, db;
-  t.after(async () => { db?.close(); await dispose?.(); rmSync(directory, { recursive: true }); });
+  t.after(async () => { db?.close(); await dispose?.(); rmSync(directory, { recursive: true, maxRetries: 10 }); });
   let setup;
   try {
     process.env.OPENCREW_DATA_DIR = directory;

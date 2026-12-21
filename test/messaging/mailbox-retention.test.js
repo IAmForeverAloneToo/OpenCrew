@@ -27,7 +27,7 @@ function makeDb(t) {
   `);
   t.after(() => {
     try { db.close(); } catch {}
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   });
   return db;
 }
@@ -87,7 +87,7 @@ test('pruning tolerates a mailbox without the optional tables', t => {
   mkdirSync(TMP_ROOT, { recursive: true });
   const root = mkdtempSync(join(TMP_ROOT, 'sl-retention-min-'));
   const db = new DatabaseSync(join(root, 'mailbox.db'));
-  t.after(() => { try { db.close(); } catch {} rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { try { db.close(); } catch {} rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
   db.exec(`CREATE TABLE mail (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, to_session TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL)`);
   mail(db, 'old', 40);
   assert.deepEqual(pruneMailbox(db, { now: NOW, retentionMs: 30 * DAY }), { mail: 1, conversations: 0, turns: 0, askReplies: 0 });

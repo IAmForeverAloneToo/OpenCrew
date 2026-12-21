@@ -44,7 +44,7 @@ function tempMailbox(t) {
   `);
   t.after(() => {
     try { db.close(); } catch { /* already closed */ }
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
   });
   return db;
 }

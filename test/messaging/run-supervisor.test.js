@@ -42,7 +42,7 @@ async function fixture(t) {
     return db;
   };
   const close = d => { if (open.delete(d)) d.close(); };
-  t.after(() => { for (const db of open) close(db); rmSync(dir, { recursive: true }); });
+  t.after(() => { for (const db of open) close(db); rmSync(dir, { recursive: true, maxRetries: 10 }); });
   const db = create();
   db.exec(`CREATE TABLE mail(id TEXT PRIMARY KEY,status TEXT,last_error TEXT,delivered_at INTEGER);
     CREATE TABLE workers(session_id TEXT PRIMARY KEY,name TEXT,manager TEXT,status TEXT,hired_at INTEGER,fired_at INTEGER);`);
@@ -298,7 +298,7 @@ test('a verified production grant can advance its first claim on an empty superv
 
 test('catalog inspection refuses case aliases, changed constraints and explicit indexes', t => {
   const dir = mkdtempSync(join(base(), 'crew-supervisor-catalog-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
   const alternatives = [
     ddl => ddl.replaceAll('crew_supervision_claims', 'CREW_SUPERVISION_CLAIMS').replaceAll('crew_supervision_notices', 'CREW_SUPERVISION_NOTICES'),
     ddl => ddl.replace(" CHECK(status IN ('claimed','returned','uncertain'))", ''),

@@ -40,7 +40,7 @@ test('OpenCrew environment variables fall back to their pre-rename names', () =>
 
 test('the default mailbox folder keeps an upgraded install in place and prefers opencrew', t => {
   const home = mkdtempSync(join(tmpdir(), 'opencrew-rename-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
   const parent = join(home, '.local', 'share', 'opencode');
   mkdirSync(parent, { recursive: true });
   assert.equal(defaultDataDirName(parent), DATA_DIR_NAME);
@@ -53,7 +53,7 @@ test('the default mailbox folder keeps an upgraded install in place and prefers 
 
 test('the folder holding mailbox.db wins, and two mailboxes are refused', t => {
   const home = mkdtempSync(join(tmpdir(), 'opencrew-rename-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
   const parent = join(home, '.local', 'share', 'opencode');
   mkdirSync(join(parent, LEGACY_DATA_DIR_NAME), { recursive: true });
   writeFileSync(join(parent, LEGACY_DATA_DIR_NAME, 'mailbox.db'), '');
@@ -62,7 +62,7 @@ test('the folder holding mailbox.db wins, and two mailboxes are refused', t => {
   assert.equal(defaultDataDirName(parent), LEGACY_DATA_DIR_NAME);
   writeFileSync(join(parent, DATA_DIR_NAME, 'mailbox.db'), '');
   assert.throws(() => defaultDataDirName(parent), /mailbox in both .* Nothing was opened, moved or deleted/);
-  rmSync(join(parent, LEGACY_DATA_DIR_NAME), { recursive: true });
+  rmSync(join(parent, LEGACY_DATA_DIR_NAME), { recursive: true, maxRetries: 10 });
   assert.equal(defaultDataDirName(parent), DATA_DIR_NAME);
 });
 

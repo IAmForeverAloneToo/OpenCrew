@@ -64,7 +64,7 @@ async function fixture(t) {
   const attached = new Set();
   t.after(async () => {
     try { await Promise.all([...attached].map(host => host.dispose())); }
-    finally { db.close(); rmSync(directory, { recursive: true, force: true }); }
+    finally { db.close(); rmSync(directory, { recursive: true, force: true, maxRetries: 10 }); }
   });
   db.exec(`CREATE TABLE mail(id TEXT PRIMARY KEY,status TEXT,last_error TEXT,delivered_at INTEGER);
     CREATE TABLE workers(session_id TEXT PRIMARY KEY,name TEXT,manager TEXT,status TEXT,hired_at INTEGER,fired_at INTEGER);`);

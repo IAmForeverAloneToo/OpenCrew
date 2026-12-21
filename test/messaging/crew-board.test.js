@@ -66,7 +66,7 @@ function makeBoard(t, { sessions = [], readRuns } = {}) {
   t.after(() => {
     try { db.close(); } catch { /* already closed */ }
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      try { rmSync(root, { recursive: true, force: true }); break; }
+      try { rmSync(root, { recursive: true, force: true, maxRetries: 10 }); break; }
       catch { /* Windows may still hold the WAL handles */ }
     }
   });

@@ -189,7 +189,7 @@ function mailbox(t, label, { initialize = true } = {}) {
   t.after(async () => {
     try { db.close(); } catch {}
     for (let attempt = 0; attempt < 5; attempt++) {
-      try { rmSync(root, { recursive: true, force: true }); break; }
+      try { rmSync(root, { recursive: true, force: true, maxRetries: 10 }); break; }
       catch (error) { if (attempt === 4) throw error; await new Promise(r => setTimeout(r, 50)); }
     }
   });
@@ -255,7 +255,7 @@ test('missing and malformed policy fail closed and are never repaired into activ
   assert.throws(() => makeRunMode(db, { initialize: true }), /missing or invalid/i);
   assert.equal(Number(db.prepare(`SELECT COUNT(*) n FROM ${RUN_MODE_TABLE}`).get().n), 1, 'malformed state is not replaced');
   db.close();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
 test('initialize and set never roll back a caller-owned transaction when their nested BEGIN fails', t => {
@@ -273,7 +273,7 @@ test('initialize and set never roll back a caller-owned transaction when their n
     db.exec('COMMIT');
     assert.equal(db.prepare('SELECT value FROM caller_sentinel').get().value, 'initialize-sentinel');
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   }
   {
     const root = tempRoot('nested-set');
@@ -292,7 +292,7 @@ test('initialize and set never roll back a caller-owned transaction when their n
     assert.equal(db.prepare('SELECT value FROM caller_sentinel').get().value, 'set-sentinel');
     assert.equal(mode.set('active').mode, 'active');
     db.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   }
 });
 
@@ -428,7 +428,7 @@ test('operator CLI controls only a schema-2 temp mailbox and refuses unsafe or i
     return root;
   };
   t.after(() => {
-    for (const root of roots) rmSync(root, { recursive: true, force: true });
+    for (const root of roots) rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   });
   const validRoot = newRoot('cli-valid');
   stageMailbox(validRoot);

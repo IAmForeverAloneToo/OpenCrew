@@ -41,7 +41,7 @@ async function harness(t, label) {
     },
     tool: { transform(edit) { edit({ add: def => tools.set(def.name, def) }); } },
   });
-  t.after(async () => { await dispose(); rmSync(directory, { recursive: true, force: true }); });
+  t.after(async () => { await dispose(); rmSync(directory, { recursive: true, force: true, maxRetries: 10 }); });
   let seq = 0;
   const run = (name, input, sessionID = 'ses_manager') => tools.get(name).execute(input, {
     agent: 'general', sessionID, id: `call_${++seq}`, messageID: `msg_${seq}`,

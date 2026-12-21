@@ -10,7 +10,7 @@ import { TMP_ROOT } from '../helpers.js';
 test('the work board does not launder referenced attempt or outbox metadata across ledger identities', async t => {
   const root = mkdtempSync(join(TMP_ROOT, 'crew-board-proof-'));
   const db = new DatabaseSync(join(root, 'board.db'));
-  t.after(() => { db.close(); rmSync(root, { recursive: true }); });
+  t.after(() => { db.close(); rmSync(root, { recursive: true, maxRetries: 10 }); });
   const self = 'ses_boardManager';
   const other = 'ses_otherManager';
   const ownWorker = 'ses_ownedWorker';

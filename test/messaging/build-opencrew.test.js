@@ -11,7 +11,7 @@ function fixture(t) {
   const temp = join(process.env.LOCALAPPDATA || tmpdir(), ...(process.env.LOCALAPPDATA ? ['Temp', 'opencode'] : ['opencode']));
   mkdirSync(temp, { recursive: true });
   const dir = mkdtempSync(join(temp, 'opencrew-build-'));
-  t.after(() => rmSync(dir, { recursive: true }));
+  t.after(() => rmSync(dir, { recursive: true, maxRetries: 10 }));
   return dir;
 }
 

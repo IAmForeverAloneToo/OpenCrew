@@ -5,23 +5,38 @@
 // and driven through a full hire -> assign -> report loop.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { TMP_ROOT } from '../helpers.js';
+import { TMP_ROOT, removeDir } from '../helpers.js';
 import { ASSIGNMENT, createHost, diligentWorker, recordingManager } from './e2e-host.js';
-import { editConfig, install, installPaths, mailboxPlan, parseJsonc, plainValue, runs, status, uninstall } from '../../scripts/install.mjs';
+import fs from 'node:fs';
+import { busyRetry, editConfig, install, installPaths, mailboxPlan, parseJsonc, plainValue, runs, status, uninstall } from '../../scripts/install.mjs';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const MANAGER = 'ses_manager';
 const ENV = {}; // no XDG_CONFIG_HOME, no OPENCREW_DATA_DIR
 
+// Hosts started on a fake home, closed before the home is removed. The test
+// runner runs after-hooks in the order they were added, so the home's hook
+// (added first) would otherwise delete a mailbox the plugin still has open,
+// which Windows refuses with EPERM.
+const homeHosts = new Map();
+
 function fakeHome(t, label = 'install') {
   mkdirSync(TMP_ROOT, { recursive: true });
   const home = mkdtempSync(join(TMP_ROOT, `${label}-`));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  homeHosts.set(home, []);
+  t.after(async () => {
+    for (const host of homeHosts.get(home).reverse()) {
+      await host.stopAll();
+      host.closeDb();
+    }
+    homeHosts.delete(home);
+    removeDir(home);
+  });
   return home;
 }
 
@@ -38,6 +53,7 @@ async function startInstalled(t, home, label) {
   });
   host.addSession(MANAGER, { title: 'Manager', brain: recordingManager() });
   host.brainFor = () => diligentWorker();
+  homeHosts.get(home)?.push(host);
   await host.start();
   return host;
 }
@@ -292,6 +308,74 @@ test('install refuses while OpenCode is running and when two mailboxes exist, ch
   assert.throws(() => run(home, { running: ['opencode'], force: true }), /mailbox in both/);
 });
 
+// Windows: a file the virus scanner or an Explorer window holds open makes a
+// rename fail with EPERM for a moment.
+function busyError(target) {
+  return Object.assign(new Error(`EPERM: operation not permitted, rename '${target}'`), { code: 'EPERM' });
+}
+
+test('a folder that is busy for a moment does not stop the install', t => {
+  const home = fakeHome(t, 'install-busy');
+  const paths = installPaths({ home, env: ENV });
+  const renameSync = fs.renameSync;
+  let refused = 0;
+  fs.renameSync = (from, to) => {
+    if (String(from).includes('.opencrew-install-') && refused < 2) { refused++; throw busyError(from); }
+    return renameSync(from, to);
+  };
+  t.after(() => { fs.renameSync = renameSync; });
+  const report = run(home);
+  fs.renameSync = renameSync;
+  assert.equal(refused, 2);
+  assert(existsSync(join(paths.pluginDir, 'opencrew-manifest.json')));
+  assert.equal(report.version, JSON.parse(read(join(REPO, 'package.json'))).version);
+});
+
+test('an install that stops part way puts the previous install back and leaves no stray files', t => {
+  const home = fakeHome(t, 'install-rollback');
+  const paths = installPaths({ home, env: ENV });
+  mkdirSync(paths.configRoot, { recursive: true });
+  writeFileSync(join(paths.configRoot, 'opencode.json'), '{ "plugins": ["keep-me"] }\n');
+  run(home);
+  // The person's setup before the failed upgrade.
+  const config = join(paths.configRoot, 'opencode.json');
+  const before = {
+    config: read(config),
+    manifest: read(join(paths.pluginDir, 'opencrew-manifest.json')),
+    skill: read(join(paths.skillDir, 'SKILL.md')),
+  };
+  writeFileSync(join(paths.pluginDir, 'marker.txt'), 'the old install\n');
+  // The second skill folder cannot be written: it stays busy for good.
+  const cpSync = fs.cpSync;
+  const attempts = busyRetry.attempts;
+  busyRetry.attempts = 2;
+  fs.cpSync = (from, to, options) => {
+    if (String(to).endsWith('opencrew-messaging')) throw busyError(to);
+    return cpSync(from, to, options);
+  };
+  t.after(() => { fs.cpSync = cpSync; busyRetry.attempts = attempts; });
+  assert.throws(() => run(home, { force: true }), error => {
+    assert.match(error.message, /Install stopped part way: EPERM/);
+    assert.match(error.message, /A file was in use/);
+    assert.match(error.message, /previous setup was put back/);
+    return true;
+  });
+  fs.cpSync = cpSync;
+  busyRetry.attempts = attempts;
+  assert.equal(read(join(paths.pluginDir, 'marker.txt')), 'the old install\n', 'the old plugin folder is back');
+  assert.equal(read(join(paths.pluginDir, 'opencrew-manifest.json')), before.manifest);
+  assert.equal(read(join(paths.skillDir, 'SKILL.md')), before.skill);
+  assert(existsSync(join(paths.configRoot, 'skills', 'opencrew-messaging', 'SKILL.md')), 'the old messaging skill is back');
+  assert.equal(read(config), before.config);
+  assert.deepEqual(readdirSync(paths.configRoot).filter(n => n.startsWith('.opencrew-install-') || n.endsWith('.tmp')), []);
+  const records = readdirSync(paths.backupsRoot).map(dir => join(paths.backupsRoot, dir, 'install-record.json')).filter(existsSync)
+    .map(file => JSON.parse(read(file)));
+  assert.equal(records.filter(r => r.failed?.rolledBack === true).length, 1);
+  // The same install works once the folder is free again.
+  run(home, { force: true });
+  assert(!existsSync(join(paths.pluginDir, 'marker.txt')));
+});
+
 test('an installed package whose files were changed refuses to start and opens no mailbox', async t => {
   const home = fakeHome(t, 'install-tamper');
   const paths = installPaths({ home, env: ENV });
@@ -376,7 +460,7 @@ test('role agents: an edited copy from before they were hidden gets only its mod
   writeFileSync(explorer, edited);
   // The same edit saved with Windows line endings.
   const reviewer = join(paths.agentsDir, 'opencrew-reviewer.md');
-  writeFileSync(reviewer, shipped('opencrew-reviewer.md').replace('mode: subagent', 'mode: all\nmodel: acme/big').replace(/\n/g, '\r\n'));
+  writeFileSync(reviewer, shipped('opencrew-reviewer.md').replace(/\r\n/g, '\n').replace('mode: subagent', 'mode: all\nmodel: acme/big').replace(/\n/g, '\r\n'));
   // A same-name file OpenCrew did not write keeps its mode.
   const fixer = join(paths.agentsDir, 'opencrew-fixer.md');
   writeFileSync(fixer, '---\ndescription: my own fixer\nmode: all\n---\nMine.\n');

@@ -8,7 +8,7 @@ import { TMP_ROOT } from '../helpers.js';
 
 function harness(t, overrides = {}) {
   const root = mkdtempSync(join(TMP_ROOT, 'standalone-hire-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
   const a = join(root, 'a'), b = join(root, 'b'), output = join(a, 'output');
   mkdirSync(output, { recursive: true }); mkdirSync(b);
   const make = (id, directory) => ({ id, projectID: directory === a ? 'a' : 'b', location: { directory } });

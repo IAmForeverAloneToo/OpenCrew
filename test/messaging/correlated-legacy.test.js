@@ -25,7 +25,7 @@ async function fixture(t) {
   };
   const dispose = await setup({ session, location: { directory: root }, tool: { transform(edit) { edit({ add(def) { tools.set(def.name, def); } }); } } });
   const db = new DatabaseSync(join(root, 'mailbox.db'));
-  t.after(async () => { db.close(); await dispose(); rmSync(root, { recursive: true }); });
+  t.after(async () => { db.close(); await dispose(); rmSync(root, { recursive: true, maxRetries: 10 }); });
   const call = (name, input, sessionID) => tools.get(`opencrew_${name}`).execute(input, { sessionID, agent: 'general', id: 'call_fixture', messageID: 'msg_fixture' });
   return { events, call, db, listen: fn => { onDelivery = fn; }, reads: () => transcriptReads };
 }

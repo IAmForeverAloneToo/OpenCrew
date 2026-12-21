@@ -75,7 +75,7 @@ test('a terminal tool alone is not a passing receipt when its correlated turn ne
 test('an interrupted verifier leaves its progress and ownership, not a final receipt', async t => {
   const base = TMP_ROOT;
   const scratch = mkdtempSync(join(base, 'crew-native-journal-'));
-  t.after(() => rmSync(scratch, { recursive: true }));
+  t.after(() => rmSync(scratch, { recursive: true, maxRetries: 10 }));
   const isolatedLocal = join(scratch, 'Local');
   const gate = join(isolatedLocal, 'Temp', 'opencode', 'sl-manager-0000000000');
   mkdirSync(gate, { recursive: true });
