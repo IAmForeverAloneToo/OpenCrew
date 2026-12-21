@@ -433,6 +433,37 @@ test('a busy worker or one waiting on its own requests is never reminded', async
   assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind IN ('nudge','stall')`).n, 0);
 });
 
+test('a worker whose long wait just ended is not reminded while the news is on its way', async t => {
+  const { host } = await setup(t, { label: 'e2e-wait-ended', stallAfterMs: 400 });
+  host.addSession('ses_peer', { title: 'Peer' });
+  const waiter = await hire(host, 'waiter');
+  await host.settle();
+  let attemptId;
+  host.session(waiter).brain = async (ctx, messages) => {
+    for (const message of messages) {
+      if (message.kind === 'task') {
+        attemptId = ATTEMPT.exec(message.text)[1];
+        await ctx.call('opencrew_report', { attempt_id: attemptId, state: 'picked_up' });
+        await ctx.call('opencrew_dispatch', { to: ['ses_peer'], text: 'What is the answer?' });
+      } else if (/Dispatch \S+ is settled/.test(message.text)) {
+        await ctx.call('opencrew_report', { attempt_id: attemptId, state: 'submitted', text: 'answer was 42' });
+      }
+    }
+  };
+  await assign(host, 'waiter', 'Ask the peer.');
+  await host.until(() => host.inbox('ses_peer').length === 1, { what: 'the request' });
+  // The worker waits idle for longer than a stall window: that is expected.
+  await new Promise(resolve => setTimeout(resolve, 700));
+  // The settle notice is refused a few times, so it sits in the mailbox while
+  // the stall watch runs with the worker idle and no longer waiting.
+  host.fault(input => input.sessionID === waiter && /is settled/.test(input.text), 'refuse', 4);
+  const request = host.inbox('ses_peer')[0];
+  const request_id = /request (\S+)/i.exec(request.text)?.[1] ?? /"request_id": "([^"]+)"/.exec(request.text)[1];
+  await host.call('opencrew_answer', { request_id, text: '42' }, { sessionID: 'ses_peer' });
+  await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { what: 'the result', timeout: 10_000 });
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind IN ('nudge','stall')`).n, 0);
+});
+
 test('a blocked worker wakes the manager once, and a retry with clarification completes', async t => {
   const { host } = await setup(t, { label: 'e2e-blocked' });
   const worker = await hire(host, 'asker');

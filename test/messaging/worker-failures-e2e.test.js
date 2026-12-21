@@ -82,6 +82,21 @@ test('a tracked task whose worker model fails stalls at once with the error, wit
   await host.until(() => host.row(`SELECT status FROM assignments WHERE id=?`, assignmentId)?.status === 'submitted', { what: 'the retried work' });
 });
 
+test('after the host event stream fails, the plugin subscribes again and still hears of a failed worker', async t => {
+  const host = await setup(t, { label: 'e2e-fail-resubscribe', stallAfterMs: 60_000 });
+  host.brainFor = () => failing(OUT_OF_CREDITS);
+  await host.start();
+  const subscribed = host.subscriptions;
+  assert(subscribed >= 1, 'the plugin follows host events');
+  host.breakEventStreams();
+  await host.until(() => host.subscriptions >= 2 * subscribed, { what: 'new subscriptions', timeout: 5000 });
+  await hire(host, 'reader');
+  const { assignmentId } = await assign(host, 'reader', 'Read the gateway log.');
+  await host.until(() => managerMail(host, /STALLED ASSIGNMENT/).length === 1, { what: 'the model-error stall notice' });
+  assert.match(managerMail(host, /STALLED ASSIGNMENT/)[0].text, new RegExp(`STALLED ASSIGNMENT ${assignmentId}`));
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind='nudge'`).n, 0);
+});
+
 test('a failed hire mission tells the manager once; a later failure after a good turn tells it again', async t => {
   const host = await setup(t, { label: 'e2e-fail-mission' });
   host.turnEvents = true;

@@ -2097,70 +2097,79 @@ async function setup(context, attachSupervision) {
   // A worker that starts or finishes a turn changes the panel without any
   // mailbox write. Listen for exactly those host events, and only for
   // sessions in the crew ledger.
+  // A host event stream can end or fail (the host restarted its event bus, a
+  // dropped connection). Without a new subscription the live panel, worker
+  // failure notices and the accept at turn end would stop for good, so each
+  // watch subscribes again after a pause that grows to a minute, until
+  // dispose. One bad event is logged and skipped.
+  function followEvents(name, types, signal, onEvent) {
+    if (typeof context.event?.subscribe !== "function") return;
+    const pauseFor = (ms) => new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+      const timer = setTimeout(done, ms);
+      timer.unref?.();
+      signal.addEventListener("abort", done, { once: true });
+    });
+    void (async () => {
+      let pause = 1_000;
+      while (!signal.aborted) {
+        const startedAt = nowMs();
+        try {
+          const stream = context.event.subscribe({ types, signal });
+          for await (const event of stream) {
+            if (signal.aborted) break;
+            if (!types.includes(event?.type)) continue;
+            try {
+              await onEvent(event);
+            } catch (e) {
+              if (!signal.aborted) log(`[${instanceTag}] ${name} watch: an event failed: ${e?.message ?? e}`);
+            }
+          }
+          if (signal.aborted) return;
+          log(`[${instanceTag}] ${name} watch ended; subscribing again`);
+        } catch (e) {
+          if (signal.aborted) return;
+          log(`[${instanceTag}] ${name} watch stopped: ${e?.message ?? e}; subscribing again`);
+        }
+        if (nowMs() - startedAt > 60_000) pause = 1_000;
+        await pauseFor(pause);
+        pause = Math.min(pause * 2, 60_000);
+      }
+    })();
+  }
+
   const panelEvents = new AbortController();
   const PANEL_SESSION_EVENTS = ["session.execution.started", "session.execution.succeeded", "session.execution.failed",
     "session.execution.interrupted", "session.idle", "session.archived", "session.deleted"];
   function watchSessionsForPanel() {
-    if (typeof context.event?.subscribe !== "function") return;
-    void (async () => {
-      try {
-        const stream = context.event.subscribe({ types: PANEL_SESSION_EVENTS, signal: panelEvents.signal });
-        for await (const event of stream) {
-          if (panelEvents.signal.aborted) break;
-          if (!PANEL_SESSION_EVENTS.includes(event?.type)) continue;
-          const id = event?.data?.sessionID ?? event?.properties?.sessionID;
-          if (typeof id !== "string" || !id) continue;
-          if (db.prepare("SELECT 1 FROM workers WHERE session_id=? OR manager=? LIMIT 1").get(id, id)) panelNotify?.("session");
-        }
-      } catch (e) {
-        if (!panelEvents.signal.aborted) log(`[${instanceTag}] panel session watch stopped: ${e?.message ?? e}`);
-      }
-    })();
+    followEvents("panel session", PANEL_SESSION_EVENTS, panelEvents.signal, (event) => {
+      const id = event?.data?.sessionID ?? event?.properties?.sessionID;
+      if (typeof id !== "string" || !id) return;
+      if (db.prepare("SELECT 1 FROM workers WHERE session_id=? OR manager=? LIMIT 1").get(id, id)) panelNotify?.("session");
+    });
   }
 
   // A worker turn that failed (model error) or finished, from the host's
   // event stream. Hosts without one still get the stall watch's check.
   const failureEvents = new AbortController();
   function watchWorkerFailures() {
-    if (!workerFailures || typeof context.event?.subscribe !== "function") return;
-    void (async () => {
-      try {
-        const types = ["session.execution.failed", "session.execution.succeeded"];
-        const stream = context.event.subscribe({ types, signal: failureEvents.signal });
-        for await (const event of stream) {
-          if (failureEvents.signal.aborted) break;
-          const id = event?.data?.sessionID ?? event?.properties?.sessionID;
-          if (typeof id !== "string" || !id) continue;
-          if (event.type === "session.execution.succeeded") workerFailures.succeeded(id);
-          else if (event.type === "session.execution.failed") await workerFailures.failed(id, event?.data?.error ?? event?.properties?.error);
-        }
-      } catch (e) {
-        if (!failureEvents.signal.aborted) log(`[${instanceTag}] worker failure watch stopped: ${e?.message ?? e}`);
-      }
-    })();
+    if (!workerFailures) return;
+    followEvents("worker failure", ["session.execution.failed", "session.execution.succeeded"], failureEvents.signal, async (event) => {
+      const id = event?.data?.sessionID ?? event?.properties?.sessionID;
+      if (typeof id !== "string" || !id) return;
+      if (event.type === "session.execution.succeeded") workerFailures.succeeded(id);
+      else await workerFailures.failed(id, event?.data?.error ?? event?.properties?.error);
+    });
   }
   watchWorkerFailures();
 
   // Turn ends of managers, for the accept at turn end.
   const turnEvents = new AbortController();
   function watchTurnEnds() {
-    if (!turnEnd || typeof context.event?.subscribe !== "function") return;
-    void (async () => {
-      try {
-        const stream = context.event.subscribe({ types: [...TURN_EVENTS], signal: turnEvents.signal });
-        for await (const event of stream) {
-          if (turnEvents.signal.aborted) break;
-          if (!TURN_EVENTS.includes(event?.type)) continue;
-          try {
-            if (turnEnd.onEvent(event).length) panelNotify?.("mailbox");
-          } catch (e) {
-            log(`[${instanceTag}] accept at turn end failed: ${e?.message ?? e}`);
-          }
-        }
-      } catch (e) {
-        if (!turnEvents.signal.aborted) log(`[${instanceTag}] turn end watch stopped: ${e?.message ?? e}`);
-      }
-    })();
+    if (!turnEnd) return;
+    followEvents("turn end", [...TURN_EVENTS], turnEvents.signal, (event) => {
+      if (turnEnd.onEvent(event).length) panelNotify?.("mailbox");
+    });
   }
   watchTurnEnds();
 

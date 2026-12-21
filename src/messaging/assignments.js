@@ -2010,6 +2010,26 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     ).get(attemptId)?.n ?? 0);
   }
 
+  // When the worker's own wait last ended: the last answer to a request it
+  // dispatched, or the last change to tracked work it manages. Its idle time
+  // counts from then, not from the turn in which it started waiting, or a
+  // long wait would read as a stall the moment the answer arrives.
+  function waitEndedAt(workerSession) {
+    const hasRequests = db.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_items'`).get();
+    const answered = hasRequests
+      ? Number(db.prepare(`SELECT MAX(answered_at) n FROM request_items WHERE from_session=?`).get(workerSession)?.n ?? 0) : 0;
+    const managed = Number(db.prepare(`SELECT MAX(updated_at) n FROM assignments WHERE manager_session=?`).get(workerSession)?.n ?? 0);
+    return Math.max(answered, managed);
+  }
+
+  // Mail on its way to the worker (not yet in its inbox) wakes it anyway,
+  // for example the notice that its dispatch settled.
+  function wakeOnTheWay(workerSession) {
+    return Boolean(db.prepare(
+      `SELECT 1 FROM mail WHERE to_session=? AND status IN ('pending','delivering') LIMIT 1`
+    ).get(workerSession));
+  }
+
   // Writes one watch message for the exact current attempt, or nothing if the
   // attempt moved on or the same step was already taken (by this or another
   // instance). Returns the created outbox or null.
@@ -2089,7 +2109,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       if (task?.status !== 'admitted' || state !== 'idle') continue;
       const idleAt = info.time?.idle;
       if (typeof idleAt !== 'number' || !Number.isFinite(idleAt)) continue;
-      if (workerIsWaiting(attempt.worker_session, now, stallAfterMs)) continue;
+      if (workerIsWaiting(attempt.worker_session, now, stallAfterMs) || wakeOnTheWay(attempt.worker_session)) continue;
       if (nudge && nudge.status !== 'admitted') continue;
       // Its last turn failed (the model call errored) after the task or the
       // reminder arrived: a reminder would fail the same way.
@@ -2097,7 +2117,7 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
         await send(row, 'stall', { reason: 'model-error', text: 'its last turn ended with an error.' });
         continue;
       }
-      const last = Math.max(task.admitted_at ?? 0, idleAt, lastProgressAt(attempt.id), nudge?.admitted_at ?? 0);
+      const last = Math.max(task.admitted_at ?? 0, idleAt, lastProgressAt(attempt.id), nudge?.admitted_at ?? 0, waitEndedAt(attempt.worker_session));
       if (now - last < stallAfterMs) continue;
       if (!nudge) await send(row, 'nudge');
       else await send(row, 'stall', { reason: 'no-report' });
