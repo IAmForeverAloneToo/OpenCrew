@@ -224,6 +224,19 @@ The first version to be published to npm.
 
 ### Fixed
 
+- On Windows, `opencrew install` no longer fails when the virus scanner or
+  an Explorer window holds a fresh file for a moment: moves are retried for
+  about 10 seconds. An install that still stops part way now puts the
+  previous plugin, skills, role agents and config back, instead of leaving a
+  config that points at a missing plugin folder.
+- A worker that waited on its own dispatch or sub-crew for longer than the
+  stall window is no longer reminded the moment the answer arrives, before
+  the notice that wakes it reaches its inbox.
+- The live panel, worker failure notices and the accept at turn end keep
+  working after the host's event stream drops: OpenCrew subscribes again.
+- The test suite passes on Windows: the install tests no longer delete a
+  mailbox the plugin still has open (EPERM). The tests now run on Windows and
+  Linux for each pull request.
 - A worker hired as `opencrew-explorer`, `opencrew-reviewer` or any other
   agent that denies `*` and then allows a few tools now keeps those tools.
   The hire copied the agent's `*` deny into the worker session without the
