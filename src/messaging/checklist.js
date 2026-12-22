@@ -175,7 +175,7 @@ export function createChecklists({ db, session, getSessionInfo, sessionState, op
   const background = new Map();    // session -> { at, kinds } reported by the host when it went idle
   const checkers = new Set();      // check sessions of this process: they get no OpenCrew tools
   const finishing = new Set();     // sessions inside a finish call
-  const working = new Map();       // session -> when this process last wrote that its turn is alive
+  const working = new Map();       // session at work in this process -> when that was last looked at
   const bootAt = now();
 
   const activeOf = db.prepare(`SELECT * FROM checklists WHERE session_id=? AND status IN ('active','paused') ORDER BY created_at DESC LIMIT 1`);
@@ -594,16 +594,19 @@ ${format}`;
 
   // When OpenCode is closed or crashes during a turn, the session keeps its
   // busy time and never gets an idle time, so it looks as if it still works.
-  // Every process therefore writes down which sessions work in it. A busy
-  // session that started before this process and that no process vouches for
-  // has stopped.
+  // Every process therefore writes down which sessions with a checklist, and
+  // which of their workers, work in it. (Only those: open panels reload on
+  // every mailbox write.) A busy session that started before this process and
+  // that no process vouches for has stopped.
+  const listMatters = db.prepare(`SELECT 1 FROM checklists WHERE status='active' AND
+    (session_id=?1 OR session_id IN (SELECT manager FROM workers WHERE session_id=?1)) LIMIT 1`);
   function alive(sessionID) {
     if (now() - (working.get(sessionID) ?? 0) < config.deadMs / 4) return;
     working.set(sessionID, now());
-    db.prepare('INSERT INTO checklist_alive (session_id, at) VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET at=excluded.at').run(sessionID, now());
+    if (listMatters.get(sessionID)) db.prepare('INSERT INTO checklist_alive (session_id, at) VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET at=excluded.at').run(sessionID, now());
   }
   function ended(sessionID) {
-    if (working.delete(sessionID)) db.prepare('DELETE FROM checklist_alive WHERE session_id=?').run(sessionID);
+    if (working.delete(sessionID) && listMatters.get(sessionID)) db.prepare('DELETE FROM checklist_alive WHERE session_id=?').run(sessionID);
   }
   async function stillWorking() {
     for (const [sessionID, at] of [...working]) {
