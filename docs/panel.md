@@ -18,6 +18,10 @@ The top bar stays in place while the list scrolls. It has the tabs
 - **Search**: narrows the crew to workers whose name, role or task matches.
 - **+ Hire**: opens the hire form.
 
+While the session works on a job with several parts, its
+[checklist](keep-going.md) comes first: how far it is, what is still open,
+what the final check sent back, and why it stopped if it did.
+
 The Crew tab groups workers by what is happening:
 
 | Group | Who is in it |
@@ -106,6 +110,8 @@ The **Runs** tab lists review runs recorded by the run controller.
 | Stop | Interrupts the worker's current model turn. Work already done and programs it started are not undone. | `opencrew_stop_worker` |
 | Fire | Retires the worker. Its session and transcript are kept. | `opencrew_fire` |
 | Open chat | Opens the worker's own session tab. Its chat box shows the worker's model and effort (see below). | |
+| Stop / Continue (checklist) | Stops the session from going back to its open items, or lets it go on. A turn that is running still ends by itself. | |
+| Remove (checklist) | Takes a stopped or finished checklist off the panel. | |
 | + Goal / Sub-goal (Plan tab) | Creates a goal (title, optional brief, optional parent goal). | `opencrew_goal` create |
 | Done / Drop | Marks a goal done, or drops it after a confirmation. Either one cancels tasks still queued for it; assigned work keeps going. | `opencrew_goal` update |
 | Counts toward (Assign) | Links the new task to a goal, so it counts toward its progress. | `opencrew_assign` with `goal` |
@@ -140,8 +146,8 @@ on the OpenCrew entry (see [Plugin options](install.md#plugin-options)):
 ## Settings
 
 The gear next to the refresh button opens **Settings**. Click it again, or a
-tab, to go back. Settings change only how the panel looks and how this
-session's crew is watched; nothing in them costs tokens.
+tab, to go back. Settings change how the panel looks, whether the session
+keeps going until its job is done, and how its crew is watched.
 
 At the top, **This session** or **All sessions** says what you are changing.
 A change under This session applies to the session you are looking at; under
@@ -151,13 +157,15 @@ own. A session with settings of its own says so at the bottom, with
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| **Keep going until the job is done** | On | For a job with several parts, the session keeps a checklist and goes back to the open items by itself. See [keep going](keep-going.md). |
+| **Check the result before it finishes** | On | A separate session compares the results with what you asked before the job counts as done. |
 | **Mascot** | On, Kit | The pixel mascot by the title shows what the crew is up to: it rests while all is quiet, works while the crew works, raises an alert when a worker needs you and celebrates an accepted report. Pick **Kit** (a cat on a laptop) or **Nox** (a night-watch owl), or turn it off. |
 | **Background** | Off | Restyles the whole panel. Picking one turns it on. See the list below. |
 | **Animations** | Auto | **Auto** follows OpenCode's own motion setting and your system's reduced-motion setting. **Off** stops the background, the mascot and the status marks; **On** runs them anyway. |
 | **Status line** | On | The line under the title, such as "2 working" or "1 needs you". |
 | **Show fired workers** | Off | The same as the switch at the end of the crew list. |
 
-The look settings are kept on this computer (in the window's local storage),
+The first two are saved in the OpenCrew mailbox. The look settings are kept on this computer (in the window's local storage),
 not in the mailbox, so they survive a restart but do not follow you to
 another computer.
 

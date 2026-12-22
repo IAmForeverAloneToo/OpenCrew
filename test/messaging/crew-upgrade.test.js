@@ -73,7 +73,7 @@ test('initializing the packaged server adds tracking without changing retained l
   });
   assert.deepEqual(before(),prior);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
-  assert.equal(tools.size,26);
+  assert.equal(tools.size,27);
   assert(tools.has('opencrew_notes'));
   assert(tools.has('opencrew_assignments'));
   assert(tools.has('opencrew_run_start'));

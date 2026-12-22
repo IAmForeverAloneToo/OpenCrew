@@ -48,6 +48,10 @@ export const TOOL_GROUPS = Object.freeze([
             OR EXISTS (SELECT 1 FROM crew_notes WHERE board IN (SELECT s FROM up))
             OR EXISTS (SELECT 1 FROM assignment_attempts WHERE worker_session = ?1 AND text LIKE '%opencrew_notes%')
             OR EXISTS (SELECT 1 FROM mail WHERE to_session = ?1 AND text LIKE '%opencrew_notes%')` },
+  // The checklist belongs to a session that talks to the user; a worker
+  // reports to its manager instead.
+  { id: 'checklist', tools: ['opencrew_checklist'],
+    sql: 'SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM workers WHERE session_id=?1)' },
   // A review run needs two workers; until then the run tools are noise.
   { id: 'runs', tools: ['opencrew_run_start', 'opencrew_run', 'opencrew_runs'],
     sql: `SELECT 1 WHERE (SELECT COUNT(*) FROM workers WHERE manager=?1) >= 2
@@ -74,7 +78,7 @@ export function readToolVisibility(options) {
 // The groups a session starts with in "auto" mode.
 const WORKER_PROFILE = Object.freeze(['worker', 'notes']);
 const LEAD_PROFILE = Object.freeze(['worker', 'notes', 'manager', 'runs']);
-const SESSION_PROFILE = Object.freeze(['manager', 'notes', 'runs', 'conversation', 'answer', 'collect']);
+const SESSION_PROFILE = Object.freeze(['manager', 'notes', 'runs', 'conversation', 'answer', 'collect', 'checklist']);
 const PROFILE_SQL = `SELECT EXISTS (SELECT 1 FROM workers WHERE session_id=?1) AS worker,
   EXISTS (SELECT 1 FROM crew_leads WHERE session_id=?1) AS lead`;
 

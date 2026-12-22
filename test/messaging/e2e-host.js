@@ -143,7 +143,7 @@ class SimHost {
         id, title, projectID: this.projectID, agent: 'general', directory: this.projectDir,
         location: { directory: this.projectDir }, time: { created: now, idle: now },
       },
-      inbox: [], seen: new Set(), queue: [], brain, turns: 0, running: false, disabled: false,
+      inbox: [], seen: new Set(), queue: [], transcript: [], brain, turns: 0, running: false, disabled: false,
     });
     return id;
   }
@@ -198,6 +198,7 @@ class SimHost {
         host.modelSwitches.push({ sessionID, model });
         host.session(sessionID).info.model = structuredClone(model);
       },
+      async context({ sessionID }) { return structuredClone(host.session(sessionID).transcript); },
       async interrupt({ sessionID }) {
         const s = host.session(sessionID);
         s.info.time.idle = Math.max(Date.now(), (s.info.time.busy ?? 0) + 1);
@@ -205,6 +206,7 @@ class SimHost {
       },
       instructions: { entry: {
         async put({ sessionID, key, value }) { host.instructions.set(`${sessionID}\n${key}`, value); },
+        async remove({ sessionID, key }) { host.instructions.delete(`${sessionID}\n${key}`); },
       } },
       async create(input) {
         const id = `ses_worker${++host.nextWorker}`;
@@ -294,6 +296,7 @@ class SimHost {
 
   // Native inbox admission: a repeated message ID is reconciled, not re-added.
   admit(s, input) {
+    if (input.id === undefined) input = { ...input, id: `msg_native${++this.callSeq}` };
     if (s.seen.has(input.id)) return;
     s.seen.add(input.id);
     const message = { id: input.id, text: input.text, kind: input.metadata?.kind, mailId: input.metadata?.mailId, at: Date.now() };
@@ -346,6 +349,7 @@ class SimHost {
     return {
       sessionID: s.info.id,
       turn,
+      say(text) { s.transcript.push({ type: 'assistant', content: [{ type: 'text', text }] }); },
       async call(name, input, { instance = 0, callID, messageID } = {}) {
         // A model can only call a tool its request offered.
         const live = host.instances[instance];

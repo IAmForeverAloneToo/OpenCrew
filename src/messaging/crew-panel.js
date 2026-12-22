@@ -125,10 +125,13 @@ export const DEFINITION = {
               reviewAfterMs: { type: 'number', minimum: 0, maximum: 86400000 },
               keepWarmMs: { type: 'number', minimum: 0, maximum: 86400000 },
               reuseIdleWorkers: { type: 'boolean' },
+              keepGoing: { type: 'boolean' },
+              finalCheck: { type: 'boolean' },
             },
             additionalProperties: false,
           },
-          reset: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers'] } },
+          reset: { type: 'array', maxItems: 6, items: { type: 'string', enum: ['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers', 'keepGoing', 'finalCheck'] } },
+          all: { type: 'boolean' },
         },
         required: ['manager'],
         additionalProperties: false,
@@ -142,7 +145,7 @@ export const DEFINITION = {
           manager: { type: 'string', minLength: 4, maxLength: 128 },
           action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire',
             'goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove',
-            'note_post', 'note_retract'] },
+            'note_post', 'note_retract', 'checklist_pause', 'checklist_resume', 'checklist_drop'] },
           requestID: { type: 'string', minLength: 8, maxLength: 80 },
           worker: { type: 'string', minLength: 1, maxLength: 128 },
           name: { type: 'string', maxLength: 100 },
@@ -196,8 +199,10 @@ export const DEFINITION = {
 export const ORGANIZATION_ACTIONS = ['goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove'];
 // Crew notes: the person adds a note to the board or withdraws one.
 export const NOTE_ACTIONS = ['note_post', 'note_retract'];
+// The session's checklist (checklist.js): stop it, continue it, remove it.
+export const CHECKLIST_ACTIONS = ['checklist_pause', 'checklist_resume', 'checklist_drop'];
 const REPLAY_LIMIT = 200;
-export const PANEL_ACTIONS = ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire', ...ORGANIZATION_ACTIONS, ...NOTE_ACTIONS];
+export const PANEL_ACTIONS = ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire', ...ORGANIZATION_ACTIONS, ...NOTE_ACTIONS, ...CHECKLIST_ACTIONS];
 const ACT_KEYS = ['manager', 'action', 'requestID', 'worker', 'name', 'role', 'text', 'model', 'tier', 'assignmentID', 'attemptID', 'reason', 'decision',
   'title', 'goalID', 'parentGoal', 'status', 'itemID', 'every', 'priority', 'scope', 'limitUsd', 'period',
   'evidence', 'source', 'confidence', 'noteKind', 'noteID'];
@@ -588,6 +593,10 @@ function actionInput(act) {
       }];
     case 'note_retract':
       return ['notes', { action: 'retract', note_id: act.noteID, ...(act.reason ? { reason: act.reason } : {}) }];
+    case 'checklist_pause':
+    case 'checklist_resume':
+    case 'checklist_drop':
+      return ['checklist', { action: act.action.slice('checklist_'.length) }];
     default:
       return [null, null];
   }
@@ -647,13 +656,16 @@ function actionSummary(db, act, message) {
       return `${verb} "${taskSummary(act.text)}"${id ? ` (${id})` : ''}`;
     }
     case 'note_retract': return `retracted crew note ${act.noteID}${act.reason ? `: "${taskSummary(act.reason)}"` : ''}`;
+    case 'checklist_pause': return 'stopped the checklist; the current turn still ends by itself';
+    case 'checklist_resume': return 'the session continues with the open items in a few seconds';
+    case 'checklist_drop': return 'removed the checklist';
     default: return act.action;
   }
 }
 
 export function makePanelHandlers({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled = true, onAction, readOrganization, readRouting, readNotes, settings, onSettings,
+  actions, actionsEnabled = true, onAction, readOrganization, readRouting, readNotes, readChecklist, settings, onSettings,
 }) {
   if (!db || typeof db.prepare !== 'function') throw new TypeError('the crew panel requires the mailbox database');
   if (typeof getSessionInfo !== 'function') throw new TypeError('the crew panel requires getSessionInfo');
@@ -695,7 +707,9 @@ export function makePanelHandlers({
         let noteBoard;
         try { noteBoard = typeof readNotes?.summary === 'function' ? readNotes.summary(manager) ?? undefined : undefined; }
         catch { noteBoard = undefined; }
-        return { status: 'ok', actions: canAct, ...overview, ...(organization ? { organization } : {}), ...(routing ? { routing } : {}), ...(noteBoard ? { noteBoard } : {}) };
+        let checklist;
+        try { checklist = readChecklist?.(manager) ?? undefined; } catch { checklist = undefined; }
+        return { status: 'ok', actions: canAct, ...overview, ...(organization ? { organization } : {}), ...(routing ? { routing } : {}), ...(noteBoard ? { noteBoard } : {}), ...(checklist ? { checklist } : {}) };
       } catch (error) {
         if (error instanceof ManagerControlError) return failure('INVALID_INPUT', error.message);
         return failure('UNAVAILABLE', 'the crew could not be read from this location');
@@ -723,6 +737,7 @@ export function makePanelHandlers({
       const [tool, toolInput] = actionInput(act);
       if (typeof actions[tool] !== 'function') {
         if (tool === 'notes') return failure('DISABLED', 'Crew notes are turned off in this install (plugin option notes).');
+        if (tool === 'checklist') return failure('DISABLED', 'The checklist is not available in this install.');
         const what = tool === 'goal' ? 'Goals are' : tool === 'queue' ? 'The queue is' : tool === 'budget' ? 'Budgets are' : 'This action is';
         return failure('DISABLED', `${what} turned off in this install (plugin option organization).`);
       }
@@ -750,7 +765,8 @@ export function makePanelHandlers({
       }
       if (outcome.status !== 'ok') return { status: outcome.status, action: act.action, message: outcome.message };
       const summary = actionSummary(db, act, outcome.message);
-      try { await onAction?.({ manager: act.manager, action: act.action, worker: act.worker ?? null, summary }); }
+      // The checklist tells the session itself (checklist.js).
+      try { if (tool !== 'checklist') await onAction?.({ manager: act.manager, action: act.action, worker: act.worker ?? null, summary }); }
       catch { /* the action itself already happened */ }
       const reply = { status: 'ok', action: act.action, message: outcome.message, summary: oneLineText(summary, 300) };
       if (ORGANIZATION_ACTIONS.includes(act.action) || NOTE_ACTIONS.includes(act.action)) {
@@ -767,12 +783,12 @@ export function makePanelHandlers({
       let manager;
       let change = null;
       try {
-        const value = requireInput(input, ['manager', 'set', 'reset'], 'crewSettings');
+        const value = requireInput(input, ['manager', 'set', 'reset', 'all'], 'crewSettings');
         manager = readManagerID(value);
         if (value.set !== undefined || value.reset !== undefined) {
           if (value.set !== undefined && (!value.set || typeof value.set !== 'object' || Array.isArray(value.set))) throw new ManagerControlError('"set" must be an object');
           if (value.reset !== undefined && !Array.isArray(value.reset)) throw new ManagerControlError('"reset" must be a list of setting names');
-          change = { set: value.set ?? {}, reset: value.reset ?? [] };
+          change = { set: value.set ?? {}, reset: value.reset ?? [], all: readBoolean(value, 'all', false) };
         }
       } catch (error) {
         return failure('INVALID_INPUT', messageOf(error));
@@ -935,7 +951,7 @@ export function makePanelHandlers({
 export const EMIT_GAP_MS = 250;
 export async function registerCrewPanel({
   context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes,
-  actions, actionsEnabled, onAction, readOrganization, readRouting, readNotes, settings,
+  actions, actionsEnabled, onAction, readOrganization, readRouting, readNotes, readChecklist, settings,
 } = {}) {
   if (!context || typeof context.rpc?.register !== 'function') {
     throw new Error('this OpenCode host does not provide plugin RPC; the crew panel was not registered');
@@ -943,7 +959,7 @@ export async function registerCrewPanel({
   let notify = () => {};
   const handlers = makePanelHandlers({
     context, db, getSessionInfo, latestAssignment, getModelScope, readRuns, readRunNotes, actions, actionsEnabled, readOrganization, readRouting, readNotes,
-    settings, onSettings: async () => { notify('settings'); },
+    readChecklist, settings, onSettings: async () => { notify('settings'); },
     onAction: async (done) => {
       try { await onAction?.(done); } finally { notify('action'); }
     },

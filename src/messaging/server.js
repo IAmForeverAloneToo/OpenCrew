@@ -22,6 +22,7 @@ import { createWorkerFailures } from "./worker-failures.js";
 import { TURN_EVENTS, createTurnEndAccept, readAcceptOnTurnEnd } from "./turn-end-accept.js";
 import { createKeepWarm, readKeepWarmMs } from "./keep-warm.js";
 import { createCrewSettings } from "./crew-settings.js";
+import { CHECKLIST_EVENTS, CHECKLIST_TOOL, createChecklists, readChecklistOptions } from "./checklist.js";
 import { createWorkerAgents, registerWorkerAgentKeeper, PLAIN_WORKER_LIMITS } from "./worker-agent.js";
 import { createToolVisibility, readToolVisibility } from "./tool-visibility.js";
 import { isArchived, oneLine, quotedPeerBody } from './peer-text.js';
@@ -777,11 +778,13 @@ async function setup(context, attachSupervision) {
 
   // Crew settings a manager session set from the panel (crew-settings.js),
   // over the plugin options. A sub-crew follows its lead's.
+  const checklistOptions = readChecklistOptions(context.options ?? {});
   let crewSettings = null;
   try {
     crewSettings = createCrewSettings({ db, defaults: {
       stallAfterMs: loop.stallAfterMs, reviewAfterMs: loop.reviewAfterMs,
       keepWarmMs: readKeepWarmMs(context.options ?? {}), reuseIdleWorkers: context.options?.reuseIdleWorkers !== false,
+      keepGoing: checklistOptions.keepGoing, finalCheck: checklistOptions.finalCheck,
     } });
   } catch (e) {
     log(`[${instanceTag}] crew settings are unavailable: ${e?.message ?? e}`);
@@ -789,6 +792,20 @@ async function setup(context, attachSupervision) {
   const crewSetting = (manager, key, fallback) => {
     try { return crewSettings ? crewSettings.value(manager, key, fallback) : fallback; } catch { return fallback; }
   };
+
+  // The checklist that keeps a session going until the user's whole job is
+  // done (checklist.js). Crew setting keepGoing turns it off.
+  let checklists = null;
+  try {
+    checklists = createChecklists({ db, session, getSessionInfo, sessionState, options: context.options ?? {},
+      enabled: (id) => crewSetting(id, 'keepGoing', checklistOptions.keepGoing),
+      wantsCheck: (id) => crewSetting(id, 'finalCheck', checklistOptions.finalCheck),
+      strongModel: () => routing?.config?.tiers?.strong,
+      onChange: () => panelNotify?.("checklist"),
+      log: (line) => log(`[${instanceTag}] ${line}`) });
+  } catch (e) {
+    log(`[${instanceTag}] the checklist was not started: ${e?.message ?? e}`);
+  }
 
   // Keep-warm for managers waiting on tracked work. Plugin option
   // keepWarmMs: 0 turns it off.
@@ -970,6 +987,18 @@ async function setup(context, attachSupervision) {
         if (!pollerState.disposed) log(`[${instanceTag}] keep-warm error: ${e?.message ?? e}`);
       }
     }
+    // Sessions with an unfinished checklist that stopped while nothing they
+    // wait for is running: send them back to the open items.
+    if (checklists && !pollerState.keepingGoing && !pollerState.disposed) {
+      pollerState.keepingGoing = true;
+      try {
+        for (const action of await checklists.tick()) log(`[${instanceTag}] checklist: ${action}`);
+      } catch (e) {
+        if (!pollerState.disposed) log(`[${instanceTag}] checklist error: ${e?.message ?? e}`);
+      } finally {
+        pollerState.keepingGoing = false;
+      }
+    }
     // Live panel: tell open panels when the mailbox changed, from this or
     // another OpenCode window. One cheap pragma read per tick; no model turn.
     if (!pollerState.disposed) notifyPanelIfChanged();
@@ -978,6 +1007,8 @@ async function setup(context, attachSupervision) {
   function pruneNow(when) {
     try {
       const pruned = pruneMailbox(db, { retentionMs: loop.retentionMs });
+      const lists = checklists?.prune(loop.retentionMs) ?? 0;
+      if (lists) log(`[${instanceTag}] ${when} retention: ${lists} finished checklist(s)`);
       if (Object.values(pruned).some((n) => n > 0)) log(`[${instanceTag}] ${when} retention: ${JSON.stringify(pruned)}`);
     } catch (e) {
       log(`[${instanceTag}] retention failed: ${e?.message ?? e}`);
@@ -2076,6 +2107,7 @@ async function setup(context, attachSupervision) {
     toolDefs.push(...organization.tools);
   }
   if (crewNotes) toolDefs.push(...crewNotes.tools);
+  if (checklists) toolDefs.push(...checklists.tools);
   {
     const assign = toolDefs.find((def) => def.name === "opencrew_assign").execute;
     const hireAt = toolDefs.findIndex((def) => def.name === "opencrew_hire");
@@ -2123,6 +2155,9 @@ async function setup(context, attachSupervision) {
           const tools = input?.tools;
           if (!tools || typeof tools !== "object" || typeof input.sessionID !== "string") return;
           for (const name of toolVisibility.hiddenFor(input.sessionID)) delete tools[name];
+          if (!checklists) return;
+          if (checklists.isChecker(input.sessionID)) for (const { name } of toolDefs) delete tools[name];
+          else if (!crewSetting(input.sessionID, 'keepGoing', checklistOptions.keepGoing)) delete tools[CHECKLIST_TOOL];
         };
         for (const kind of ["context", "compaction", "generate"]) disposeVisibility.push(await context.session.hook(kind, hide));
       } catch (e) {
@@ -2218,6 +2253,32 @@ async function setup(context, attachSupervision) {
   }
   watchTurnEnds();
 
+  // The checklist needs the user's own words (what was asked, and whether
+  // they said stop), the Stop button, failed turns, and background work the
+  // host still runs when a session goes idle.
+  const checklistEvents = new AbortController();
+  if (checklists) {
+    followEvents("checklist", [...CHECKLIST_EVENTS], checklistEvents.signal, (event) => checklists.onEvent(event));
+    for (const [kind, handler] of [["prompt", checklists.onPrompt], ["experimental.idle", checklists.onIdle]]) {
+      try {
+        const hook = await context.session?.hook?.(kind, async (event) => {
+          try { await handler(event); } catch (e) { log(`[${instanceTag}] checklist ${kind} hook: ${e?.message ?? e}`); }
+        });
+        if (hook) disposeVisibility.push(hook);
+      } catch (e) {
+        log(`[${instanceTag}] this host has no ${kind} hook: ${e?.message ?? e}`);
+      }
+    }
+    try {
+      const hook = await context.tool?.hook?.("execute.after", async (event) => {
+        try { await checklists.onToolResult(event); } catch (e) { log(`[${instanceTag}] checklist tool hook: ${e?.message ?? e}`); }
+      });
+      if (hook) disposeVisibility.push(hook);
+    } catch (e) {
+      log(`[${instanceTag}] checklist reminders are off: ${e?.message ?? e}`);
+    }
+  }
+
   // A mistyped routing model shows now (log, panel tier list, opencrew_workers)
   // instead of failing a hire in the middle of a job.
   let stopModelCheck = null;
@@ -2264,6 +2325,7 @@ async function setup(context, attachSupervision) {
       // Present only when that organization feature is on.
       goal: execute("opencrew_goal"), queue: execute("opencrew_queue"), budget: execute("opencrew_budget"),
       notes: execute("opencrew_notes"),
+      ...(checklists ? { checklist: async (input, call) => ({ content: await checklists.act(call.sessionID, input.action) ?? "ok" }) } : {}),
     };
     try {
       disposePanel = await registerCrewPanel({ context, db, getSessionInfo, latestAssignment: assignments.latestAssignment, getModelScope: modelScope, readRuns: crewRuns.readRuns, readRunNotes,
@@ -2271,6 +2333,7 @@ async function setup(context, attachSupervision) {
         readOrganization: organization ? (manager) => organization.overview(manager) : undefined,
         readRouting: routing ? (manager) => routing.overview(manager) : undefined,
         readNotes: crewNotes ? { page: crewNotes.panelPage, summary: crewNotes.summary } : undefined,
+        readChecklist: checklists ? (id) => checklists.overview(id) : undefined,
         settings: crewSettings ? { read: (manager) => ({ own: crewSettings.own(manager), defaults: crewSettings.defaults, effective: crewSettings.effective(manager) }),
           write: (manager, change) => { const own = crewSettings.write(manager, change); settingsWatch.at = 0; return own; } } : undefined });
       if (typeof disposePanel?.notify === "function") {
@@ -2288,6 +2351,7 @@ async function setup(context, attachSupervision) {
     try { panelEvents.abort(); } catch {}
     try { failureEvents.abort(); } catch {}
     try { turnEvents.abort(); } catch {}
+    try { checklistEvents.abort(); } catch {}
     try { stopModelCheck?.(); } catch {}
     unregisterModelScope();
     try { await disposeLoopGuard(); } catch {}

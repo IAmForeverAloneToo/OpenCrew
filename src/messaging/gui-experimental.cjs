@@ -120,10 +120,13 @@ const DEFINITION = {
               reviewAfterMs: { type: 'number', minimum: 0, maximum: 86400000 },
               keepWarmMs: { type: 'number', minimum: 0, maximum: 86400000 },
               reuseIdleWorkers: { type: 'boolean' },
+              keepGoing: { type: 'boolean' },
+              finalCheck: { type: 'boolean' },
             },
             additionalProperties: false,
           },
-          reset: { type: 'array', maxItems: 4, items: { type: 'string', enum: ['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers'] } },
+          reset: { type: 'array', maxItems: 6, items: { type: 'string', enum: ['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers', 'keepGoing', 'finalCheck'] } },
+          all: { type: 'boolean' },
         },
         required: ['manager'],
         additionalProperties: false,
@@ -137,7 +140,7 @@ const DEFINITION = {
           manager: { type: 'string', minLength: 4, maxLength: 128 },
           action: { type: 'string', enum: ['hire', 'assign', 'retry', 'handoff', 'review', 'close', 'stop', 'fire',
             'goal_create', 'goal_update', 'queue_add', 'queue_cancel', 'queue_pause', 'queue_resume', 'budget_set', 'budget_remove',
-            'note_post', 'note_retract'] },
+            'note_post', 'note_retract', 'checklist_pause', 'checklist_resume', 'checklist_drop'] },
           requestID: { type: 'string', minLength: 8, maxLength: 80 },
           worker: { type: 'string', minLength: 1, maxLength: 128 },
           name: { type: 'string', maxLength: 100 },
@@ -452,6 +455,21 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 // colour of whatever background is on.
 const GEAR_SVG = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill-rule='evenodd' d='M6.6 1h2.8l.4 2 1.3.6 1.7-1.1 2 2-1.1 1.7.6 1.3 2 .4v2.8l-2 .4-.6 1.3 1.1 1.7-2 2-1.7-1.1-1.3.6-.4 2H6.6l-.4-2-1.3-.6-1.7 1.1-2-2 1.1-1.7-.6-1.3-2-.4V6.6l2-.4.6-1.3-1.1-1.7 2-2 1.7 1.1 1.3-.6zM8 5.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 1 0 0-4.8z'/></svg>";
 const GEAR_URL = `url("data:image/svg+xml,${GEAR_SVG.replace(/</g, '%3C').replace(/>/g, '%3E')}")`;
+const CHECKLIST_CSS = `
+.ocw-check{padding:9px 11px;display:grid;gap:7px;min-width:0}
+.ocw-check-bar{height:5px;border-radius:999px;background:color-mix(in srgb,currentColor 14%,transparent);overflow:hidden}
+.ocw-check-bar>span{display:block;height:100%;background:var(--ocw-accent,var(--oc-green));border-radius:inherit}
+.ocw-check-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:12px}
+.ocw-check-list>li{display:grid;grid-template-columns:14px minmax(0,1fr);gap:6px;overflow-wrap:anywhere}
+.ocw-check-list>li[data-item=done],.ocw-check-list>li[data-item=cannot]{color:var(--oc-mute)}
+.ocw-check-mark{text-align:center;font-weight:650}
+.ocw-check-list>li[data-item=done]>.ocw-check-mark{color:var(--oc-green)}
+.ocw-check-list>li[data-item=user]>.ocw-check-mark{color:var(--oc-amber)}
+.ocw-check-list .ocw-meta{display:block}
+.ocw-section[data-crew-checklist]>.ocw-group-head>.ocw-badge{margin-left:auto}
+.ocw-section[data-crew-checklist]>.ocw-group-head{width:100%}
+`;
+
 const SETTINGS_CSS = `
 .ocw-titleline{display:flex;align-items:baseline;min-width:0}
 .ocw-gear{display:block;width:14px;height:14px;background:currentColor;-webkit-mask:${GEAR_URL} center/contain no-repeat;mask:${GEAR_URL} center/contain no-repeat}
@@ -797,6 +815,13 @@ const CREW_FIELDS = [
     [0, 900_000, 1_800_000, 3_600_000, 7_200_000]],
   ['reuseIdleWorkers', 'Reuse idle workers', 'Follow-up work goes to a free worker instead of a new hire.', [true, false]],
 ];
+// What a main session does by itself: [key, title, hint]. Also set for all sessions.
+const SESSION_FIELDS = [
+  ['keepGoing', 'Keep going until the job is done', 'For a job with several parts the session keeps a checklist and goes back to the open items by itself. Stop ends it at any time.'],
+  ['finalCheck', 'Check the result before it finishes', "A separate session compares the results with what you asked. It uses extra tokens."],
+];
+const CHECKLIST_BADGES = { active: ['Working', 'blue'], waiting: ['Waiting for you', 'amber'], checking: ['Checking', 'blue'], paused: ['Paused', 'amber'], done: ['Done', 'green'], off: ['Turned off', 'gray'] };
+const ITEM_MARKS = { open: ['○', 'Open'], done: ['✓', 'Done'], cannot: ['–', 'Can\'t be done'], user: ['?', 'Needs your answer'] };
 function crewValueLabel(value) {
   if (value === true) return 'On';
   if (value === false || value === 0) return 'Off';
@@ -1572,6 +1597,8 @@ module.exports.default = gui.Plugin.define({
           crewBusy: false,
           setSig: '',              // what the settings view was drawn from
           theme: '',               // background whose decoration is built
+          checkFold: {},           // checklists the person folded or unfolded, by id
+          checkAll: false,         // closed items shown too
         };
         // This session's look: its own settings over the defaults.
         const look = () => settings.look(currentScope().manager);
@@ -1580,7 +1607,7 @@ module.exports.default = gui.Plugin.define({
           reduceQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
         } catch (error) { reduceQuery = null; }
 
-        const style = h('style', { text: CSS + SETTINGS_CSS + KIT_CSS + THEME_CSS });
+        const style = h('style', { text: CSS + CHECKLIST_CSS + SETTINGS_CSS + KIT_CSS + THEME_CSS });
         const fontStyle = h('style', { 'data-crew-fonts': '' });   // a background's embedded fonts
         const fxUnder = h('div', { cls: 'ocw-fx', 'aria-hidden': 'true', 'data-crew-fx': 'under' });
         const fxOver = h('div', { cls: 'ocw-fx-over', 'aria-hidden': 'true', 'data-crew-fx': 'over' });
@@ -2626,6 +2653,58 @@ module.exports.default = gui.Plugin.define({
           }
         }
 
+        // The session's own checklist: what is open, why it stopped, and Stop
+        // or Continue.
+        function checklistBlock(list, actionsOn, now) {
+          if (!list || typeof list !== 'object' || !Array.isArray(list.items) || !CHECKLIST_BADGES[list.status]) return null;
+          const counts = list.counts || {};
+          const [label, tone] = CHECKLIST_BADGES[list.status];
+          const folded = list.id in state.checkFold ? state.checkFold[list.id] : list.status === 'done';
+          const live = ['active', 'waiting', 'checking'].includes(list.status);
+          const percent = counts.total ? Math.round((100 * counts.closed) / counts.total) : 0;
+          const closed = list.items.filter((item) => item.status === 'done' || item.status === 'cannot');
+          const shown = state.checkAll ? list.items : list.items.filter((item) => !closed.includes(item));
+          const fill = h('span');
+          if (fill.style && typeof fill.style.setProperty === 'function') fill.style.setProperty('width', `${percent}%`);
+          const act1 = (action) => () => void act({ action, requestID: newRequestID() });
+          const why = list.status === 'paused' ? `Paused: ${text(list.reason)}.`
+            : list.status === 'waiting' ? 'Everything else is done. Answer in the chat and it carries on.'
+              : list.status === 'checking' ? 'A separate session is comparing the results with what you asked.'
+                : list.status === 'off' ? '"Keep going until the job is done" is off in the settings, so nothing sends it back to these.'
+                  : list.status === 'done' ? `Finished ${ago(list.updatedAt, now)}.` : 'It goes back to the open items by itself until all are done.';
+          return h('section', { cls: 'ocw-section', 'data-crew-checklist': list.status, 'data-folded': folded ? 'true' : 'false' }, [
+            h('button', {
+              type: 'button', cls: 'ocw-group-head', 'data-crew-group': 'checklist', 'aria-expanded': folded ? 'false' : 'true',
+              onclick: () => { state.checkFold[list.id] = !folded; draw(); },
+            }, [
+              h('span', { cls: 'ocw-caret', 'aria-hidden': 'true', text: folded ? '▸' : '▾' }),
+              h('span', { cls: 'ocw-section-title', text: `Checklist (${counts.closed} of ${counts.total})` }),
+              h('span', { cls: 'ocw-badge', 'data-tone': tone, text: label }),
+            ]),
+            folded ? null : h('div', { cls: 'ocw-group' }, [h('div', { cls: 'ocw-check' }, [
+              h('div', { cls: 'ocw-summary', text: text(list.title) }),
+              h('div', { cls: 'ocw-check-bar', role: 'progressbar', 'aria-label': 'Checklist progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(percent) }, [fill]),
+              h('div', { cls: 'ocw-meta', 'data-crew-checklist-why': '', text: why }),
+              shown.length ? h('ul', { cls: 'ocw-check-list' }, shown.map((item) => {
+                const [mark, name] = ITEM_MARKS[item.status] || ITEM_MARKS.open;
+                const detail = item.status === 'open' && item.check === 'open' ? `The check found: ${item.checkNote}`
+                  : item.status === 'user' ? item.needed
+                    : item.check === 'open' ? `${item.result} (the check disagrees: ${item.checkNote})` : item.status === 'open' ? '' : item.result;
+                return h('li', { 'data-item': item.status, 'data-crew-item': String(item.n) }, [
+                  h('span', { cls: 'ocw-check-mark', title: name, 'aria-label': name, text: mark }),
+                  h('span', {}, [h('span', { text: item.text }), detail ? h('span', { cls: 'ocw-meta', text: detail }) : null]),
+                ]);
+              })) : null,
+              h('div', { cls: 'ocw-actions' }, [
+                closed.length ? button(state.checkAll ? 'Hide finished items' : `Show ${closed.length} finished`, () => { state.checkAll = !state.checkAll; draw(); }, 'ghost', { 'data-crew-checklist-act': 'all' }) : null,
+                actionsOn && live ? button('Stop', act1('checklist_pause'), null, { 'data-crew-checklist-act': 'pause', title: 'The session finishes its current turn and then stays idle' }) : null,
+                actionsOn && list.status === 'paused' ? button('Continue', act1('checklist_resume'), 'primary', { 'data-crew-checklist-act': 'resume' }) : null,
+                actionsOn && !live ? button('Remove', act1('checklist_drop'), 'ghost', { 'data-crew-checklist-act': 'drop' }) : null,
+              ].filter(Boolean)),
+            ])]),
+          ]);
+        }
+
         function drawCrew() {
           const result = overviewReady();
           const now = Date.now();
@@ -2640,6 +2719,8 @@ module.exports.default = gui.Plugin.define({
           for (const key of state.seenNeeds) if (!openNeeds.has(key)) state.seenNeeds.delete(key);
           drawCrewBar(result, groups, counts);
           if (state.form && state.form.kind === 'hire') body.appendChild(hireForm());
+          const checklist = checklistBlock(result.checklist, actionsOn, now);
+          if (checklist) body.appendChild(checklist);
 
           const active = workers.filter((worker) => !worker.retired);
           if (!workers.length) {
@@ -3101,6 +3182,23 @@ module.exports.default = gui.Plugin.define({
               (value) => { state.setScope = value; draw(); }) : null,
           ]));
 
+          const crew = state.crew;
+          // What a session does by itself, for this session or for all.
+          if (crew && crew.status === 'ok' && crew.effective && typeof crew.effective.keepGoing === 'boolean') {
+            const mine = crew.own || {};
+            const from = forAll ? crew.defaults || {} : crew.effective;
+            wrap.appendChild(h('section', { cls: 'ocw-set-card', 'data-crew-set': 'session' }, [
+              ...SESSION_FIELDS.map(([key, title, hint]) => {
+                const control = toggle(key, title, from[key] === true, (on) => {
+                  const all = forAll ? { all: true } : {};
+                  void writeCrew(!forAll && on === crew.defaults[key] ? { reset: [key] } : { set: { [key]: on }, ...all });
+                });
+                if (!crew.actions || state.crewBusy || (key === 'finalCheck' && from.keepGoing !== true)) control.setAttribute('disabled', 'disabled');
+                return row(title, `${hint}${!forAll && key in mine ? ' Set for this session.' : ''}`, control);
+              }),
+            ]));
+          }
+
           wrap.appendChild(h('section', { cls: 'ocw-set-card', 'data-crew-set': 'mascot' }, [
             head('Mascot', 'Sits by the title and shows what the crew is up to.',
               toggle('mascot', 'Show the mascot', shown.mascot, (on) => setLook('mascot', on))),
@@ -3128,7 +3226,6 @@ module.exports.default = gui.Plugin.define({
               toggle('fired', 'Show fired workers', shown.fired, (on) => setLook('fired', on))),
           ]));
 
-          const crew = state.crew;
           const crewCard = h('section', { cls: 'ocw-set-card', 'data-crew-set': 'crew' });
           const ok = crew && crew.status === 'ok';
           crewCard.appendChild(head('Crew', forAll
@@ -3202,6 +3299,7 @@ module.exports.default = gui.Plugin.define({
           if (needs) { mood = 'needs'; say = needs === 1 ? '1 needs you' : `${needs} need you`; }
           else if (state.kitCheerUntil > now) { mood = 'celebrate'; say = 'Report accepted'; }
           else if (working) { mood = 'working'; say = `${working} working`; }
+          else if (overview && overview.checklist && ['active', 'checking'].includes(overview.checklist.status)) { mood = 'working'; say = `${overview.checklist.counts.closed} of ${overview.checklist.counts.total} done`; }
           else if (manager) say = manager === 1 ? '1 report with the manager' : `${manager} reports with the manager`;
           else if (overview) say = workers.length ? 'All quiet' : 'No crew yet';
           kit.setAttribute('data-mood', mood);

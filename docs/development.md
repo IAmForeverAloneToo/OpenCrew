@@ -33,6 +33,7 @@ system temp directory, never a real mailbox or OpenCode profile.
 | --- | --- |
 | Hire, assign, report and review loop | `hire-assign-e2e`, `loop-gaps-e2e`, `assignments`, `manager-controls` |
 | Goals, queue, schedules and budgets | `organization-e2e` |
+| Keep going until the job is done | `checklist-e2e` |
 | Messaging and fan-out requests | `requests`, `message-envelopes`, `delivery`, `mailbox-retention` |
 | Panel | `crew-live-panel`, `crew-panel`, `crew-panel-gui`, `crew-board*` |
 | Review runs and supervision | `crew-run*`, `crew-runs`, `run-supervisor`, `supervision-*` |

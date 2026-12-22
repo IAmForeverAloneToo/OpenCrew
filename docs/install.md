@@ -113,6 +113,10 @@ form. Invalid values fall back to the default instead of stopping OpenCrew.
 | `reviewAfterMs` | `60000` (1 min) | A manager whose turn ended without reviewing a submitted report it was sent, and that has no other tracked work out, gets one reminder this long after that turn. One reminder lists every such report. If it still does not review, the [panel](panel.md) shows the review as yours. `0` is off. |
 | `keepWarmMs` | `3600000` (1 h) | While a manager waits between turns with work out, it gets a short keep-alive request every 4 minutes, for up to this long after its turn ended, so its prompt cache is still there when the reports come in. Each costs a cache read of the context. `0` is off. |
 | `reuseIdleWorkers` | `true` | A hire is refused while one of the manager's workers on the same agent and model is free (its turn is over and it has no unfinished work), and the reply names that worker so the manager assigns the task to it. `fresh: true` on the hire, and hires from the panel, skip the check. `false` turns it off. |
+| `keepGoing` | `true` | A session that gets a job with several parts keeps going until all of it is done. `false` turns it off; the panel's settings can too. See [keep going](keep-going.md). |
+| `finalCheck` | `true` | A separate session checks the result before the job counts as done. `false` skips it. |
+| `finalCheckModel` | the `strong` tier, else the session's model | The model of that check, as `provider/model`. |
+| `keepGoingMaxRounds` | `60` | How often one job may be sent back to its open items before it stops and tells you. |
 | `retentionDays` | `30` | How long delivered or failed mail, finished conversations and ask answers are kept. Workers, assignments and anything they still point to are kept. `0` keeps everything. |
 | `panelActions` | `true` | `false` makes the [panel](panel.md) read-only. |
 | `organization` | `true` | `false` turns off goals, the queue and budgets. An object such as `{ "budgets": false }` turns off one part. |

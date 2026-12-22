@@ -42,16 +42,17 @@ test('every registered tool is either in the base set or in exactly the groups t
   for (const name of grouped) assert(registered.includes(name), `${name} is listed but not registered`);
 });
 
-test('lean: a session that runs no crew sees only the messaging tools and hire, in a small fraction of the full size', async t => {
+test('lean: a session that runs no crew sees only the messaging tools, hire and the checklist, in a small fraction of the full size', async t => {
   const host = await setup(t, LEAN);
-  assert.deepEqual(await names(host, PEER), [...BASE_TOOLS].sort());
+  assert.deepEqual(await names(host, PEER), [...BASE_TOOLS, 'opencrew_checklist'].sort());
   const all = Object.fromEntries([...host.instances[0].tools].map(([name, def]) => [name, { description: def.description, input: def.input }]));
   const base = await host.toolsFor(PEER);
   // hire's task field (a first task in the hire call) costs about 60 chars.
-  assert(size(base) <= 4600, `base tools are ${size(base)} chars`);
+  // The checklist, for every session that talks to the user, about 1,500.
+  assert(size(base) <= 6100, `base tools are ${size(base)} chars`);
   // Every tool at once: only a manager with a crew that uses every feature
   // carries all of them.
-  assert(size(all) <= 16000, `all tools are ${size(all)} chars`);
+  assert(size(all) <= 17_400, `all tools are ${size(all)} chars`);
 });
 
 test('lean: hiring shows the manager its crew tools and the worker its report tools, and nothing more', async t => {
@@ -120,7 +121,8 @@ test('tools stay shown after the reason goes away, also across a restart', async
 test('toolVisibility "all" shows every tool to every session, as before', async t => {
   const host = await setup(t, { options: { toolVisibility: 'all' } });
   assert.equal((await names(host, PEER)).length, host.instances[0].tools.size);
-  assert.deepEqual(host.sessionHooks.map(hook => hook.name), ['prompt'], 'no context hook is registered (only the worker agent keeper)');
+  assert.deepEqual(host.sessionHooks.map(hook => hook.name), ['prompt', 'prompt', 'experimental.idle'],
+    'no context hook is registered (only the worker agent keeper and the checklist)');
 });
 
 test('a lead keeps opencrew_hire; its own workers and a manager do not lose or gain it', async t => {
@@ -150,7 +152,7 @@ test('by default a session\'s tools are settled at its first step: hiring, conve
   // still a small request: it is read from the prompt cache at every step.
   const all = Object.fromEntries([...host.instances[0].tools].map(([name, def]) => [name, { description: def.description, input: def.input }]));
   const shown = Object.fromEntries(Object.entries(all).filter(([name]) => manager.includes(name)));
-  assert(size(shown) <= 15_500, `a plain session's tools are ${size(shown)} chars`);
+  assert(size(shown) <= 16_800, `a plain session's tools are ${size(shown)} chars`);
 
   await hire(host, 'parser');
   await hire(host, 'tester');

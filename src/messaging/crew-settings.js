@@ -1,17 +1,25 @@
 // Per-session crew settings, set from the panel's Settings view.
 //
-// A manager session can change four of the plugin options for its own crew:
+// A manager session can change some of the plugin options for its own crew:
 // how long before an idle worker is reminded (stallAfterMs), how long before
 // a manager is reminded to review a report (reviewAfterMs), how long it is
 // kept warm while it waits on work (keepWarmMs), and whether a hire is
-// refused while a free worker could take the task (reuseIdleWorkers). What a
-// session does not set comes from opencode.json.
+// refused while a free worker could take the task (reuseIdleWorkers). It can
+// also turn off that it keeps going until the job is done (keepGoing) and the
+// separate check at the end (finalCheck). What a session does not set comes
+// from opencode.json; for the last two, first from the setting for all
+// sessions.
 //
 // A sub-crew follows its lead's settings, and the lead its own manager's: the
 // nearest session up the chain that set a value wins. Stored in a table of
 // its own; no core table is changed.
 
-export const CREW_SETTING_KEYS = Object.freeze(['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers']);
+export const CREW_SETTING_KEYS = Object.freeze(['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers', 'keepGoing', 'finalCheck']);
+const BOOLEANS = new Set(['reuseIdleWorkers', 'keepGoing', 'finalCheck']);
+
+// Settings that also have a value for all sessions, stored under this name.
+export const ALL_SESSIONS_KEYS = Object.freeze(['keepGoing', 'finalCheck']);
+const ALL = '*';
 
 const DAY_MS = 86_400_000;
 const LIMITS = Object.freeze({
@@ -35,8 +43,8 @@ export class CrewSettingError extends Error {}
 // A value the panel may store, or an error that says what is allowed.
 export function readCrewSetting(key, value) {
   if (!CREW_SETTING_KEYS.includes(key)) throw new CrewSettingError(`unknown setting "${key}"`);
-  if (key === 'reuseIdleWorkers') {
-    if (typeof value !== 'boolean') throw new CrewSettingError('"reuseIdleWorkers" must be true or false');
+  if (BOOLEANS.has(key)) {
+    if (typeof value !== 'boolean') throw new CrewSettingError(`"${key}" must be true or false`);
     return value;
   }
   const { min, max } = LIMITS[key];
@@ -82,18 +90,30 @@ export function createCrewSettings({ db, defaults, now = () => Date.now() }) {
       if (found !== undefined) return found;
       session = leadOf.get(session)?.manager;
     }
-    return fallback;
+    return allSessions(key) ?? fallback;
+  }
+  function allSessions(key) {
+    if (!ALL_SESSIONS_KEYS.includes(key)) return undefined;
+    const row = selectOne.get(ALL, key);
+    return row ? parse(key, row.value) : undefined;
   }
 
   return {
-    defaults: base,
+    // What a session gets when it sets nothing itself.
+    get defaults() {
+      return Object.fromEntries(Object.entries(base).map(([key, v]) => [key, allSessions(key) ?? v]));
+    },
     own,
     value,
     effective(manager) {
       return Object.fromEntries(CREW_SETTING_KEYS.map(key => [key, value(manager, key)]));
     },
-    // set: { key: value } to store; reset: keys to go back to the default.
-    write(manager, { set = {}, reset = [] } = {}) {
+    // set: { key: value } to store; reset: keys to go back to the default;
+    // all: for every session instead of this one.
+    write(session, { set = {}, reset = [], all = false } = {}) {
+      const manager = all ? ALL : session;
+      const other = all && [...Object.keys(set), ...reset].find(key => !ALL_SESSIONS_KEYS.includes(key));
+      if (other) throw new CrewSettingError(`"${other}" is set per session; its default comes from opencode.json`);
       const clean = Object.entries(set).map(([key, v]) => [key, readCrewSetting(key, v)]);
       for (const key of reset) if (!CREW_SETTING_KEYS.includes(key)) throw new CrewSettingError(`unknown setting "${key}"`);
       const at = now();
@@ -106,7 +126,7 @@ export function createCrewSettings({ db, defaults, now = () => Date.now() }) {
         try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
         throw error;
       }
-      return own(manager);
+      return own(session);
     },
     // The shortest stall or review time any session set, so the watch runs
     // often enough for it even when opencode.json turns both off.

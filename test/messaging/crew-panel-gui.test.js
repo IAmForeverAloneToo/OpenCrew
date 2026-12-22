@@ -1804,3 +1804,94 @@ test('every background and mascot is complete: CSS, a preview, decorations that 
     }
   } finally { m.restore(); }
 });
+
+// ---- the checklist and its switches ---------------------------------------------
+
+const checklistReply = (extra = {}) => ({
+  id: 'chk_1', title: 'Three questions', status: 'active', reason: '', rounds: 1, createdAt: Date.now() - 60_000, updatedAt: Date.now() - 5_000,
+  counts: { total: 4, closed: 2, open: 1, user: 1, cannot: 1 },
+  items: [
+    { n: 1, text: 'First answer', status: 'done', result: 'forty-two', needed: '', check: 'confirmed', checkNote: '', addedBy: 'session' },
+    { n: 2, text: 'Second answer', status: 'open', result: '', needed: '', check: 'open', checkNote: 'the total is 41', addedBy: 'session' },
+    { n: 3, text: 'Third answer', status: 'cannot', result: 'not logged', needed: 'the log', check: '', checkNote: '', addedBy: 'session' },
+    { n: 4, text: 'Who signs?', status: 'user', result: '', needed: 'You or Sam?', check: '', checkNote: '', addedBy: 'session' },
+  ],
+  log: [], ...extra,
+});
+const checkAct = (m, name) => byAttr(m.root, 'data-crew-checklist-act', name);
+
+test('the checklist leads the Crew tab: open items and why, finished ones on demand, Stop and Continue', async () => {
+  let checklist = checklistReply();
+  const m = mount({ rpc: {
+    crewOverview: async () => overview([], { checklist }),
+    crewAct: async (input) => {
+      checklist = checklistReply(input.action === 'checklist_pause' ? { status: 'paused', reason: 'you stopped it in the panel' } : {});
+      return { status: 'ok', summary: 'done' };
+    },
+  } });
+  try {
+    await settle();
+    const card = byAttr(m.root, 'data-crew-checklist', 'active');
+    assert.match(allText(card), /Checklist \(2 of 4\)[\s\S]*Working[\s\S]*Second answer\nThe check found: the total is 41[\s\S]*Who signs\?\nYou or Sam\?/);
+    assert.doesNotMatch(allText(card), /First answer/);
+    assert.equal(byAttr(card, 'role', 'progressbar').attrs['aria-valuenow'], '50');
+    assert.deepEqual(kitOf(m.root), ['working', '2 of 4 done']);
+    click(checkAct(m, 'all'));
+    assert.match(allText(m.root), /First answer\nforty-two[\s\S]*Third answer\nnot logged/);
+    click(checkAct(m, 'pause'));
+    await settle();
+    assert.equal(m.calls.find(c => c.method === 'crewAct').input.action, 'checklist_pause');
+    assert.match(allText(byAttr(m.root, 'data-crew-checklist', 'paused')), /Paused: you stopped it in the panel\./);
+    assert.equal(checkAct(m, 'pause'), undefined);
+    click(checkAct(m, 'resume'));
+    await settle();
+    assert(byAttr(m.root, 'data-crew-checklist', 'active'));
+  } finally { m.restore(); }
+});
+
+test('a finished checklist is folded, a read-only panel has no Stop, and no checklist shows nothing', async () => {
+  let extra = { checklist: checklistReply({ status: 'done', counts: { total: 4, closed: 4 } }) };
+  const m = mount({ rpc: { crewOverview: async () => overview([], extra) } });
+  try {
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-checklist', 'done').attrs['data-folded'], 'true');
+    extra = { actions: false, checklist: checklistReply() };
+    m.emit();
+    await settle();
+    assert(byAttr(m.root, 'data-crew-checklist', 'active'));
+    assert.equal(checkAct(m, 'pause'), undefined);
+    extra = {};
+    m.emit();
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-checklist'), undefined);
+  } finally { m.restore(); }
+});
+
+test('the switches turn keep going and the final check off for this session or for all', async () => {
+  const both = { keepGoing: true, finalCheck: true };
+  let own = {}, all = { ...both };
+  const m = mount({ rpc: { crewSettings: async (input) => {
+    if (input.set) { if (input.all) all = { ...all, ...input.set }; else own = { ...own, ...input.set }; }
+    for (const key of input.reset ?? []) delete own[key];
+    const base = crewReply();
+    return { ...base, own, defaults: { ...base.defaults, ...all }, effective: { ...base.effective, ...all, ...own } };
+  } } });
+  const written = () => m.calls.filter(c => c.method === 'crewSettings' && (c.input.set || c.input.reset)).map(({ input: { manager, ...rest } }) => rest);
+  try {
+    await settle();
+    await openSettings(m);
+    assert.equal(byAttr(m.root, 'data-crew-setting', 'keepGoing').checked, true);
+    flip(m, 'keepGoing', false);
+    await settle();
+    assert.equal(byAttr(m.root, 'data-crew-setting', 'keepGoing').checked, false);
+    assert.match(allText(byAttr(m.root, 'data-crew-set', 'session')), /Set for this session/);
+    assert.equal(byAttr(m.root, 'data-crew-setting', 'finalCheck').attrs.disabled, 'disabled', 'nothing to check when it is off');
+    flip(m, 'keepGoing', true);
+    await settle();
+    pick(m, 'data-crew-scope', 'default');
+    flip(m, 'finalCheck', false);
+    await settle();
+    assert.deepEqual(written(), [{ set: { keepGoing: false } }, { reset: ['keepGoing'] }, { set: { finalCheck: false }, all: true }]);
+    assert.equal(byAttr(m.root, 'data-crew-setting', 'finalCheck').checked, false);
+  } finally { m.restore(); }
+});

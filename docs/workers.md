@@ -247,7 +247,7 @@ settled at its first model call, from what the session is:
 | --- | --- |
 | A worker | the messaging tools, `opencrew_report`, `opencrew_assignment`, `opencrew_assignments` and `opencrew_notes`; no `opencrew_hire` |
 | A worker hired to [lead a crew](#sub-crews) | the worker tools, `opencrew_hire` and the crew tools below |
-| Any other session | every other tool: messaging (`opencrew_list`, `opencrew_send`, `opencrew_ask`, `opencrew_converse`, `opencrew_broadcast`, `opencrew_dispatch`), `opencrew_hire`, the crew tools (`opencrew_workers`, `opencrew_assign`, `opencrew_assignment`, `opencrew_assignments`, `opencrew_set_model`, `opencrew_stop_worker`, `opencrew_fire`, goals, queue and budgets), `opencrew_notes`, the [review run](reference/review-runs.md) tools, `opencrew_reply`, `opencrew_final`, `opencrew_answer` and `opencrew_collect` |
+| Any other session | every other tool: messaging (`opencrew_list`, `opencrew_send`, `opencrew_ask`, `opencrew_converse`, `opencrew_broadcast`, `opencrew_dispatch`), `opencrew_hire`, the crew tools (`opencrew_workers`, `opencrew_assign`, `opencrew_assignment`, `opencrew_assignments`, `opencrew_set_model`, `opencrew_stop_worker`, `opencrew_fire`, goals, queue and budgets), `opencrew_checklist`, `opencrew_notes`, the [review run](reference/review-runs.md) tools, `opencrew_reply`, `opencrew_final`, `opencrew_answer` and `opencrew_collect` |
 
 Hiring, conversing or dispatching then changes no session's tools. The fixed
 tool text is read from the cache at every call, which costs little. A tool

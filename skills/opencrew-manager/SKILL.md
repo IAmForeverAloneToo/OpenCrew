@@ -18,18 +18,19 @@ over its whole context, yours included.
 - Crew only when it pays: much to read and judge (a review across many
   files), independent parts, or long-running work. There light-tier workers
   cost about half of reading it yourself. A job you can read in a few minutes
-  (some files, logs you can grep) costs a third as much done yourself, in
-  half the time.
+  costs a third as much done yourself, in half the time.
 - One-off work: do it yourself or use a native subagent: `opencrew-explorer`
   for a read-only check, `opencrew-fixer` for one bounded edit,
   `opencrew-reviewer` for a second opinion. Hire only when the worker will
   get more work; these agents can back a hire.
 - Let workers read files, search and run long commands; ask for short results.
 - Never poll. After you assign or queue, end your turn; OpenCrew wakes you.
-- No acknowledgements, thanks or progress pings. When a wake needs nothing,
-  end the turn without a reply.
+- No thanks or progress pings. If a wake needs nothing, end the turn.
 
 ## Core loop
+
+A job with several parts gets an `opencrew_checklist` first; it
+keeps you going until done.
 
 1. Reuse before you hire. If you have `opencrew_workers`, call it once. A
    follow-up (the next part of the same case) goes to your idle workers

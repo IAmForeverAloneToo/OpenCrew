@@ -26,6 +26,7 @@ Desktop shows the whole crew and lets you act on it with a click.
 | Feature | What you get |
 | --- | --- |
 | 🧑‍💼 **Persistent workers** | Each worker is a real OpenCode session you can open and talk to. Pick a model tier by job size (light, standard, strong) or name a model; tiers step down near a budget limit. |
+| 🔁 **Keeps going until it's done** | Ask once. The session keeps a checklist, goes back to what is open by itself, and a separate check compares the result with what you asked. |
 | 📋 **Tracked assignments** | Every task has an ID, attempts, reports and a review. Accept, ask for changes, retry, or hand it to another worker. |
 | ⏰ **Stall watch** | A worker that goes quiet gets one reminder. If it stays quiet, the manager is told once. |
 | 🖥️ **Live panel** | Cards for every worker, a **Needs you** list, and buttons to hire, assign, review, stop and fire. It refreshes on its own and costs no tokens. |
@@ -146,11 +147,13 @@ installer wrote and switch the entry to the object form:
 | `reviewAfterMs` | `60000` (1 min) | How long after its turn a manager that left a submitted report unreviewed gets one reminder to review it. `0` is off. |
 | `keepWarmMs` | `3600000` (1 h) | How long a manager waiting on work is kept warm (a keep-alive request every 4 minutes) so its prompt cache doesn't expire. `0` is off. |
 | `reuseIdleWorkers` | `true` | A hire is refused while a free worker on the same model could take the task, so follow-up work goes to the workers you have. `false` is off. |
+| `keepGoing` | `true` | A session that gets a job with several parts keeps going until all of it is done. `false` turns it off; the panel's settings can too. See [keep going](docs/keep-going.md). |
+| `finalCheck` | `true` | A separate session checks the result before the job counts as done. `false` skips it. |
 | `retentionDays` | `30` | How long delivered mail and finished conversations are kept. Workers and assignments are always kept. `0` keeps everything. |
 | `panelActions` | `true` | `false` makes the panel read-only. |
 
-A session can change `stallAfterMs`, `reviewAfterMs`, `keepWarmMs` and
-`reuseIdleWorkers` for its own crew in the panel's
+A session can change `keepGoing`, `finalCheck`, `stallAfterMs`,
+`reviewAfterMs`, `keepWarmMs` and `reuseIdleWorkers` for its own crew in the panel's
 [Settings](docs/panel.md#settings); these options are the defaults.
 | `organization` | `true` | `false` turns off goals, the queue and budgets; `{ "budgets": false }` turns off one part. |
 | `budgetCheckMs` | `60000` | How often worker spend is read. |
@@ -174,6 +177,7 @@ More in [keeping token costs down](docs/costs.md).
 | --- | --- |
 | [Install](docs/install.md) | Install, upgrade, options, uninstall and going back |
 | [Upgrading from opencode-session-link](docs/upgrading.md) | What was renamed and what carries over |
+| [Keep going until the job is done](docs/keep-going.md) | Ask once and get all of it: the checklist, the check at the end, stopping it |
 | [The OpenCrew panel](docs/panel.md) | What the panel shows and what each button does |
 | [Workers](docs/workers.md) | Hiring, placement, models and delegation |
 | [Role agents](docs/agents.md) | Explorer, fixer and reviewer agents for quick checks, and the tool-loop guard |

@@ -56,17 +56,26 @@ organization actions `goal_create`, `goal_update`, `queue_add`,
 `opencrew_budget` actions. `requestID` is 8 to 80 letters, digits, `-` or
 `_`, and becomes the tool call ID. `note_post` (`text`, optional `evidence`,
 `source`, `confidence`, `noteKind`) and `note_retract` (`noteID`, optional
-`reason`) run `opencrew_notes` post and retract.
+`reason`) run `opencrew_notes` post and retract. `checklist_pause`,
+`checklist_resume` and `checklist_drop` act on the session's checklist.
 
 `crewSettings` reads, and with `set` or `reset` changes, one manager
 session's crew settings: `stallAfterMs`, `reviewAfterMs` and `keepWarmMs`
 (`0` is off, otherwise 60 seconds to one day; `reviewAfterMs` from 10
-seconds) and `reuseIdleWorkers` (`true` or `false`). `set` stores values,
+seconds), `reuseIdleWorkers`, `keepGoing` and `finalCheck` (`true` or
+`false`). With `all: true`, `keepGoing` and `finalCheck` are set for every
+session that has no value of its own. `set` stores values,
 `reset` lists keys to go back to the default. `own` is what the session set,
-`defaults` the plugin options and `effective` what applies, including a value
+`defaults` the plugin options (or the value for all sessions) and `effective` what applies, including a value
 inherited from the lead of a sub-crew. A change needs panel actions on and
 emits `changed`. Stored in the `crew_settings` table; the panel's look
 settings are not sent to the server.
+
+`crewOverview` carries `checklist` when the session has one: `{id, title,
+status, reason, rounds, createdAt, updatedAt, counts, items, log}`. `status` is
+`active`, `waiting` (for the user), `checking`, `paused`, `done` or `off`
+(turned off in the settings). An item is `{n, text, status, result, needed,
+check, checkNote, addedBy}` with status `open`, `done`, `cannot` or `user`.
 
 `crewNotes` returns up to 50 notes of the crew's board, newest first: `board`
 is the top manager's session ID (`null` when the session has no crew) and

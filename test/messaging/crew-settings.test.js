@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { CREW_SETTING_KEYS, CrewSettingError, createCrewSettings, readCrewSetting } from '../../src/messaging/crew-settings.js';
 
-const DEFAULTS = { stallAfterMs: 600_000, reviewAfterMs: 60_000, keepWarmMs: 3_600_000, reuseIdleWorkers: true };
+const DEFAULTS = { stallAfterMs: 600_000, reviewAfterMs: 60_000, keepWarmMs: 3_600_000, reuseIdleWorkers: true, keepGoing: true, finalCheck: true };
 
 function setup() {
   const db = new DatabaseSync(':memory:');
@@ -16,8 +16,8 @@ function setup() {
   return { db, settings, hire };
 }
 
-test('only the four settings, with values in range, can be stored', () => {
-  assert.deepEqual(CREW_SETTING_KEYS, ['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers']);
+test('only the known settings, with values in range, can be stored', () => {
+  assert.deepEqual(CREW_SETTING_KEYS, ['stallAfterMs', 'reviewAfterMs', 'keepWarmMs', 'reuseIdleWorkers', 'keepGoing', 'finalCheck']);
   assert.equal(readCrewSetting('stallAfterMs', 0), 0, '0 is off');
   assert.equal(readCrewSetting('stallAfterMs', 300_000), 300_000);
   assert.equal(readCrewSetting('reviewAfterMs', 30_000), 30_000);
@@ -38,6 +38,21 @@ test('a session\'s own value wins over opencode.json; reset goes back to it', ()
   assert.equal(settings.value('ses_m2', 'stallAfterMs', 42), 42, 'the caller\'s fallback when nothing is set');
   assert.deepEqual(settings.write('ses_m1', { reset: ['stallAfterMs'], set: { keepWarmMs: 0 } }), { reuseIdleWorkers: false, keepWarmMs: 0 });
   assert.equal(settings.value('ses_m1', 'keepWarmMs'), 0, 'off is a value, not a missing one');
+});
+
+test('keep going and the final check also have a value for all sessions; a session\'s own still wins', () => {
+  const { settings } = setup();
+  settings.write('ses_m1', { set: { keepGoing: false }, all: true });
+  assert.deepEqual(settings.own('ses_m1'), {}, 'not stored as this session\'s own');
+  assert.equal(settings.value('ses_m2', 'keepGoing'), false);
+  assert.equal(settings.defaults.keepGoing, false);
+  assert.equal(settings.defaults.stallAfterMs, DEFAULTS.stallAfterMs);
+  settings.write('ses_m1', { set: { keepGoing: true } });
+  assert.equal(settings.value('ses_m1', 'keepGoing'), true);
+  assert.equal(settings.value('ses_m2', 'keepGoing'), false);
+  assert.throws(() => settings.write('ses_m1', { set: { stallAfterMs: 120_000 }, all: true }), CrewSettingError);
+  settings.write('ses_m1', { reset: ['keepGoing'], all: true });
+  assert.equal(settings.value('ses_m2', 'keepGoing'), true);
 });
 
 test('a bad value or name changes nothing', () => {

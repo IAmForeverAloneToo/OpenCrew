@@ -7,6 +7,17 @@ before 1.0 a minor version may change behavior.
 
 The first version to be published to npm.
 
+### Added
+
+- **Keep going until the job is done.** A session that gets a job with several
+  parts writes a checklist (`opencrew_checklist`) and works until every item
+  is closed. If it stops early, OpenCrew sends it back to the open items. When
+  all are closed, a separate session compares the results with what you asked
+  and with the real files, and sends back what is wrong or missing. Stop it
+  with OpenCode's Stop button, in the chat or in the panel. Turn it off for
+  one session or all in the panel's Settings, or with the `keepGoing` and
+  `finalCheck` options. See [keep going](docs/keep-going.md).
+
 ### Changed
 
 - In OpenCode Desktop, a worker's tab now shows the worker's own model and

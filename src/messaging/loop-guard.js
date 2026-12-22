@@ -37,7 +37,7 @@ function resultText(result) {
   return null;
 }
 
-function appendNotice(result, notice) {
+export function appendNotice(result, notice) {
   if (typeof result.content === 'string') result.content = `${result.content}\n\n${notice}`;
   else if (Array.isArray(result.content)) result.content.push({ type: 'text', text: notice });
   else if (typeof result.output === 'string') result.output = `${result.output}\n\n${notice}`;
