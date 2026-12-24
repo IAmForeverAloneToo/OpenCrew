@@ -20,6 +20,9 @@ The first version to be published to npm.
 
 ### Changed
 
+- **Big jobs go to the crew.** The hire tool and the manager skill now send a
+  job with several parts or much to read to hired workers. Before, sessions
+  tended to pick native subagents unless the request mentioned a crew.
 - In OpenCode Desktop, a worker's tab now shows the worker's own model and
   effort in the chat box. Workers ran as subagents, which the chat box cannot
   show, so it used to show OpenCode's default model, and a message typed there

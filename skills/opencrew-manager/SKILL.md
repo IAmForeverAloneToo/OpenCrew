@@ -19,10 +19,10 @@ over its whole context, yours included.
   files), independent parts, or long-running work. There light-tier workers
   cost about half of reading it yourself. A job you can read in a few minutes
   costs a third as much done yourself, in half the time.
-- One-off work: do it yourself or use a native subagent: `opencrew-explorer`
-  for a read-only check, `opencrew-fixer` for one bounded edit,
-  `opencrew-reviewer` for a second opinion. Hire only when the worker will
-  get more work; these agents can back a hire.
+- Split a job with several big parts across hired workers, not native
+  subagents. Those are for one quick task: `opencrew-explorer` for a
+  read-only check, `opencrew-fixer` for one edit, `opencrew-reviewer` for a
+  second opinion. They can back a hire.
 - Let workers read files, search and run long commands; ask for short results.
 - Never poll. After you assign or queue, end your turn; OpenCrew wakes you.
 - No thanks or progress pings. If a wake needs nothing, end the turn.

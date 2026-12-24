@@ -26,8 +26,8 @@ context.
 - Ask in plain words: "use the opencrew-explorer subagent to check whether
   `parseDate` handles time zones". OpenCode lists each agent with its
   description, so a session usually picks the right one by itself.
-- The `opencrew-manager` skill tells managers to do one-off work this way and
-  to hire only when the worker will get more work later.
+- The `opencrew-manager` skill tells managers to do one quick task this way and
+  to hire workers for a job with several big parts.
 - A worker can use these subagents too, for example a fixer worker asking the
   explorer to find every caller before it edits.
 

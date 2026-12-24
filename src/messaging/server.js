@@ -2005,7 +2005,7 @@ async function setup(context, attachSupervision) {
     },
     {
       name: "opencrew_hire",
-      description: "Hire a persistent worker session that reports to you; the mission is its first turn. For one-off work use a native subagent instead.",
+      description: "Hire a persistent worker session that reports to you. A job with several parts or much to read goes to hired workers, not native subagents; those are for one quick task.",
       input: {
         type: "object",
         properties: {

@@ -14,7 +14,7 @@ context again on every worker report.
 - Let workers or native subagents do searching, file reading and long command
   output, and ask them for short results.
 - Do one-off jobs (a quick search, one edit) yourself or with a native
-  subagent. Hire a worker only when it will get more work later.
+  subagent. Hire workers for a job with several big parts or much to read.
 - Don't poll. After assigning, end the turn; OpenCrew wakes the manager when
   there is news.
 - Skip acknowledgements, thanks and progress pings. Each one is a turn.
