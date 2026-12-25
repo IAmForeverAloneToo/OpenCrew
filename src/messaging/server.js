@@ -801,6 +801,7 @@ async function setup(context, attachSupervision) {
       enabled: (id) => crewSetting(id, 'keepGoing', checklistOptions.keepGoing),
       wantsCheck: (id) => crewSetting(id, 'finalCheck', checklistOptions.finalCheck),
       strongModel: () => routing?.config?.tiers?.strong,
+      listModels: () => context.model.list(),
       onChange: () => panelNotify?.("checklist"),
       log: (line) => log(`[${instanceTag}] ${line}`) });
   } catch (e) {

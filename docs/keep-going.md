@@ -25,7 +25,8 @@ quick question.
    none of the work compares the results with what you wrote and with the
    real files. It confirms items, reopens them with the reason, or adds what
    the list missed. After three checks that still disagree, the answer tells
-   you both views.
+   you both views. What the check could not get to in its time is named in the
+   answer as not checked.
 5. **Then the final answer**, with anything only you can settle at the end.
 
 A session with [a crew](workers.md) does the same: its workers do the
@@ -70,6 +71,8 @@ The same as [plugin options](install.md#plugin-options):
 | `keepGoing` | `true` | `false` turns it off for every session that did not turn it on. |
 | `finalCheck` | `true` | `false` skips the separate check. |
 | `finalCheckModel` | the `strong` [tier](workers.md#model-tiers), else the session's own model | The model of the check, as `provider/model`. |
+| `finalCheckSessions` | `3` | How many sessions may share one check. A second one joins above 30 items, a third above 60. `1` always uses one. |
+| `finalCheckTimeoutMs` | `600000` (10 min) | How long one check may take. |
 | `keepGoingMaxRounds` | `60` | How often one job may be sent back to its open items. |
 
 ## Cost and data
@@ -77,6 +80,24 @@ The same as [plugin options](install.md#plugin-options):
 Each time the session is sent back is one more model turn. The check reads the
 evidence again, so on a small job it can add half of the job's cost or more. A
 job that is done in one turn has only the check on top.
+
+What keeps the check short:
+
+- **Effort.** Looking results up needs little long thinking. When the model it
+  runs on is set to a high effort (`high` or above), the check uses `medium`
+  if the model has it. A `finalCheckModel` is used exactly as you write it, so
+  `provider/model#high` keeps the high effort.
+- **Parts.** More than 30 items are split over up to three sessions that work
+  at the same time. Items that cite the same source stay together.
+- **A time limit.** After 7 of its 10 minutes the check is asked for the
+  verdicts it has. At 10 minutes it is stopped, and what it settled counts. It
+  is not started over.
+- **Later checks look only at what was worked on again.** Within four minutes
+  of the last check they go on in the same session. After that they start a
+  new one, because the earlier reading would have to be paid for in full again.
+
+If the check is still slow or expensive, set `finalCheckModel` to a faster
+model.
 
 While a job runs, OpenCrew keeps the checklist and the messages you typed in
 that session in its mailbox on your computer, because the check reads them and

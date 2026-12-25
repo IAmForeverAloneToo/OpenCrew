@@ -21,6 +21,12 @@ The first version to be published to npm.
 
 ### Changed
 
+- **The final check is faster and cheaper.** It no longer takes over a high
+  effort setting from the session, splits a list of more than 30 items over up
+  to three sessions, reads each source once, and stops after 10 minutes with
+  what it settled. Before, a check could run for 20 minutes and then start
+  over. New options: `finalCheckSessions` and `finalCheckTimeoutMs`. See
+  [keep going](docs/keep-going.md#cost-and-data).
 - The panel's icons (refresh, settings, close, arrows, checklist marks) are
   redrawn as clean line icons that no longer depend on the computer's fonts.
   The dot next to **Live** now moves while updates arrive, and Settings says

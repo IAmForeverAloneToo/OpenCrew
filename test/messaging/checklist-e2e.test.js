@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CHECKLIST_TOOL as TOOL, parseVerdicts } from '../../src/messaging/checklist.js';
+import { CHECKLIST_TOOL as TOOL, parseVerdicts, splitItems } from '../../src/messaging/checklist.js';
 import { createHost, diligentWorker } from './e2e-host.js';
 
 const MAIN = 'ses_main';
@@ -159,7 +159,14 @@ test('the check reopens what is wrong and adds what the list missed; confirmed i
   assert.match(await call(host, { action: 'finish' }), /The job is complete/);
   assert.equal(asked.length, 2);
   assert.doesNotMatch(asked[1], /^1\. A/m);
-  assert.equal([...host.sessions.keys()].filter(id => id.startsWith('ses_worker')).length, 1, 'the same check session is used again');
+  assert.match(asked[1], /2\. B[\s\S]*the last check said: the total in out\.csv is 41/);
+  assert.doesNotMatch(asked[1], /NEW/, 'a later check looks only at what was worked on again');
+  assert.equal(checkSessions(host).length, 1, 'soon after, the same check session goes on');
+  host.mailbox.prepare("UPDATE checklists SET status='active'").run();
+  checkSessions(host)[0].info.time.idle -= 10 * 60_000;
+  await call(host, { action: 'update', updates: [done(1, 'other')] });
+  assert.match(await call(host, { action: 'finish' }), /The job is complete/);
+  assert.equal(checkSessions(host).length, 2, 'later, when it would have to read everything again, a new one starts');
 });
 
 test('a check that keeps disagreeing ends after three rounds, and the user hears both views', async t => {
@@ -181,6 +188,87 @@ test('a check that cannot run is said, not hidden, and does not block the job', 
   assert.match(await call(host, { action: 'finish' }), /could not run .*Call finish once more/);
   assert.match(await call(host, { action: 'finish' }), /could not run .*say so in the answer/);
   assert.equal(list(host).status, 'done');
+});
+
+const checkSessions = host => [...host.sessions.values()].filter(s => /^Final check/.test(s.info.title));
+
+test('a long list is checked in parts at the same time, and one of them looks for what is missing', async t => {
+  const asked = [];
+  let running = 0, most = 0;
+  const play = checker({ asked, verdict: n => (n === 40 ? 'open | wrong' : 'confirmed | ok') });
+  const host = await setup(t, { brain: null, check: async (ctx, messages) => {
+    most = Math.max(most, running += 1);
+    await delay(60);
+    await play(ctx, messages);
+    running -= 1;
+  } });
+  await host.prompt(MAIN, 'Answer the 65 questions in ask.md.');
+  await call(host, { action: 'start', items: Array.from({ length: 65 }, (_, i) => `Q${i + 1}`) });
+  await call(host, { action: 'update', updates: Array.from({ length: 65 }, (_, i) => done(i + 1)) });
+  const said = await call(host, { action: 'finish' });
+  assert.match(said, /^40\. \[open\] Q40/m);
+  assert.doesNotMatch(said, /^41\. /m);
+  assert.deepEqual(checkSessions(host).map(s => s.info.title), [1, 2, 3].map(n => `Final check ${n}/3: Q1`));
+  assert.equal(most, 3);
+  assert.equal(asked.filter(text => /NEW \|/.test(text)).length, 1);
+  assert(asked.every(text => /Answer the 65 questions/.test(text)));
+  assert(items(host).every(item => item.check_state === (item.n === 40 ? 'open' : 'confirmed')));
+  for (const s of checkSessions(host)) assert.deepEqual(Object.keys(await host.toolsFor(s.info.id)), []);
+});
+
+test('items that cite the same source are checked together', () => {
+  const list = Array.from({ length: 60 }, (_, i) => ({ n: i + 1, evidence: i % 2 ? `logs/b.log:${i}` : `grep -c x "logs/a.log" printed ${i}` }));
+  const parts = splitItems(list, 3);
+  assert.deepEqual(parts.map(part => part.length), [30, 30]);
+  assert(parts[0].every(i => i.n % 2) && parts[1].every(i => i.n % 2 === 0));
+  assert.deepEqual(splitItems(list, 1), [list]);
+  assert.deepEqual(splitItems(list.slice(0, 30), 3).length, 1);
+});
+
+test('the check does not think longer than looking things up needs', async t => {
+  const variants = ['low', 'medium', 'xhigh'].map(id => ({ id }));
+  const run = async (model, options, models) => {
+    const host = await setup(t, { brain: null, options });
+    host.models = models ?? [{ providerID: 'p', id: 'm', variants }];
+    host.session(MAIN).info.model = model;
+    await call(host, { action: 'start', items: ['A'] });
+    await call(host, { action: 'update', updates: [done(1)] });
+    assert.match(await call(host, { action: 'finish' }), /The job is complete/);
+    return checkSessions(host)[0].info.model;
+  };
+  assert.deepEqual(await run({ providerID: 'p', id: 'm', variant: 'xhigh' }), { providerID: 'p', id: 'm', variant: 'medium' });
+  assert.deepEqual(await run({ providerID: 'p', id: 'm', variant: 'low' }), { providerID: 'p', id: 'm', variant: 'low' });
+  assert.deepEqual(await run({ providerID: 'p', id: 'm' }), { providerID: 'p', id: 'm' });
+  assert.deepEqual(await run({ providerID: 'p', id: 'm', variant: 'xhigh' }, {}, [{ providerID: 'p', id: 'm', variants: [{ id: 'xhigh' }] }]), { providerID: 'p', id: 'm', variant: 'xhigh' });
+  assert.deepEqual(await run({ providerID: 'p', id: 'm' }, { finalCheckModel: 'p/n#xhigh' }), { providerID: 'p', id: 'n', variant: 'xhigh' });
+});
+
+test('when the time is up, what the check settled counts and the rest is named, without a second run', async t => {
+  const asked = [];
+  const host = await setup(t, { brain: null, options: { finalCheckTimeoutMs: 1_000 }, check: async (ctx, messages) => {
+    asked.push(messages[0].text);
+    ctx.say('1 | confirmed | seen in a.log\nNow I open 3. open questions, then the rest.');
+    await delay(1_600);
+  } });
+  await call(host, { action: 'start', items: ['A', 'B', 'C'] });
+  await call(host, { action: 'update', updates: [done(1), done(2), done(3)] });
+  const said = await call(host, { action: 'finish' });
+  assert.match(said, /The check is done[\s\S]*did not get to these[^\n]*: 2, 3\./);
+  assert.equal(list(host).status, 'done');
+  assert.deepEqual(items(host).map(i => i.check_state), ['confirmed', '', '']);
+  assert.equal(host.syntheticCalls.filter(c => /time is nearly up/.test(c.text)).length, 1);
+  await delay(1_800);
+  assert.equal(asked.filter(text => /You are the final check/.test(text)).length, 1);
+});
+
+test('a check that ran out of time with nothing settled is not started over', async t => {
+  const host = await setup(t, { brain: null, options: { finalCheckTimeoutMs: 1_000 }, check: async () => { await delay(1_300); } });
+  await call(host, { action: 'start', items: ['A'] });
+  await call(host, { action: 'update', updates: [done(1)] });
+  assert.match(await call(host, { action: 'finish' }), /took too long\); say so in the answer/);
+  assert.equal(checkSessions(host).length, 1);
+  assert.equal(list(host).status, 'done');
+  await delay(400);
 });
 
 test('questions only the user can settle come last, after the check, and then it waits', async t => {
