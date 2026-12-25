@@ -250,6 +250,8 @@ The first version to be published to npm.
 
 ### Fixed
 
+- A worker is no longer reminded in the moment between a message arriving and
+  the turn it starts.
 - The reminder about unreviewed reports no longer goes out in the moment
   between another report arriving and the manager's turn starting on it.
 - If OpenCrew cannot open its mailbox at startup, `opencrew_list` now says

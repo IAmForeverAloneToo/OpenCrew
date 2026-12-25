@@ -434,7 +434,7 @@ test('a busy worker or one waiting on its own requests is never reminded', async
 });
 
 test('a worker whose long wait just ended is not reminded while the news is on its way', async t => {
-  const { host } = await setup(t, { label: 'e2e-wait-ended', stallAfterMs: 400 });
+  const { host } = await setup(t, { label: 'e2e-wait-ended', stallAfterMs: 1_000 });
   host.addSession('ses_peer', { title: 'Peer' });
   const waiter = await hire(host, 'waiter');
   await host.settle();
@@ -453,7 +453,8 @@ test('a worker whose long wait just ended is not reminded while the news is on i
   await assign(host, 'waiter', 'Ask the peer.');
   await host.until(() => host.inbox('ses_peer').length === 1, { what: 'the request' });
   // The worker waits idle for longer than a stall window: that is expected.
-  await new Promise(resolve => setTimeout(resolve, 700));
+  // (Three windows would end the wait, so a slow machine needs room here.)
+  await new Promise(resolve => setTimeout(resolve, 1_200));
   // The settle notice is refused a few times, so it sits in the mailbox while
   // the stall watch runs with the worker idle and no longer waiting.
   host.fault(input => input.sessionID === waiter && /is settled/.test(input.text), 'refuse', 4);
@@ -462,6 +463,21 @@ test('a worker whose long wait just ended is not reminded while the news is on i
   await host.call('opencrew_answer', { request_id, text: '42' }, { sessionID: 'ses_peer' });
   await host.until(() => reportsTo(host, MANAGER, 'submitted').length === 1, { what: 'the result', timeout: 10_000 });
   assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind IN ('nudge','stall')`).n, 0);
+});
+
+test('no reminder in the moment between mail arriving and the turn it starts', async t => {
+  const { host } = await setup(t, { label: 'e2e-mail-arrived', stallAfterMs: 800 });
+  const worker = await hire(host, 'reader');
+  await host.settle();
+  host.session(worker).brain = async () => {};
+  await assign(host, 'reader', 'Read it.');
+  await host.settle();
+  await new Promise(resolve => setTimeout(resolve, 500));
+  host.session(worker).disabled = true;       // the message arrives, its turn has not started
+  await host.call('opencrew_send', { to: worker, text: 'One more thing.' }, { sessionID: MANAGER });
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal(host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind='nudge'`).n, 0);
+  await host.until(() => host.row(`SELECT COUNT(*) n FROM assignment_outbox WHERE kind='nudge'`).n === 1, { what: 'the reminder, once nothing came of it' });
 });
 
 test('a blocked worker wakes the manager once, and a retry with clarification completes', async t => {

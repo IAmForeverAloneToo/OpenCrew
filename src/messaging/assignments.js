@@ -2030,6 +2030,12 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
     ).get(workerSession));
   }
 
+  // Mail that just arrived starts a turn, but the session still looks idle
+  // until that turn begins.
+  function lastMailAt(workerSession) {
+    return Number(db.prepare(`SELECT MAX(delivered_at) n FROM mail WHERE to_session=? AND status='delivered'`).get(workerSession)?.n ?? 0);
+  }
+
   // Writes one watch message for the exact current attempt, or nothing if the
   // attempt moved on or the same step was already taken (by this or another
   // instance). Returns the created outbox or null.
@@ -2117,7 +2123,8 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
         await send(row, 'stall', { reason: 'model-error', text: 'its last turn ended with an error.' });
         continue;
       }
-      const last = Math.max(task.admitted_at ?? 0, idleAt, lastProgressAt(attempt.id), nudge?.admitted_at ?? 0, waitEndedAt(attempt.worker_session));
+      const last = Math.max(task.admitted_at ?? 0, idleAt, lastProgressAt(attempt.id), nudge?.admitted_at ?? 0,
+        waitEndedAt(attempt.worker_session), lastMailAt(attempt.worker_session));
       if (now - last < stallAfterMs) continue;
       if (!nudge) await send(row, 'nudge');
       else await send(row, 'stall', { reason: 'no-report' });
