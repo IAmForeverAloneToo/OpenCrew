@@ -117,7 +117,7 @@ form. Invalid values fall back to the default instead of stopping OpenCrew.
 | `finalCheck` | `true` | A separate session checks the result before the job counts as done. `false` skips it. |
 | `finalCheckModel` | the `strong` tier, else the session's model | The model of that check, as `provider/model`. |
 | `finalCheckSessions` | `3` | How many sessions may share one check of a long list. |
-| `finalCheckTimeoutMs` | `600000` (10 min) | How long one check may take. What it settled by then counts. |
+| `finalCheckStallMs` | `900000` (15 min) | A check session in which nothing at all happens for this long counts as hung. What it settled counts, and a new session checks the rest. A check that works has no time limit. |
 | `keepGoingMaxRounds` | `60` | How often one job may be sent back to its open items before it stops and tells you. |
 | `retentionDays` | `30` | How long delivered or failed mail, finished conversations and ask answers are kept. Workers, assignments and anything they still point to are kept. `0` keeps everything. |
 | `panelActions` | `true` | `false` makes the [panel](panel.md) read-only. |

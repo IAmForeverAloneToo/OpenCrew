@@ -23,9 +23,10 @@ The first version to be published to npm.
 
 - **The final check is faster and cheaper.** It no longer takes over a high
   effort setting from the session, splits a list of more than 30 items over up
-  to three sessions, reads each source once, and stops after 10 minutes with
-  what it settled. Before, a check could run for 20 minutes and then start
-  over. New options: `finalCheckSessions` and `finalCheckTimeoutMs`. See
+  to three sessions, reads each source once, and sees only the start and end
+  of very long command output. It has no time limit: a check that works
+  finishes the whole list. Before, a check was cut off after 20 minutes and
+  started over. New options: `finalCheckSessions` and `finalCheckStallMs`. See
   [keep going](docs/keep-going.md#cost-and-data).
 - The panel's icons (refresh, settings, close, arrows, checklist marks) are
   redrawn as clean line icons that no longer depend on the computer's fonts.

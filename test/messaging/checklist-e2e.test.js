@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CHECKLIST_TOOL as TOOL, parseVerdicts, splitItems } from '../../src/messaging/checklist.js';
+import { CHECKLIST_TOOL as TOOL, capOutput, parseVerdicts, splitItems } from '../../src/messaging/checklist.js';
 import { createHost, diligentWorker } from './e2e-host.js';
 
 const MAIN = 'ses_main';
@@ -243,32 +243,74 @@ test('the check does not think longer than looking things up needs', async t => 
   assert.deepEqual(await run({ providerID: 'p', id: 'm' }, { finalCheckModel: 'p/n#xhigh' }), { providerID: 'p', id: 'n', variant: 'xhigh' });
 });
 
-test('when the time is up, what the check settled counts and the rest is named, without a second run', async t => {
-  const asked = [];
-  const host = await setup(t, { brain: null, options: { finalCheckTimeoutMs: 1_000 }, check: async (ctx, messages) => {
-    asked.push(messages[0].text);
-    ctx.say('1 | confirmed | seen in a.log\nNow I open 3. open questions, then the rest.');
-    await delay(1_600);
-  } });
+const threeDone = async (host) => {
   await call(host, { action: 'start', items: ['A', 'B', 'C'] });
   await call(host, { action: 'update', updates: [done(1), done(2), done(3)] });
-  const said = await call(host, { action: 'finish' });
-  assert.match(said, /The check is done[\s\S]*did not get to these[^\n]*: 2, 3\./);
-  assert.equal(list(host).status, 'done');
-  assert.deepEqual(items(host).map(i => i.check_state), ['confirmed', '', '']);
-  assert.equal(host.syntheticCalls.filter(c => /time is nearly up/.test(c.text)).length, 1);
-  await delay(1_800);
-  assert.equal(asked.filter(text => /You are the final check/.test(text)).length, 1);
+};
+
+test('a check that still works is never cut short', async t => {
+  let ended = 0;
+  const host = await setup(t, { brain: null, options: { finalCheckStallMs: 1_000 }, check: async (ctx) => {
+    // Three times as long as a session may show no sign of life.
+    for (let i = 0; i < 10; i += 1) { await delay(300); ctx.say(`Step ${i}`); }
+    ended += 1;
+    ctx.say('1 | confirmed | ok\n2 | confirmed | ok\n3 | confirmed | ok');
+  } });
+  await threeDone(host);
+  assert.match(await call(host, { action: 'finish' }), /The job is complete/);
+  assert.equal(ended, 1);
+  assert.equal(host.syntheticCalls.filter(c => c.metadata?.kind === 'final_check').length, 1, 'nothing hurries it');
+  assert.deepEqual(items(host).map(i => i.check_state), ['confirmed', 'confirmed', 'confirmed']);
 });
 
-test('a check that ran out of time with nothing settled is not started over', async t => {
-  const host = await setup(t, { brain: null, options: { finalCheckTimeoutMs: 1_000 }, check: async () => { await delay(1_300); } });
-  await call(host, { action: 'start', items: ['A'] });
-  await call(host, { action: 'update', updates: [done(1)] });
-  assert.match(await call(host, { action: 'finish' }), /took too long\); say so in the answer/);
+test('a check that stops halfway goes on until it has reported every item', async t => {
+  let turn = 0;
+  const host = await setup(t, { brain: null, check: async (ctx) => { turn += 1; ctx.say(`${turn}. confirmed - seen`); } });
+  await threeDone(host);
+  assert.match(await call(host, { action: 'finish' }), /The job is complete/);
+  assert.equal(turn, 3);
   assert.equal(checkSessions(host).length, 1);
+  assert.deepEqual(items(host).map(i => i.check_state), ['confirmed', 'confirmed', 'confirmed']);
+});
+
+test('what a hung check had settled counts, and the rest is checked in a new session', async t => {
+  const asked = [];
+  const host = await setup(t, { brain: null, options: { finalCheckStallMs: 1_000 }, check: async (ctx, messages) => {
+    asked.push(messages[0].text);
+    if (asked.length === 1) { ctx.say('1 | confirmed | seen in a.log\nNow I open 3. open questions, then the rest.'); await delay(3_000); return; }
+    ctx.say('2 | open | wrong\n3 | confirmed | ok\nNEW | A summary is missing');
+  } });
+  await threeDone(host);
+  const said = await call(host, { action: 'finish' });
+  assert.match(said, /2\. \[open\] B[\s\S]*4\. \[open\] A summary is missing/);
+  assert.equal(checkSessions(host).length, 2);
+  assert.doesNotMatch(asked[1], /^1\. A\n   status/m);
+  assert.match(asked[1], /listed only so that you know what is covered:\n1\. A\n/);
+  assert.match(asked[1], /NEW \|/, 'the comparison with the user\'s words was not done yet');
+  assert.deepEqual(items(host).map(i => i.check_state), ['confirmed', 'open', 'confirmed', '']);
+});
+
+test('items no check gets to are named in the answer', async t => {
+  let runs = 0;
+  const host = await setup(t, { brain: null, check: async (ctx) => {
+    runs += 1;
+    if (runs === 1) ctx.say('1 | confirmed | ok');
+    throw { modelError: { message: 'Overloaded' } };
+  } });
+  await threeDone(host);
+  assert.match(await call(host, { action: 'finish' }), /The check is done[\s\S]*did not get to these[^\n]*: 2, 3\./);
+  assert.equal(runs, 2);
   assert.equal(list(host).status, 'done');
-  await delay(400);
+});
+
+test('a check session reads the start and end of a very long output', async t => {
+  const text = `first ${'x'.repeat(50_000)} last`;
+  const array = { content: [{ type: 'text', text }, { type: 'image' }] }, plain = { content: text }, short = { content: 'short' };
+  for (const result of [array, plain, short]) capOutput(result);
+  assert(array.content[0].text.length < 12_500);
+  assert.match(array.content[0].text, /^first [\s\S]*38011 characters left out[\s\S]* last$/);
+  assert.equal(plain.content, array.content[0].text);
+  assert.equal(short.content, 'short');
 });
 
 test('questions only the user can settle come last, after the check, and then it waits', async t => {

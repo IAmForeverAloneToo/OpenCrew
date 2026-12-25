@@ -10,8 +10,9 @@
 //     a stronger model where one is set) compares the user's own
 //     words with the checklist and the real files. It confirms items, reopens
 //     them with a reason, or adds what the list missed. A long list is split
-//     over several check sessions that run at the same time, each check has a
-//     time limit, and what it settled before the limit counts.
+//     over several check sessions that run at the same time. A check that
+//     works is never cut short; only one that shows no sign of life for a long
+//     time is ended, and what it had not settled goes to a new check session.
 // Only then is the job done and the final answer due.
 //
 // What ends it early: the user presses Stop, or asks in their own words (the
@@ -46,8 +47,8 @@ const MAX_CHECKS = 3;
 const MAX_FAILURES = 6;
 const MAX_IDLE_MS = 24 * 60 * 60_000;    // closed for a day: ask before going on
 const MAX_WAIT_MS = 30 * 60_000;         // background work that shows no sign of life
-const DEFAULT_CHECK_MS = 10 * 60_000;      // one check, all its parts together
-const WRAP_UP_AT = 0.7;                    // share of that time after which it is asked for its verdicts
+const DEFAULT_STALL_MS = 15 * 60_000;     // a check session in which nothing at all happened this long hangs
+const CHECK_OUTPUT = 12_000;               // characters of one command's output a check session reads
 const PART_ITEMS = 30;                     // items one check session takes on
 const DEFAULT_PARTS = 3;                   // check sessions at the same time, at most
 // Looking results up in files gains little from long thinking, and the check
@@ -81,7 +82,7 @@ export function readChecklistOptions(options = {}) {
     maxRounds: number(options.keepGoingMaxRounds, DEFAULT_MAX_ROUNDS, 1, 1000),
     settleMs: number(options.keepGoingSettleMs, DEFAULT_SETTLE_MS, 0, 600_000),
     deadMs: number(options.keepGoingDeadMs, DEFAULT_DEAD_MS, 10, 3_600_000),
-    checkMs: number(options.finalCheckTimeoutMs, DEFAULT_CHECK_MS, 1_000, 3_600_000),
+    stallMs: number(options.finalCheckStallMs, DEFAULT_STALL_MS, 1_000, 24 * 3_600_000),
     parts: number(options.finalCheckSessions, DEFAULT_PARTS, 1, 8),
   });
 }
@@ -165,6 +166,22 @@ export function parseVerdicts(text, numbers, { strict = false } = {}) {
     if (m && !/^(none|n\/a|nothing)\b/i.test(m[1])) added.push(clean(m[1]));
   }
   return { verdicts, added };
+}
+
+/**
+ * Cuts a long command output down to its start and end. Everything a check
+ * session prints is paid for again at each of its later steps.
+ */
+export function capOutput(result, max = CHECK_OUTPUT) {
+  const cut = (text) => {
+    if (typeof text !== 'string' || text.length <= max) return text;
+    const head = Math.floor(max * 0.75), tail = max - head;
+    return `${text.slice(0, head)}\n\n[opencrew] ${text.length - max} characters left out here. Don't print this again: count, or select the lines and fields you need.\n\n${text.slice(-tail)}`;
+  };
+  if (!result || typeof result !== 'object') return;
+  if (typeof result.content === 'string') result.content = cut(result.content);
+  else if (Array.isArray(result.content)) result.content = result.content.map(part => (part?.type === 'text' ? { ...part, text: cut(part.text) } : part));
+  else if (typeof result.output === 'string') result.output = cut(result.output);
 }
 
 /**
@@ -516,8 +533,7 @@ export function createChecklists({ db, session, getSessionInfo, sessionState, op
         if (signal?.aborted) throw e;
         log(`final check of ${list.id} failed: ${e?.message ?? e}`);
         note(list.id, 'check', `the check could not run: ${e?.message ?? e}`);
-        // A check that ran out of time would only do so again.
-        if (list.failures < 1 && !e?.tooLong) {
+        if (list.failures < 1) {
           patch(list.id, { failures: list.failures + 1 });
           return `The check could not run (${oneLine(e?.message ?? e, 200)}). Call finish once more.`;
         }
@@ -545,13 +561,12 @@ export function createChecklists({ db, session, getSessionInfo, sessionState, op
     } finally { finishing.delete(sessionID); }
   }
 
-  // part: the items this session checks. The first part of the first check
-  // also compares the whole list with what the user wrote.
-  function checkPrompt(list, part, { first, all, number, count }) {
+  // part: the items this session checks. whole: it also compares the whole
+  // list (all) with what the user wrote.
+  function checkPrompt(list, part, { first, whole, all, count }) {
     const items = part.map(i => [`${i.n}. ${i.text}`, `   status: ${i.status}`, `   result: ${i.result}`, `   evidence: ${i.evidence}`,
       ...(i.needed ? [`   needed: ${i.needed}`] : []),
       ...(i.check_state === 'open' || i.check_note ? [`   the last check said: ${i.check_note}`] : [])].join('\n')).join('\n');
-    const whole = first && number === 1;
     const said = db.prepare('SELECT text FROM checklist_words WHERE list_id=? ORDER BY at').all(list.id).map(row => row.text).join('\n---\n') || list.title;
     const others = all.filter(i => !part.includes(i));
     return `You are the final check of a job that another session did for a user. You did none of it, and its claims are not proof. Don't change any file.
@@ -579,7 +594,7 @@ The user is waiting, so be quick:
 - Once the evidence settles an item, leave it. Don't prove it a second way.
 - Re-run a command or test only if it just reads and an item depends on its output.
 
-This replaces your usual report format. Write only verdict lines, one per item, exactly in this form, with at most 25 words each. Write them as soon as items are settled, above your next command, and each item once:
+This replaces your usual report format. Write only verdict lines, one per item, exactly in this form, with at most 10 words for a confirmed item and 30 for an open one. Write them as soon as items are settled, above your next command, and each item once:
 <number> | confirmed | <what shows it>
 <number> | open | <what is wrong or missing, and where to look>${whole ? `
 End with one line for each result the user asked for that no item covers, or with "NEW | none":
@@ -609,35 +624,50 @@ NEW | <what is missing>` : ''}`;
     return sessionState(info) === 'idle' && info.outcome !== 'failed' && now() - Number(info.time?.idle) < CACHE_MS ? info.id : null;
   }
 
+  // Checks every item. Items left without a verdict because their session
+  // failed or hung go to new sessions once.
   async function runCheck(list, parts, first, signal) {
+    const all = parts.flat();
+    const verdicts = new Map(), added = [];
+    let whole = first, problem = '';
+    for (let attempt = 0; parts.length && attempt < 2; attempt += 1) {
+      const outcome = await runParts(list, parts, { first, whole, all, signal });
+      for (const [n, verdict] of outcome.verdicts) verdicts.set(n, verdict);
+      added.push(...outcome.added);
+      if (!verdicts.size) throw new Error(outcome.problem || 'the check gave no verdicts');
+      problem = outcome.problem;
+      if (!problem) break;
+      whole &&= !outcome.compared;
+      parts = splitItems(all.filter(i => !verdicts.has(i.n)), config.parts).filter(part => part.length);
+      if (parts.length && !attempt) note(list.id, 'check', `${problem}; checking ${parts.flat().length} item(s) again`);
+    }
+    return { verdicts, added, problem };
+  }
+
+  async function runParts(list, parts, { first, whole, all, signal }) {
     const caller = await getSessionInfo(list.session_id);
     const model = await checkModel(caller);
     const reuse = first ? null : await sessionToReuse(list, parts);
-    const started = now();
-    const all = parts.flat();
     const results = await Promise.allSettled(parts.map((part, k) => runPart(list, part, {
-      caller, model, signal, started, reuse, prompt: checkPrompt(list, part, { first, all, number: k + 1, count: parts.length }),
+      caller, model, signal, reuse, prompt: checkPrompt(list, part, { first, whole: whole && k === 0, all, count: parts.length }),
       title: `Final check${parts.length > 1 ? ` ${k + 1}/${parts.length}` : ''}: ${list.title}`,
     })));
     signal?.throwIfAborted();
-    const used = results.map(r => r.value?.id).filter(Boolean);
-    patch(list.id, { check_session: parts.length === 1 && used.length === 1 ? used[0] : '' });
-    const failed = results.filter(r => r.status === 'rejected').map(r => r.reason);
+    const last = results.length === 1 && results[0].value;
+    patch(list.id, { check_session: last && !last.problem ? last.id : '' });
     const verdicts = new Map(), added = [];
-    let late = false;
     for (const { value } of results) {
       if (!value) continue;
       for (const [n, verdict] of value.verdicts) verdicts.set(n, verdict);
       added.push(...value.added);
-      late ||= value.late;
     }
-    if (!verdicts.size) throw failed.find(e => !e?.tooLong) ?? failed[0] ?? new Error('the check gave no verdicts');
-    return { verdicts, added, problem: late || failed.some(e => e?.tooLong) ? 'the time was up' : failed.length ? oneLine(failed[0]?.message ?? failed[0], 200) : '' };
+    const problem = results.map(r => (r.status === 'rejected' ? r.reason?.message ?? String(r.reason) : r.value.problem)).find(Boolean) ?? '';
+    return { verdicts, added, compared: results[0].status === 'fulfilled' && !results[0].value.problem, problem: oneLine(problem, 200) };
   }
 
   async function openCheckSession(list, caller, model, title) {
     const base = { parentID: list.session_id, title, ...(model ? { model } : {}),
-      permissions: [...workerPermissionRules(caller), ...['edit', 'subagent', 'question', 'opencrew_*'].map(action => ({ action, resource: '*', effect: 'deny' }))] };
+      permissions: [...workerPermissionRules(caller), ...['edit', 'subagent', 'question', 'skill', 'opencrew_*'].map(action => ({ action, resource: '*', effect: 'deny' }))] };
     let created;
     try { created = await session.create({ ...base, agent: 'opencrew-reviewer' }); }
     catch { created = await session.create({ ...base, ...(caller?.agent ? { agent: caller.agent } : {}) }); }
@@ -649,31 +679,33 @@ NEW | <what is missing>` : ''}`;
     return id;
   }
 
-  async function runPart(list, part, { caller, model, prompt, title, started, reuse, signal }) {
+  // Resolves to the verdicts, and to the problem that ended it early, if any.
+  async function runPart(list, part, { caller, model, prompt, title, reuse, signal }) {
     const id = reuse ?? await openCheckSession(list, caller, model, title);
     // What it said in an earlier check doesn't count for this one.
     const before = reuse ? replies(await session.context({ sessionID: id })).length : 0;
     const numbers = part.map(i => i.n);
-    const send = text => session.synthetic({ sessionID: id, text, description: 'Final check', metadata: { source: 'opencrew', kind: 'final_check' } });
-    // Waits for the end of the turn; false when the time was up first.
-    let hurried = false;
+    // Anything that changes in the session shows that it works.
+    const pulse = async info => JSON.stringify([info.time, info.tokens, info.cost, toolCalls.get(id), (await session.context({ sessionID: id }))?.length]);
+    // Waits for the end of the turn, however long that takes. Only a session in
+    // which nothing happens any more is given up.
     const ask = async (text) => {
       const idleBefore = Number((await getSessionInfo(id))?.time?.idle) || 0;
-      await send(text);
+      await session.synthetic({ sessionID: id, text, description: 'Final check', metadata: { source: 'opencrew', kind: 'final_check' } });
+      let seen = '', movedAt = now(), lookedAt = 0;
       for (;;) {
         await delay(Math.min(1_000, Math.max(10, config.settleMs)), undefined, { signal });
         const info = await getSessionInfo(id);
         if (!info) throw new Error('the check session is gone');
         if (sessionState(info) === 'idle' && Number(info.time?.idle) > idleBefore) {
           if (info.outcome === 'failed') throw new Error('the check session\'s model call failed');
-          return true;
+          return;
         }
-        const spent = now() - started;
-        if (spent > config.checkMs) return false;
-        if (!hurried && spent > config.checkMs * WRAP_UP_AT) {
-          hurried = true;
-          await send('The time is nearly up. Run no more commands. Reply now with the verdict lines of every item you have looked at and not reported yet. Leave out items you have not looked at.');
-        }
+        if (now() - lookedAt < config.stallMs / 30) continue;
+        lookedAt = now();
+        const mark = await pulse(info);
+        if (mark !== seen) { seen = mark; movedAt = now(); }
+        else if (now() - movedAt > config.stallMs) throw new Error('the check session hung');
       }
     };
     const read = async () => {
@@ -695,23 +727,31 @@ NEW | <what is missing>` : ''}`;
         for (let i = 0; i < 20 && sessionState(await getSessionInfo(id)) === 'running'; i += 1) await delay(250);
       } catch { /* it may have ended */ }
     };
+    let outcome = { verdicts: new Map(), added: [] };
+    const collect = async () => {
+      const said = await read();
+      outcome = { verdicts: new Map([...outcome.verdicts, ...said.verdicts]), added: [...new Set([...outcome.added, ...said.added])] };
+    };
     try {
-      let inTime = await ask(prompt);
-      if (!inTime) await stop();
-      let outcome = await read();
-      const missing = numbers.filter(n => !outcome.verdicts.has(n));
-      if (inTime && missing.length && now() - started < config.checkMs * WRAP_UP_AT) {
-        inTime = await ask(`Reply with only the verdict lines for item(s) ${missing.join(', ')}: <number> | confirmed or open | <reason>`);
-        if (!inTime) await stop();
-        const again = await read();
-        outcome = { verdicts: new Map([...outcome.verdicts, ...again.verdicts]), added: outcome.added };
+      await ask(prompt);
+      await collect();
+      // It stopped before the end of its list (a session has a limit of steps):
+      // it goes on for as long as that brings new verdicts.
+      for (;;) {
+        const missing = numbers.filter(n => !outcome.verdicts.has(n));
+        if (!missing.length) break;
+        const had = outcome.verdicts.size;
+        await ask(`You have not reported item(s) ${missing.join(', ')} yet. Go on with them in the same way and write a verdict line for each.`);
+        await collect();
+        if (outcome.verdicts.size === had) break;
       }
-      if (!outcome.verdicts.size) throw Object.assign(new Error(inTime ? 'the check gave no verdicts' : 'the check took too long'), { tooLong: !inTime });
-      return { ...outcome, id, late: !inTime || hurried };
     } catch (e) {
       await stop();
-      throw e;
+      if (signal?.aborted) throw e;
+      try { await collect(); } catch { /* the session is gone */ }
+      return { ...outcome, id, problem: e?.message ?? String(e) };
     }
+    return { ...outcome, id, problem: numbers.every(n => outcome.verdicts.has(n)) ? '' : 'the check gave no verdict' };
   }
 
   function replies(messages) {
@@ -874,10 +914,17 @@ NEW | <what is missing>` : ''}`;
     else if (list?.status !== 'paused' && !instructed.has(sessionID) && await ownsJobs(sessionID)) await instruct(sessionID, WHEN);
   }
 
+  const toolCalls = new Map();   // check session of this process -> its finished tool calls
   const steps = new Map();   // session -> tool calls since the user's last message, while it has no checklist
   async function onToolResult(event) {
     const sessionID = event?.sessionID;
     if (typeof sessionID === 'string') alive(sessionID);
+    if (checkers.has(sessionID)) {
+      toolCalls.set(sessionID, (toolCalls.get(sessionID) ?? 0) + 1);
+      if (toolCalls.size > 100) toolCalls.delete(toolCalls.keys().next().value);
+      if (event.tool === 'shell') capOutput(event.result);
+      return;
+    }
     if (typeof sessionID !== 'string' || event.tool === CHECKLIST_TOOL || !recentWords.has(sessionID)) return;
     const count = (steps.get(sessionID) ?? 0) + 1;
     steps.set(sessionID, count);

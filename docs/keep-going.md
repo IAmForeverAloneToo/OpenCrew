@@ -72,7 +72,7 @@ The same as [plugin options](install.md#plugin-options):
 | `finalCheck` | `true` | `false` skips the separate check. |
 | `finalCheckModel` | the `strong` [tier](workers.md#model-tiers), else the session's own model | The model of the check, as `provider/model`. |
 | `finalCheckSessions` | `3` | How many sessions may share one check. A second one joins above 30 items, a third above 60. `1` always uses one. |
-| `finalCheckTimeoutMs` | `600000` (10 min) | How long one check may take. |
+| `finalCheckStallMs` | `900000` (15 min) | A check session in which nothing at all happens for this long counts as hung. |
 | `keepGoingMaxRounds` | `60` | How often one job may be sent back to its open items. |
 
 ## Cost and data
@@ -89,12 +89,16 @@ What keeps the check short:
   `provider/model#high` keeps the high effort.
 - **Parts.** More than 30 items are split over up to three sessions that work
   at the same time. Items that cite the same source stay together.
-- **A time limit.** After 7 of its 10 minutes the check is asked for the
-  verdicts it has. At 10 minutes it is stopped, and what it settled counts. It
-  is not started over.
+- **Reading less.** Each source is read once for all its items. Of a command
+  that prints more than 12,000 characters the check sees the start and the
+  end, because everything it reads is paid for again at each later step.
 - **Later checks look only at what was worked on again.** Within four minutes
   of the last check they go on in the same session. After that they start a
   new one, because the earlier reading would have to be paid for in full again.
+
+There is no time limit: a check that works always finishes the whole list. Only
+a check session in which nothing at all happens for 15 minutes counts as hung.
+It is ended, what it had settled counts, and a new session checks the rest.
 
 If the check is still slow or expensive, set `finalCheckModel` to a faster
 model.
