@@ -2241,8 +2241,11 @@ export function createAssignmentTools({ db, getSessionInfo, insertMail, admitMai
       if (!info || sessionState(info) !== 'idle' || info.outcome === 'failed') continue;
       const idleAt = info.time?.idle;
       if (typeof idleAt !== 'number' || !Number.isFinite(idleAt) || now - idleAt < wait) continue;
+      // A report that just arrived starts a new turn: remind after that one,
+      // covering both, not in the moment before it starts.
+      if (rows.some(row => row.admitted_at > idleAt && now - row.admitted_at < wait)) continue;
       // Only reports that reached the manager before its turn ended.
-      const due = rows.filter(row => idleAt > row.admitted_at);
+      const due = rows.filter(row => idleAt >= row.admitted_at);
       if (!due.length) continue;
       const created = recordReviewReminder(manager, due);
       if (!created) continue;

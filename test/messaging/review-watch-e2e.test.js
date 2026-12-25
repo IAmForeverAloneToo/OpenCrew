@@ -149,6 +149,28 @@ test('no reminder while the manager still has work out; then one reminder covers
   assert.equal(reminders(host).length, 1);
 });
 
+test('no reminder in the moment between a report arriving and the turn it starts', async t => {
+  const host = await setup(t, { manager: forgetfulManager(), reviewAfterMs: 400, worker: async () => {} });
+  const a = await hire(host, 'alpha');
+  const b = await hire(host, 'beta');
+  const first = await assign(host, 'alpha', 'Part one.');
+  const second = await assign(host, 'beta', 'Part two.');
+  await host.settle();
+  await host.call('opencrew_report', { attempt_id: first.attemptId, state: 'submitted', text: 'one done' }, { sessionID: a });
+  await managerIdle(host);
+  await delay(450);
+  const manager = host.session(MANAGER);
+  manager.disabled = true;       // the second report arrives, its turn has not started
+  await host.call('opencrew_report', { attempt_id: second.attemptId, state: 'submitted', text: 'two done' }, { sessionID: b });
+  await delay(200);
+  assert.equal(reminders(host).length, 0);
+  manager.disabled = false;
+  host.wake(manager);
+  await managerIdle(host);
+  await host.until(() => reminders(host).length === 1, { what: 'the reminder' });
+  assert.match(reminders(host)[0].text, /2 submitted report\(s\)/);
+});
+
 test('no reminder while a report is still on its way to the manager', async t => {
   const host = await setup(t, { manager: forgetfulManager(), worker: async (ctx, messages) => {} });
   const a = await hire(host, 'alpha');

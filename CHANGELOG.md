@@ -249,6 +249,8 @@ The first version to be published to npm.
 
 ### Fixed
 
+- The reminder about unreviewed reports no longer goes out in the moment
+  between another report arriving and the manager's turn starting on it.
 - If OpenCrew cannot open its mailbox at startup, `opencrew_list` now says
   why (for example a locked or damaged file) instead of OpenCrew's tools
   silently missing.
