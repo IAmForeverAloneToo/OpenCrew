@@ -25,6 +25,7 @@ import {
   atPanelDirectory, atPanelLocation, readCrewRunPage, readCrewWorkPage,
   readExactSessionInfo, readManagerID, readRunInput, readWorkInput,
 } from './crew-board.js';
+import { ALL_SESSIONS_KEYS } from './crew-settings.js';
 import { oneLineText, readCrewOverview, taskSummary } from './crew-overview.js';
 
 // A distinct id so a future RPC in the same plugin cannot shadow this one.
@@ -778,7 +779,8 @@ export function makePanelHandlers({
 
     // The crew settings of this session (crew-settings.js): read them, or
     // change some and read them back. A change counts as a panel action, so
-    // panelActions: false makes them read-only too.
+    // panelActions: false makes them read-only too, all but keepGoing and
+    // finalCheck.
     async crewSettings(input) {
       let manager;
       let change = null;
@@ -797,7 +799,10 @@ export function makePanelHandlers({
       if (!managerInfo) return { status: 'unavailable', reason: UNAVAILABLE_REASON };
       if (!settings || typeof settings.read !== 'function') return { status: 'disabled', reason: 'Crew settings are not available in this install.' };
       if (change) {
-        if (!canAct) return failure('DISABLED', 'Panel actions are turned off for this plugin (panelActions: false), so crew settings are read-only.');
+        // What a session does by itself can always be turned off, also from a
+        // read-only panel.
+        const readOnly = [...Object.keys(change.set), ...change.reset].some(key => !ALL_SESSIONS_KEYS.includes(key));
+        if (!canAct && readOnly) return failure('DISABLED', 'Panel actions are turned off for this plugin (panelActions: false), so crew settings are read-only.');
         if (managerInfo.time?.archived != null) return { status: 'unavailable', reason: UNAVAILABLE_REASON };
         try {
           settings.write(manager, change);

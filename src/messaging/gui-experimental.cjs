@@ -815,6 +815,7 @@ const CREW_FIELDS = [
     [0, 900_000, 1_800_000, 3_600_000, 7_200_000]],
   ['reuseIdleWorkers', 'Reuse idle workers', 'Follow-up work goes to a free worker instead of a new hire.', [true, false]],
 ];
+const CREW_WRITE_MS = 10_000;   // a change without an answer after this long is reported
 // What a main session does by itself: [key, title, hint]. Also set for all sessions.
 const SESSION_FIELDS = [
   ['keepGoing', 'Keep going until the job is done', 'For a job with several parts the session keeps a checklist and goes back to the open items by itself. Stop ends it at any time.'],
@@ -1594,7 +1595,7 @@ module.exports.default = gui.Plugin.define({
           backView: 'crew',        // the tab the settings view goes back to
           setScope: 'session',     // settings edits this session, or the default for all
           crew: null,              // last crewSettings reply for scopeKey
-          crewBusy: false,
+          crewWrites: [],          // crew setting changes on their way, oldest first
           setSig: '',              // what the settings view was drawn from
           theme: '',               // background whose decoration is built
           checkFold: {},           // checklists the person folded or unfolded, by id
@@ -3116,28 +3117,65 @@ module.exports.default = gui.Plugin.define({
           settings.set(target, key, value);
         }
 
-        async function writeCrew(change) {
+        // Changes are sent one after the other, so the last click wins. The
+        // controls show a change at once and stay usable while it is on its
+        // way: a slow or stuck OpenCode must not leave a switch greyed out.
+        let crewQueue = Promise.resolve();
+        function writeCrew(change) {
           const scope = currentScope();
           const client = scope.server && scope.server.client;
-          if (!scope.manager || !client || typeof client.rpc !== 'function' || state.crewBusy) return;
-          state.crewBusy = true;
+          if (!scope.manager || !client || typeof client.rpc !== 'function') return;
+          const write = { key: scope.key, change };
+          state.crewWrites.push(write);
           draw();
+          crewQueue = crewQueue.then(() => sendCrew(scope, client, write));
+        }
+
+        async function sendCrew(scope, client, write) {
+          // Say so when it takes long, but keep waiting: a second request beside
+          // an unanswered one could be handled first, and undo the last click.
+          const timer = setTimeout(() => {
+            if (currentScope().key !== scope.key || state.disposed) return;
+            state.notice = { tone: 'error', text: 'OpenCode has not answered yet. The change is saved once it does.' };
+            draw();
+          }, CREW_WRITE_MS);
+          if (timer && typeof timer.unref === 'function') timer.unref();
           let result;
           try {
-            result = await client.rpc(DEFINITION).crewSettings({ manager: scope.manager, ...change }, { location: { directory: scope.directory } });
+            result = await client.rpc(DEFINITION).crewSettings({ manager: scope.manager, ...write.change }, { location: { directory: scope.directory } });
           } catch (error) {
             result = { status: 'error', message: error && error.message ? String(error.message) : 'The request failed.' };
           }
-          state.crewBusy = false;
+          clearTimeout(timer);
+          state.crewWrites = state.crewWrites.filter((item) => item !== write);
           if (currentScope().key !== scope.key || state.disposed) return;
           if (result && result.status === 'ok') { state.crew = result; state.notice = null; }
           else state.notice = { tone: 'error', text: capitalize(text(result && (result.message || result.reason))) };
           draw();
         }
 
+        // The crew settings as they will be once the changes on their way are saved.
+        function crewShown() {
+          const crew = state.crew;
+          const key = currentScope().key;
+          const writes = state.crewWrites.filter((write) => write.key === key);
+          if (!crew || crew.status !== 'ok' || !writes.length) return crew;
+          const own = { ...crew.own };
+          const defaults = { ...crew.defaults };
+          const effective = { ...crew.effective };
+          for (const { change } of writes) {
+            for (const [name, value] of Object.entries(change.set || {})) {
+              if (change.all) { defaults[name] = value; if (!(name in own)) effective[name] = value; }
+              else { own[name] = value; effective[name] = value; }
+            }
+            for (const name of change.reset || []) { delete own[name]; effective[name] = defaults[name]; }
+          }
+          return { ...crew, own, defaults, effective };
+        }
+
         function settingsSig() {
           const id = currentScope().manager;
-          return JSON.stringify([id, state.setScope, settings.defaults(), id ? settings.own(id) : {}, state.crew, state.crewBusy]);
+          return JSON.stringify([id, state.setScope, settings.defaults(), id ? settings.own(id) : {}, crewShown()]);
         }
 
         function drawSettings() {
@@ -3182,8 +3220,10 @@ module.exports.default = gui.Plugin.define({
               (value) => { state.setScope = value; draw(); }) : null,
           ]));
 
-          const crew = state.crew;
-          // What a session does by itself, for this session or for all.
+          const crew = crewShown();
+          // What a session does by itself, for this session or for all. These
+          // switches are never greyed out, not even in a read-only panel: it
+          // must always be possible to turn off what runs by itself.
           if (crew && crew.status === 'ok' && crew.effective && typeof crew.effective.keepGoing === 'boolean') {
             const mine = crew.own || {};
             const from = forAll ? crew.defaults || {} : crew.effective;
@@ -3191,10 +3231,10 @@ module.exports.default = gui.Plugin.define({
               ...SESSION_FIELDS.map(([key, title, hint]) => {
                 const control = toggle(key, title, from[key] === true, (on) => {
                   const all = forAll ? { all: true } : {};
-                  void writeCrew(!forAll && on === crew.defaults[key] ? { reset: [key] } : { set: { [key]: on }, ...all });
+                  writeCrew(!forAll && on === crew.defaults[key] ? { reset: [key] } : { set: { [key]: on }, ...all });
                 });
-                if (!crew.actions || state.crewBusy || (key === 'finalCheck' && from.keepGoing !== true)) control.setAttribute('disabled', 'disabled');
-                return row(title, `${hint}${!forAll && key in mine ? ' Set for this session.' : ''}`, control);
+                const idle = key === 'finalCheck' && from.keepGoing !== true ? ' Not used while the switch above is off.' : '';
+                return row(title, `${hint}${idle}${!forAll && key in mine ? ' Set for this session.' : ''}`, control);
               }),
             ]));
           }
@@ -3241,15 +3281,15 @@ module.exports.default = gui.Plugin.define({
               if (forAll) { crewCard.appendChild(row(title, hint, h('span', { cls: 'ocw-badge', 'data-crew-default': key, text: crewValueLabel(defaults[key]) }))); continue; }
               const values = [...choices];
               if (key in mine && !values.includes(mine[key])) values.push(mine[key]);
-              const pick = h('select', { 'data-crew-crew-setting': key, 'aria-label': title, disabled: crew.actions && !state.crewBusy ? null : 'disabled' }, [
+              const pick = h('select', { 'data-crew-crew-setting': key, 'aria-label': title, disabled: crew.actions ? null : 'disabled' }, [
                 h('option', { value: '', text: `Default (${crewValueLabel(defaults[key])})` }),
                 ...values.map((value) => h('option', { value: String(value), text: crewValueLabel(value) })),
               ]);
               pick.value = key in mine ? String(mine[key]) : '';
               pick.addEventListener('change', () => {
                 const value = String(pick.value || '');
-                if (!value) { void writeCrew({ reset: [key] }); return; }
-                void writeCrew({ set: { [key]: key === 'reuseIdleWorkers' ? value === 'true' : Number(value) } });
+                if (!value) { writeCrew({ reset: [key] }); return; }
+                writeCrew({ set: { [key]: key === 'reuseIdleWorkers' ? value === 'true' : Number(value) } });
               });
               crewCard.appendChild(row(title, hint, pick));
             }

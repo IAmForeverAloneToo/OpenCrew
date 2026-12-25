@@ -16,7 +16,8 @@ The first version to be published to npm.
   and with the real files, and sends back what is wrong or missing. Stop it
   with OpenCode's Stop button, in the chat or in the panel. Turn it off for
   one session or all in the panel's Settings, or with the `keepGoing` and
-  `finalCheck` options. See [keep going](docs/keep-going.md).
+  `finalCheck` options; the switches always work, also in a read-only panel.
+  See [keep going](docs/keep-going.md).
 
 ### Changed
 

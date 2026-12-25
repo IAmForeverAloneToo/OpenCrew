@@ -67,8 +67,8 @@ seconds), `reuseIdleWorkers`, `keepGoing` and `finalCheck` (`true` or
 session that has no value of its own. `set` stores values,
 `reset` lists keys to go back to the default. `own` is what the session set,
 `defaults` the plugin options (or the value for all sessions) and `effective` what applies, including a value
-inherited from the lead of a sub-crew. A change needs panel actions on and
-emits `changed`. Stored in the `crew_settings` table; the panel's look
+inherited from the lead of a sub-crew. A change needs panel actions on,
+except for `keepGoing` and `finalCheck`, and emits `changed`. Stored in the `crew_settings` table; the panel's look
 settings are not sent to the server.
 
 `crewOverview` carries `checklist` when the session has one: `{id, title,

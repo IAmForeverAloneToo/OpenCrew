@@ -777,7 +777,7 @@ test('registration exposes the read methods and crewAct, and returns an idempote
 
 test('crewSettings reads and writes one manager\'s crew settings, read-only with actions off', async (t) => {
   const h = makeBoard(t, { sessions: [sessionInfo(MANAGER), sessionInfo(MANAGER_2, { archived: true })] });
-  const settings = createCrewSettings({ db: h.db, defaults: { stallAfterMs: 600_000, reviewAfterMs: 60_000, keepWarmMs: 3_600_000, reuseIdleWorkers: true } });
+  const settings = createCrewSettings({ db: h.db, defaults: { stallAfterMs: 600_000, reviewAfterMs: 60_000, keepWarmMs: 3_600_000, reuseIdleWorkers: true, keepGoing: true, finalCheck: true } });
   const store = { read: (manager) => ({ own: settings.own(manager), defaults: settings.defaults, effective: settings.effective(manager) }), write: settings.write };
   const notified = [];
   const actions = Object.fromEntries(['hire', 'assign', 'assignment', 'stop', 'fire'].map(key => [key, async () => ({})]));
@@ -805,6 +805,13 @@ test('crewSettings reads and writes one manager\'s crew settings, read-only with
   assert.equal(refused.status, 'error');
   assert.match(JSON.stringify(refused), /read-only/);
   assert.deepEqual(settings.own(MANAGER), { stallAfterMs: 120_000 });
+  const mixed = await off.crewSettings({ manager: MANAGER, set: { keepGoing: false, stallAfterMs: 0 } });
+  assert.equal(mixed.status, 'error');
+  assert.deepEqual(settings.own(MANAGER), { stallAfterMs: 120_000 });
+  const stopped = await off.crewSettings({ manager: MANAGER, set: { keepGoing: false } });
+  assert.equal(stopped.status, 'ok', 'keep going can be turned off from a read-only panel');
+  assert.equal(stopped.effective.keepGoing, false);
+  assert.equal((await off.crewSettings({ manager: MANAGER, set: { finalCheck: false }, all: true })).defaults.finalCheck, false);
 
   const none = makePanelHandlers({ context: CONTEXT, db: h.db, getSessionInfo: async () => sessionInfo(MANAGER) });
   assert.equal((await none.crewSettings({ manager: MANAGER })).status, 'disabled');

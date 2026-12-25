@@ -1885,7 +1885,8 @@ test('the switches turn keep going and the final check off for this session or f
     await settle();
     assert.equal(byAttr(m.root, 'data-crew-setting', 'keepGoing').checked, false);
     assert.match(allText(byAttr(m.root, 'data-crew-set', 'session')), /Set for this session/);
-    assert.equal(byAttr(m.root, 'data-crew-setting', 'finalCheck').attrs.disabled, 'disabled', 'nothing to check when it is off');
+    assert.equal(byAttr(m.root, 'data-crew-setting', 'finalCheck').attrs.disabled, undefined);
+    assert.match(allText(byAttr(m.root, 'data-crew-set', 'session')), /Not used while the switch above is off/);
     flip(m, 'keepGoing', true);
     await settle();
     pick(m, 'data-crew-scope', 'default');
@@ -1893,5 +1894,35 @@ test('the switches turn keep going and the final check off for this session or f
     await settle();
     assert.deepEqual(written(), [{ set: { keepGoing: false } }, { reset: ['keepGoing'] }, { set: { finalCheck: false }, all: true }]);
     assert.equal(byAttr(m.root, 'data-crew-setting', 'finalCheck').checked, false);
+  } finally { m.restore(); }
+});
+
+test('the keep going switches are never greyed out: not in a read-only panel, and not while OpenCode is slow to answer', async () => {
+  const both = { keepGoing: true, finalCheck: true };
+  let own = {};
+  const answers = [];     // changes that wait for their answer
+  const m = mount({ rpc: { crewSettings: async (input) => {
+    if (input.set || input.reset) await new Promise(resolve => answers.push(resolve));
+    if (input.set) own = { ...own, ...input.set };
+    for (const key of input.reset ?? []) delete own[key];
+    const base = crewReply({}, { actions: false });
+    return { ...base, own: { ...own }, defaults: { ...base.defaults, ...both }, effective: { ...base.effective, ...both, ...own } };
+  } } });
+  const state = () => ['keepGoing', 'finalCheck'].map(key => { const el = byAttr(m.root, 'data-crew-setting', key); return [el.checked, el.attrs.disabled]; });
+  try {
+    await settle();
+    await openSettings(m);
+    assert.deepEqual(state(), [[true, undefined], [true, undefined]]);
+    flip(m, 'keepGoing', false);
+    await settle();
+    assert.equal(answers.length, 1);
+    assert.deepEqual(state(), [[false, undefined], [true, undefined]], 'the click shows before the answer');
+    flip(m, 'keepGoing', true);
+    flip(m, 'keepGoing', false);
+    await settle();
+    assert.equal(answers.length, 1, 'one change at a time');
+    while (answers.length) { answers.shift()(); await settle(); }
+    assert.deepEqual(own, { keepGoing: false }, 'the last click wins');
+    assert.deepEqual(state(), [[false, undefined], [true, undefined]]);
   } finally { m.restore(); }
 });

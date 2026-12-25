@@ -143,6 +143,8 @@ on the OpenCrew entry (see [Plugin options](install.md#plugin-options)):
 }
 ```
 
+The switches for [keep going](keep-going.md) in Settings still work then.
+
 ## Settings
 
 The gear next to the refresh button opens **Settings**. Click it again, or a

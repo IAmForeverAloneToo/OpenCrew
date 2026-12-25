@@ -60,7 +60,8 @@ what the check sent back, and why it stopped.
 In the panel, open **Settings** (the gear). **Keep going until the job is
 done** turns it off for this session, or for every session under **All
 sessions**. **Check the result before it finishes** turns off only the
-separate check.
+separate check. Both switches work at any time, also while a job runs and in
+a panel that `panelActions: false` made read-only.
 
 The same as [plugin options](install.md#plugin-options):
 
