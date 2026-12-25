@@ -25,7 +25,7 @@ quick question.
    none of the work compares the results with what you wrote and with the
    real files. It confirms items, reopens them with the reason, or adds what
    the list missed. After three checks that still disagree, the answer tells
-   you both views. What the check could not get to in its time is named in the
+   you both views. Items that could not be checked are named in the
    answer as not checked.
 5. **Then the final answer**, with anything only you can settle at the end.
 
