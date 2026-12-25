@@ -21,6 +21,10 @@ The first version to be published to npm.
 
 ### Changed
 
+- The panel's icons (refresh, settings, close, arrows, checklist marks) are
+  redrawn as clean line icons that no longer depend on the computer's fonts.
+  The dot next to **Live** now moves while updates arrive, and Settings says
+  so when a reduced-motion setting is keeping the panel still.
 - **Big jobs go to the crew.** The hire tool and the manager skill now send a
   job with several parts or much to read to hired workers. Before, sessions
   tended to pick native subagents unless the request mentioned a crew.

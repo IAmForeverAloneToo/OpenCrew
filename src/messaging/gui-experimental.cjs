@@ -271,6 +271,33 @@ function sameDirectory(a, b) {
   return norm(a) === norm(b);
 }
 
+// ---- icons -----------------------------------------------------------------
+
+// Drawn here on a 16 px grid instead of typed as characters, so they look the
+// same whatever fonts the computer has. Each is a mask filled with the text
+// colour, so it follows the hover state and whatever background is on.
+const ICONS = {
+  gear: "<path stroke-width='1.3' d='M6.41 3.26L6.67 1.03L9.33 1.03L9.59 3.26L11.31 4.25L13.37 3.36L14.71 5.67L12.9 7.01L12.9 8.99L14.71 10.33L13.37 12.64L11.31 11.75L9.59 12.74L9.33 14.97L6.67 14.97L6.41 12.74L4.69 11.75L2.63 12.64L1.29 10.33L3.1 8.99L3.1 7.01L1.29 5.67L2.63 3.36L4.69 4.25z'/><circle stroke-width='1.3' cx='8' cy='8' r='2.1'/>",
+  refresh: "<path d='M13.5 8A5.5 5.5 0 1 1 11.6 3.9L13.5 5.5M13.5 2.2V5.5H10.2'/>",
+  close: "<path d='M4.5 4.5l7 7M11.5 4.5l-7 7'/>",
+  more: "<path stroke-width='3' d='M3.5 8h0M8 8h0M12.5 8h0'/>",
+  down: "<path d='M4.5 6.5L8 10L11.5 6.5'/>",
+  right: "<path d='M6.5 4.5L10 8L6.5 11.5'/>",
+  open: "<circle cx='8' cy='8' r='4.8'/>",
+  check: "<path stroke-width='1.8' d='M3.5 8.5L6.7 11.7L12.5 4.8'/>",
+  dash: "<path stroke-width='2' d='M4.5 8h7'/>",
+};
+const ICON_CSS = `
+.ocw-i{display:block;flex:none;width:16px;height:16px;background:currentColor;forced-color-adjust:none;
+  -webkit-mask:center/100% 100% no-repeat;mask:center/100% 100% no-repeat}
+${Object.entries(ICONS).map(([name, body]) => {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='#000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'>${body}</svg>`;
+  const url = `url("data:image/svg+xml,${svg.replace(/#/g, '%23').replace(/</g, '%3C').replace(/>/g, '%3E')}")`;
+  return `.ocw-i[data-icon=${name}]{-webkit-mask-image:${url};mask-image:${url}}`;
+}).join('\n')}
+`;
+const icon = (name, props) => h('span', { cls: 'ocw-i', 'data-icon': name, 'aria-hidden': 'true', ...props });
+
 // ---- styles ----------------------------------------------------------------
 
 const CSS = `
@@ -294,7 +321,7 @@ button.ocw-chip[aria-pressed=true]{border-color:currentColor;font-weight:600}
 button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-visible{outline:2px solid var(--oc-blue);outline-offset:1px}
 .ocw-group-head{display:flex;align-items:center;gap:6px;background:none;border:0;padding:2px 0;cursor:pointer;color:var(--oc-mute);text-align:left}
 .ocw-group-head>.ocw-section-title{margin:0}
-.ocw-caret{width:10px;font-size:10px}
+.ocw-group-head>.ocw-i{width:14px;height:14px;margin-left:-3px}
 .ocw-group{border:1px solid var(--oc-line);border-radius:9px;overflow:hidden;display:grid}
 .ocw-group>.ocw-card{border:0;border-radius:0;padding:0;gap:0}
 .ocw-group>.ocw-card+.ocw-card{border-top:1px solid var(--oc-line)}
@@ -327,8 +354,8 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 .ocw-dot[data-tone=amber]{background:var(--oc-amber)}.ocw-dot[data-tone=red]{background:var(--oc-red)}.ocw-dot[data-tone=blue]{background:var(--oc-blue)}
 /* Status motion. Working spins like OpenCode's busy mark: a 3 by 3 grid of
    dots with a lit hand stepping round it. With the manager and queued pulse
-   softly; needs you sends out a slow ring until the row is opened. Everything
-   else stands still, so motion always means something. --ocw-sync starts each
+   softly; needs you sends out a slow ring until the row is opened. The dot by
+   Live sends one out while updates are arriving. Everything else stands still, so motion always means something. --ocw-sync starts each
    animation on the wall clock, so a redraw continues it instead of restarting. */
 .ocw-dot[data-motion]{position:relative;justify-self:center}
 .ocw-dot[data-motion=spin]{width:12px;height:12px;border-radius:0;box-shadow:none;color:var(--oc-green);
@@ -339,10 +366,13 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
   color-mix(in srgb,currentColor 45%,transparent) 270deg 315deg,color-mix(in srgb,currentColor 75%,transparent) 315deg);
   animation:ocw-spin 1s steps(8) infinite;animation-delay:var(--ocw-sync,0s)}
 .ocw-dot[data-motion=pulse]{box-shadow:none;animation:ocw-pulse 2s ease-in-out infinite;animation-delay:var(--ocw-sync,0s)}
+.ocw-dot[data-motion=live]::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--oc-green);
+  animation:ocw-live 3s ease-in-out infinite;animation-delay:var(--ocw-sync,0s)}
 .ocw-dot[data-motion=attention]::after{content:'';position:absolute;inset:0;border-radius:50%;background:inherit;
   animation:ocw-ring 2.4s ease-out infinite;animation-delay:var(--ocw-sync,0s)}
 @keyframes ocw-spin{to{transform:rotate(1turn)}}
 @keyframes ocw-pulse{0%,100%{opacity:.4}50%{opacity:1}}
+@keyframes ocw-live{0%{transform:scale(1);opacity:.8}65%,100%{transform:scale(2.7);opacity:0}}
 @keyframes ocw-ring{0%{transform:scale(1);opacity:.6}70%,100%{transform:scale(2.6);opacity:0}}
 /* Reduced motion: the system setting, unless OpenCode's own motion setting
    (copied onto .ocw as data-host-motion) says full; or OpenCode's own. */
@@ -363,7 +393,8 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 .ocw-btn[data-kind=primary]{background:var(--oc-blue);border-color:var(--oc-blue);color:#fff}
 .ocw-btn[data-kind=danger]{color:var(--oc-red);border-color:color-mix(in srgb,var(--oc-red) 45%,transparent);background:transparent}
 .ocw-btn[data-kind=ghost]{background:transparent;border-color:transparent;color:var(--oc-mute)}
-.ocw-icon{background:none;border:0;padding:2px 4px;border-radius:4px;cursor:pointer;color:var(--oc-mute);font-size:14px;line-height:1}
+.ocw-icon{display:inline-flex;flex:none;background:none;border:0;padding:4px;border-radius:5px;cursor:pointer;color:var(--oc-mute)}
+.ocw-live>.ocw-icon+.ocw-icon{margin-left:-4px}
 .ocw-icon:hover{background:var(--oc-soft);color:inherit}
 .ocw-notice{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:7px;font-size:12px;overflow-wrap:anywhere}
 .ocw-notice[data-tone=ok]{background:color-mix(in srgb,var(--oc-green) 14%,transparent)}
@@ -392,7 +423,7 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 .ocw-reply>div:first-child{color:var(--oc-mute)}
 .ocw-actions{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .ocw-more{position:relative}
-.ocw-more>summary{list-style:none;cursor:pointer;color:var(--oc-mute);padding:3px 8px;border-radius:6px}
+.ocw-more>summary{list-style:none;cursor:pointer;color:var(--oc-mute);padding:5px 8px;border-radius:6px;width:fit-content}
 .ocw-more>summary::-webkit-details-marker{display:none}
 .ocw-more>summary:hover{background:var(--oc-soft);color:inherit}
 .ocw-more[open]>div{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
@@ -451,18 +482,16 @@ button.ocw-chip:focus-visible,.ocw-rowhead:focus-visible,.ocw-group-head:focus-v
 `;
 
 // ---- the settings view ----------------------------------------------------
-// The gear in the top bar opens it. The gear is a mask, so it takes the text
-// colour of whatever background is on.
-const GEAR_SVG = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill-rule='evenodd' d='M6.6 1h2.8l.4 2 1.3.6 1.7-1.1 2 2-1.1 1.7.6 1.3 2 .4v2.8l-2 .4-.6 1.3 1.1 1.7-2 2-1.7-1.1-1.3.6-.4 2H6.6l-.4-2-1.3-.6-1.7 1.1-2-2 1.1-1.7-.6-1.3-2-.4V6.6l2-.4.6-1.3-1.1-1.7 2-2 1.7 1.1 1.3-.6zM8 5.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 1 0 0-4.8z'/></svg>";
-const GEAR_URL = `url("data:image/svg+xml,${GEAR_SVG.replace(/</g, '%3C').replace(/>/g, '%3E')}")`;
+// The gear in the top bar opens it.
 const CHECKLIST_CSS = `
 .ocw-check{padding:9px 11px;display:grid;gap:7px;min-width:0}
 .ocw-check-bar{height:5px;border-radius:999px;background:color-mix(in srgb,currentColor 14%,transparent);overflow:hidden}
 .ocw-check-bar>span{display:block;height:100%;background:var(--ocw-accent,var(--oc-green));border-radius:inherit}
 .ocw-check-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:12px}
-.ocw-check-list>li{display:grid;grid-template-columns:14px minmax(0,1fr);gap:6px;overflow-wrap:anywhere}
+.ocw-check-list>li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:6px;overflow-wrap:anywhere}
 .ocw-check-list>li[data-item=done],.ocw-check-list>li[data-item=cannot]{color:var(--oc-mute)}
 .ocw-check-mark{text-align:center;font-weight:650}
+.ocw-check-mark>.ocw-i{margin-top:calc((1lh - 16px)/2)}
 .ocw-check-list>li[data-item=done]>.ocw-check-mark{color:var(--oc-green)}
 .ocw-check-list>li[data-item=user]>.ocw-check-mark{color:var(--oc-amber)}
 .ocw-check-list .ocw-meta{display:block}
@@ -472,7 +501,6 @@ const CHECKLIST_CSS = `
 
 const SETTINGS_CSS = `
 .ocw-titleline{display:flex;align-items:baseline;min-width:0}
-.ocw-gear{display:block;width:14px;height:14px;background:currentColor;-webkit-mask:${GEAR_URL} center/contain no-repeat;mask:${GEAR_URL} center/contain no-repeat}
 .ocw-icon[aria-pressed=true]{background:var(--oc-soft);color:inherit}
 .ocw-set{display:grid;gap:12px;min-width:0}
 .ocw-set-intro{margin:0;font-size:12px;color:var(--oc-mute)}
@@ -822,7 +850,8 @@ const SESSION_FIELDS = [
   ['finalCheck', 'Check the result before it finishes', "A separate session compares the results with what you asked. It uses extra tokens."],
 ];
 const CHECKLIST_BADGES = { active: ['Working', 'blue'], waiting: ['Waiting for you', 'amber'], checking: ['Checking', 'blue'], paused: ['Paused', 'amber'], done: ['Done', 'green'], off: ['Turned off', 'gray'] };
-const ITEM_MARKS = { open: ['○', 'Open'], done: ['✓', 'Done'], cannot: ['–', 'Can\'t be done'], user: ['?', 'Needs your answer'] };
+// [icon, or null for a question mark, name]
+const ITEM_MARKS = { open: ['open', 'Open'], done: ['check', 'Done'], cannot: ['dash', 'Can\'t be done'], user: [null, 'Needs your answer'] };
 function crewValueLabel(value) {
   if (value === true) return 'On';
   if (value === false || value === 0) return 'Off';
@@ -1144,7 +1173,6 @@ const THEME_CSS = `
 .ocw[data-theme=amber] .ocw-card[data-needs]>.ocw-rowhead :is(.ocw-rowtask,.ocw-rowago,.ocw-rowname){color:#170c00}
 .ocw[data-theme=amber] .ocw-card[data-needs]>.ocw-rowhead .ocw-badge{border-color:#170c00;color:#170c00}
 .ocw[data-theme=amber] .ocw-card[data-needs]>.ocw-rowhead .ocw-dot{background:#170c00}
-.ocw[data-theme=amber] .ocw-group-head .ocw-caret{width:auto}
 .ocw[data-theme=amber] .ocw-group{border-style:dashed}
 .ocw[data-theme=amber] .ocw-btn{background:none;font-weight:400}
 .ocw[data-theme=amber] .ocw-rowname,.ocw[data-theme=amber] .ocw-summary,.ocw[data-theme=amber] .ocw-set-title,.ocw[data-theme=amber] .ocw-choice-name{font-weight:400;color:#ffd27a}
@@ -1174,6 +1202,7 @@ const THEME_CSS = `
 .ocw[data-theme=incident] .ocw-title{font-size:16px;font-weight:700}
 .ocw[data-theme=incident] .ocw-tag{color:#ff8a8e;border:1px solid #6e2a2e}
 .ocw[data-theme=incident] :is(.ocw-live,.ocw-section-title,.ocw-ids){font-family:"IBM Plex Mono",${MONO}}
+.ocw:is([data-theme=incident],[data-theme=blueprint]) .ocw-live>.ocw-dot::after{display:none}
 .ocw[data-theme=incident] .ocw-live>.ocw-dot[data-tone=green]{background:#ff5a5f;box-shadow:0 0 8px #ff5a5f}
 .ocw[data-anim=on][data-theme=incident] .ocw-live>.ocw-dot[data-tone=green]{animation:ocw-rec 1.6s ease-in-out infinite}
 .ocw[data-theme=incident] .ocw-badge[data-tone=amber]{color:#ffcf70}.ocw[data-theme=incident] .ocw-badge[data-tone=green]{color:#9be3f2}.ocw[data-theme=incident] .ocw-badge[data-tone=blue]{color:#c4b8ff}
@@ -1377,14 +1406,17 @@ const THEME_CSS = `
 
 /* the pickers' little previews */
 .ocw-swatch{width:42px;height:32px;flex:none;border-radius:5px;border:1px solid var(--oc-line);position:relative;overflow:hidden}
-.ocw-swatch[data-swatch=rain]{background:linear-gradient(transparent 30%,#2fd567 30% 32%,transparent 32% 60%,#2fd567 60% 62%,transparent 62%) 6px 0/8px 100% repeat-x,#020703}
+.ocw-swatch[data-swatch=rain]{background:repeating-linear-gradient(transparent 0 2px,#020703 2px 3px),
+  linear-gradient(transparent,#2fd567 85%,#c9ffd9 85%) 4px 0/2px 18px no-repeat,linear-gradient(transparent,#2fd567 85%,#c9ffd9 85%) 11px 4px/2px 24px no-repeat,
+  linear-gradient(transparent,#2fd567 85%,#c9ffd9 85%) 18px 0/2px 12px no-repeat,linear-gradient(transparent,#2fd567 85%,#c9ffd9 85%) 25px 6px/2px 21px no-repeat,
+  linear-gradient(transparent,#2fd567 85%,#c9ffd9 85%) 32px 0/2px 21px no-repeat,#020703}
 .ocw-swatch[data-swatch=crt]{background:repeating-linear-gradient(transparent 0 2px,rgba(0,0,0,.35) 2px 3px),radial-gradient(#0a3a18,#010502)}
 .ocw-swatch[data-swatch=amber]{background:repeating-linear-gradient(transparent 0 2px,rgba(0,0,0,.35) 2px 3px),radial-gradient(#3a2200,#0a0500);box-shadow:inset 0 0 0 3px #0a0500,inset 0 0 0 5px #c98420}
 .ocw-swatch[data-swatch=hex]{background:repeating-linear-gradient(90deg,rgba(79,214,255,.35) 0 2px,transparent 2px 5px) 0 4px/100% 3px no-repeat,repeating-linear-gradient(90deg,rgba(79,214,255,.25) 0 2px,transparent 2px 5px) 0 12px/100% 3px no-repeat,repeating-linear-gradient(90deg,rgba(124,240,192,.25) 0 2px,transparent 2px 5px) 0 20px/100% 3px no-repeat,#0a0e16}
 .ocw-swatch[data-swatch=incident]{background:linear-gradient(90deg,transparent,#ff5a5f,transparent) 0 60%/100% 2px no-repeat,radial-gradient(ellipse at 100% 0,rgba(255,70,80,.35),transparent 60%),#0b0d11}
-.ocw-swatch[data-swatch=casefile]{background:linear-gradient(rgba(150,170,200,.18) 1px,transparent 1px) 0 0/6px 6px,linear-gradient(90deg,rgba(150,170,200,.18) 1px,transparent 1px) 0 0/6px 6px,#0c0e12;box-shadow:inset 0 6px 0 #2a1416}
+.ocw-swatch[data-swatch=casefile]{background:linear-gradient(#2a1416,#2a1416) 0 0/100% 6px no-repeat,linear-gradient(rgba(150,170,200,.18) 1px,transparent 1px) 0 0/6px 6px,linear-gradient(90deg,rgba(150,170,200,.18) 1px,transparent 1px) 0 0/6px 6px,#0c0e12}
 .ocw-swatch[data-swatch=blueprint]{background:linear-gradient(rgba(220,235,255,.3) 1px,transparent 1px) 0 0/8px 8px,linear-gradient(90deg,rgba(220,235,255,.3) 1px,transparent 1px) 0 0/8px 8px,#0f3a6b}
-.ocw-swatch[data-swatch=synthwave]{background:radial-gradient(circle at 50% 70%,#ffe66d 0 7px,#ff4f9a 8px 9px,transparent 10px),linear-gradient(transparent 70%,#ff7ad9 70% 73%,#12052a 73%),linear-gradient(#0c0420,#46105e)}
+.ocw-swatch[data-swatch=synthwave]{background:radial-gradient(circle at 50% 70%,#ffe66d 0 7px,#ff4f9a 8px 9px,transparent 10px) no-repeat,linear-gradient(transparent 70%,#ff7ad9 70% 73%,#12052a 73%),linear-gradient(#0c0420,#46105e)}
 .ocw-swatch[data-swatch=quest]{background:#0e0b22;box-shadow:inset 0 0 0 4px #0e0b22,inset 0 0 0 6px #f4f0ff,inset 0 0 0 30px #241d55}
 .ocw-swatch[data-swatch=notebook]{background:linear-gradient(90deg,transparent 9px,#e8a3a3 9px 10px,transparent 10px),linear-gradient(#cdd9ec 1px,transparent 1px) 0 2px/100% 6px,#f7f2e6}
 `;
@@ -1608,7 +1640,7 @@ module.exports.default = gui.Plugin.define({
           reduceQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
         } catch (error) { reduceQuery = null; }
 
-        const style = h('style', { text: CSS + CHECKLIST_CSS + SETTINGS_CSS + KIT_CSS + THEME_CSS });
+        const style = h('style', { text: CSS + ICON_CSS + CHECKLIST_CSS + SETTINGS_CSS + KIT_CSS + THEME_CSS });
         const fontStyle = h('style', { 'data-crew-fonts': '' });   // a background's embedded fonts
         const fxUnder = h('div', { cls: 'ocw-fx', 'aria-hidden': 'true', 'data-crew-fx': 'under' });
         const fxOver = h('div', { cls: 'ocw-fx-over', 'aria-hidden': 'true', 'data-crew-fx': 'over' });
@@ -1618,13 +1650,13 @@ module.exports.default = gui.Plugin.define({
         ]);
         if (kit.style && typeof kit.style.setProperty === 'function') kit.style.setProperty('--ocw-sync', `-${Date.now() % MOTION_CYCLE_MS}ms`);
         const kitSay = h('span', { cls: 'ocw-say', 'data-crew-mascot-say': '' });
-        const liveDot = h('span', { cls: 'ocw-dot', 'data-tone': 'gray' });
+        const liveDot = h('span', { cls: 'ocw-dot', 'data-tone': 'gray', 'data-motion': 'pulse' });
         const liveText = h('span', { text: 'Connecting' });
-        const refreshButton = h('button', { type: 'button', cls: 'ocw-icon', title: 'Refresh now', 'aria-label': 'Refresh now', 'data-crew-action': 'refresh', text: '⟳', onclick: () => requestLoad('manual') });
+        const refreshButton = h('button', { type: 'button', cls: 'ocw-icon', title: 'Refresh now', 'aria-label': 'Refresh now', 'data-crew-action': 'refresh', onclick: () => requestLoad('manual') }, [icon('refresh')]);
         const gearButton = h('button', {
           type: 'button', cls: 'ocw-icon', title: 'Settings', 'aria-label': 'Settings', 'aria-pressed': 'false', 'data-crew-action': 'settings',
           onclick: () => switchView(state.view === 'settings' ? state.backView : 'settings'),
-        }, [h('span', { cls: 'ocw-gear', 'aria-hidden': 'true' })]);
+        }, [icon('gear')]);
         // Some backgrounds add a case tag by the title, a title block under
         // the head, or a game dialog for the worker who needs the person.
         const titleTag = h('span', { cls: 'ocw-tag', 'data-crew-tag': '' });
@@ -1707,6 +1739,7 @@ module.exports.default = gui.Plugin.define({
           state.live = mode;
           const tone = { live: 'green', polling: 'amber', offline: 'red', connecting: 'gray' }[mode] || 'gray';
           liveDot.setAttribute('data-tone', tone);
+          liveDot.setAttribute('data-motion', { live: 'live', polling: 'pulse', connecting: 'pulse' }[mode] || 'still');
           liveDot.setAttribute('title', {
             live: 'Live: updates arrive as they happen',
             polling: 'Live updates unavailable; refreshing every 30 seconds',
@@ -2572,7 +2605,7 @@ module.exports.default = gui.Plugin.define({
             const row = h('div', { cls: 'ocw-actions' }, buttons);
             if (more.length) {
               row.appendChild(h('details', { cls: 'ocw-more' }, [
-                h('summary', { text: '•••', title: 'More actions', 'aria-label': `More actions for ${worker.name}` }),
+                h('summary', { title: 'More actions', 'aria-label': `More actions for ${worker.name}` }, [icon('more')]),
                 h('div', {}, more),
               ]));
             }
@@ -2586,7 +2619,7 @@ module.exports.default = gui.Plugin.define({
           if (!state.notice) return;
           noticeHost.appendChild(h('div', { cls: 'ocw-notice', 'data-tone': state.notice.tone, 'data-crew-notice': state.notice.tone, role: 'status' }, [
             h('span', { text: state.notice.text }),
-            h('button', { type: 'button', cls: 'ocw-icon', 'aria-label': 'Dismiss', text: '×', onclick: () => { state.notice = null; draw(); } }),
+            h('button', { type: 'button', cls: 'ocw-icon', 'aria-label': 'Dismiss', onclick: () => { state.notice = null; draw(); } }, [icon('close')]),
           ]));
         }
 
@@ -2678,7 +2711,7 @@ module.exports.default = gui.Plugin.define({
               type: 'button', cls: 'ocw-group-head', 'data-crew-group': 'checklist', 'aria-expanded': folded ? 'false' : 'true',
               onclick: () => { state.checkFold[list.id] = !folded; draw(); },
             }, [
-              h('span', { cls: 'ocw-caret', 'aria-hidden': 'true', text: folded ? '▸' : '▾' }),
+              icon(folded ? 'right' : 'down'),
               h('span', { cls: 'ocw-section-title', text: `Checklist (${counts.closed} of ${counts.total})` }),
               h('span', { cls: 'ocw-badge', 'data-tone': tone, text: label }),
             ]),
@@ -2692,7 +2725,7 @@ module.exports.default = gui.Plugin.define({
                   : item.status === 'user' ? item.needed
                     : item.check === 'open' ? `${item.result} (the check disagrees: ${item.checkNote})` : item.status === 'open' ? '' : item.result;
                 return h('li', { 'data-item': item.status, 'data-crew-item': String(item.n) }, [
-                  h('span', { cls: 'ocw-check-mark', title: name, 'aria-label': name, text: mark }),
+                  h('span', { cls: 'ocw-check-mark', title: name, role: 'img', 'aria-label': name, text: mark ? null : '?' }, [mark ? icon(mark) : null]),
                   h('span', {}, [h('span', { text: item.text }), detail ? h('span', { cls: 'ocw-meta', text: detail }) : null]),
                 ]);
               })) : null,
@@ -2742,7 +2775,7 @@ module.exports.default = gui.Plugin.define({
               h('button', {
                 type: 'button', cls: 'ocw-group-head', 'data-crew-group': id, 'aria-expanded': folded ? 'false' : 'true',
                 onclick: () => { ui.setGroup(id, !folded); draw(); },
-              }, [h('span', { cls: 'ocw-caret', 'aria-hidden': 'true', text: folded ? '▸' : '▾' }), h('span', { cls: 'ocw-section-title', text: `${title} (${list.length})` })]),
+              }, [icon(folded ? 'right' : 'down'), h('span', { cls: 'ocw-section-title', text: `${title} (${list.length})` })]),
               folded ? null : h('div', { cls: 'ocw-group' },
                 list.map((worker) => workerCard(worker, active.filter((other) => other.sessionID !== worker.sessionID), actionsOn, now, small))),
             ]));
@@ -3024,6 +3057,7 @@ module.exports.default = gui.Plugin.define({
         // OpenCode's own motion setting, if any, sits on its root element.
         // The Animations setting wins over it: On runs everything, Off stops
         // everything. data-anim says whether a background's decoration moves.
+        // Returns who asks for less motion under Auto, or null.
         function matchMotion() {
           const host = typeof document !== 'undefined' && document.documentElement
             && typeof document.documentElement.getAttribute === 'function' ? document.documentElement.getAttribute('data-motion') : null;
@@ -3033,6 +3067,7 @@ module.exports.default = gui.Plugin.define({
           else if (typeof root.removeAttribute === 'function') root.removeAttribute('data-host-motion');
           const systemReduce = reduceQuery ? reduceQuery.matches === true : false;
           root.setAttribute('data-anim', motion === 'full' || (motion !== 'reduce' && !systemReduce) ? 'on' : 'off');
+          return host === 'reduce' ? 'OpenCode' : host !== 'full' && systemReduce ? 'Your system' : null;
         }
 
         // The look settings: the background, its fonts and decoration, the
@@ -3175,7 +3210,7 @@ module.exports.default = gui.Plugin.define({
 
         function settingsSig() {
           const id = currentScope().manager;
-          return JSON.stringify([id, state.setScope, settings.defaults(), id ? settings.own(id) : {}, crewShown()]);
+          return JSON.stringify([id, state.setScope, settings.defaults(), id ? settings.own(id) : {}, crewShown(), matchMotion()]);
         }
 
         function drawSettings() {
@@ -3184,6 +3219,7 @@ module.exports.default = gui.Plugin.define({
           const forAll = state.setScope === 'default' || !id;
           const shown = forAll ? settings.defaults() : look();
           const own = id ? settings.own(id) : {};
+          const stiller = matchMotion();   // who asks for less motion, if anyone
           const sync = `-${Date.now() % MOTION_CYCLE_MS}ms`;
           const seg = (attr, options, value, onpick) => h('div', { cls: 'ocw-seg', role: 'group' }, options.map(([v, label]) => h('button', {
             type: 'button', [attr]: v, 'aria-pressed': v === value ? 'true' : 'false', text: label, onclick: () => { if (v !== value) onpick(v); },
@@ -3258,7 +3294,9 @@ module.exports.default = gui.Plugin.define({
           ]));
 
           wrap.appendChild(h('section', { cls: 'ocw-set-card', 'data-crew-set': 'panel' }, [
-            row('Animations', 'Auto follows OpenCode and your system. Off stops the background, the mascot and the status marks.',
+            row('Animations', shown.motion === 'auto' && stiller
+              ? `${stiller} is set to reduce motion, so Auto keeps everything still. Pick On to run the animations anyway.`
+              : 'Auto follows OpenCode and your system. Off stops the background, the mascot and the status marks.',
               seg('data-crew-motion', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']], shown.motion, (value) => setLook('motion', value))),
             row('Status line', 'The line under the title, such as "2 working".',
               toggle('caption', 'Show the status line', shown.caption, (on) => setLook('caption', on))),

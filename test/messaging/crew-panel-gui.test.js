@@ -1314,7 +1314,7 @@ test('a live redraw continues each animation on the wall clock instead of restar
     // Every period divides the cycle, so the phase lines up for all of them.
     const css = guiCode.slice(guiCode.indexOf('.ocw-dot[data-motion]'), guiCode.indexOf('@keyframes ocw-spin'));
     const periods = [...css.matchAll(/animation:ocw-\w+ ([\d.]+)s/g)].map(match => Math.round(Number(match[1]) * 1000));
-    assert.deepEqual(periods, [1000, 2000, 2400]);
+    assert.deepEqual(periods, [1000, 2000, 3000, 2400]);
     for (const period of periods) assert.equal(cycle % period, 0, `${period} ms divides the cycle`);
     for (const rule of css.split('}').filter(rule => rule.includes('animation:ocw-'))) assert(rule.includes('animation-delay:var(--ocw-sync'), rule);
   } finally { m.restore(); }
@@ -1417,6 +1417,43 @@ test('a change to OpenCode\'s motion setting reaches the panel at once, without 
     assert.equal(m.calls.length, loads, 'nothing is reloaded');
   } finally { m.restore(); globalThis.MutationObserver = previous; }
   assert.equal(watchers[0].off, true, 'the watch stops with the panel');
+});
+
+test('the dot by Live moves while updates arrive and stands still when OpenCode cannot be reached', async () => {
+  const dotOf = (m) => find(byAttr(m.root, 'data-crew-live', 'indicator'), el => el.attrs.class === 'ocw-dot');
+  const live = mount();
+  try {
+    await settle();
+    assert.equal(dotOf(live).attrs['data-motion'], 'live');
+    assert.equal(dotOf(live).attrs['data-tone'], 'green');
+  } finally { live.restore(); }
+  const polling = mount({ events: false });
+  try {
+    await settle();
+    assert.equal(dotOf(polling).attrs['data-motion'], 'pulse');
+  } finally { polling.restore(); }
+  const down = mount({ rpc: { crewOverview: async () => { throw new Error('connection refused'); } } });
+  try {
+    await settle();
+    assert.equal(down.root.attrs['data-crew-live'], 'offline');
+    assert.equal(dotOf(down).attrs['data-motion'], 'still');
+  } finally { down.restore(); }
+});
+
+test('icons are drawn, not typed, so they do not depend on the computer\'s fonts', async () => {
+  const drawn = new Set([...guiCode.slice(guiCode.indexOf('const ICONS = {'), guiCode.indexOf('const ICON_CSS')).matchAll(/^  (\w+): "</gm)].map(match => match[1]));
+  const m = mount({ rpc: { crewOverview: async () => overview(bigCrew(), { checklist: checklistReply() }) } });
+  try {
+    await settle();
+    click(byAttr(m.root, 'data-crew-group', 'idle'));
+    const used = findAll(m.root, el => el.attrs.class === 'ocw-i').map(el => el.attrs['data-icon']);
+    for (const name of ['refresh', 'gear', 'down', 'more', 'open']) assert(used.includes(name), name);
+    for (const name of used) assert(drawn.has(name), `${name} is drawn`);
+    const css = find(m.root, el => el.tag === 'style')._text;
+    for (const name of drawn) assert.match(css, new RegExp(`\\.ocw-i\\[data-icon=${name}\\]\\{-webkit-mask-image:url\\("data:image/svg\\+xml,%3Csvg [^"#<>]*"\\)`), name);
+    assert.doesNotMatch(allText(find(m.root, el => el.attrs.class === 'ocw-scroll')), /[⟳▸▾○✓×•]/);
+    for (const key of ['refresh', 'settings']) assert(byAttr(m.root, 'data-crew-action', key).attrs['aria-label'], `${key} has a name`);
+  } finally { m.restore(); }
 });
 
 // ---- Kit, the mascot in the top bar ---------------------------------------
@@ -1729,6 +1766,10 @@ test('Animations: Off stops every animation, On runs them over a reduced-motion 
     await settle();
     assert.equal(m.root.attrs['data-host-motion'], 'reduce');
     assert.equal(m.root.attrs['data-anim'], 'off');
+    assert.match(allText(m.root), /OpenCode is set to reduce motion, so Auto keeps everything still/, 'the setting says why nothing moves');
+    pick(m, 'data-crew-motion', 'on');
+    await settle();
+    assert.doesNotMatch(allText(m.root), /set to reduce motion/);
   } finally { m.restore(); }
 });
 

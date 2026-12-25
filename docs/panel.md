@@ -163,7 +163,7 @@ own. A session with settings of its own says so at the bottom, with
 | **Check the result before it finishes** | On | A separate session compares the results with what you asked before the job counts as done. |
 | **Mascot** | On, Kit | The pixel mascot by the title shows what the crew is up to: it rests while all is quiet, works while the crew works, raises an alert when a worker needs you and celebrates an accepted report. Pick **Kit** (a cat on a laptop) or **Nox** (a night-watch owl), or turn it off. |
 | **Background** | Off | Restyles the whole panel. Picking one turns it on. See the list below. |
-| **Animations** | Auto | **Auto** follows OpenCode's own motion setting and your system's reduced-motion setting. **Off** stops the background, the mascot and the status marks; **On** runs them anyway. |
+| **Animations** | Auto | **Auto** follows OpenCode's own motion setting and your system's reduced-motion setting. **Off** stops the background, the mascot and the status marks; **On** runs them anyway. When Auto is keeping everything still, the row says whose setting asks for it. |
 | **Status line** | On | The line under the title, such as "2 working" or "1 needs you". |
 | **Show fired workers** | Off | The same as the switch at the end of the crew list. |
 
@@ -241,9 +241,9 @@ something happened:
 Events are coalesced to at most one every 250 ms, and the panel waits 150 ms
 before refetching, so a burst of changes costs one read. The event carries only
 a reason and a time. A 30-second safety refresh covers a dropped event
-connection. The dot next to **Live** turns amber when the host offers no event
-stream (the panel then refreshes every 30 seconds) and red when OpenCode cannot
-be reached.
+connection. The dot next to **Live** sends out a slow ring while updates arrive.
+It turns amber when the host offers no event stream (the panel then refreshes
+every 30 seconds) and red when OpenCode cannot be reached.
 
 Switching to another session tab reloads the panel for that session at once.
 A reply that arrives late for the previous session is dropped. While you type
